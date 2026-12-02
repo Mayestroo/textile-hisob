@@ -2,7 +2,6 @@
 
 const { updateOperationStatus, getOperation, acknowledgeOutboxOperation, restoreStatusAfterRefusedDelete,
   recoverNeverAcceptedTicketDeletes } = require('../database/outbox/outboxManager.cjs');
-const { rebuildCompanyProjections } = require('../database/readers/projectionReader.cjs');
 const { applyWorkerChange } = require('./changeFeedApplier.cjs');
 
 /**
@@ -471,15 +470,6 @@ async function dispatchOutbox(db, companyId, syncClient, options = {}) {
         if (restoreRejectedLifecycleEffects(db, companyId, op)) factsUpdated++;
       }
       deadLetter++;
-    }
-  }
-
-  // 6. Post-sync projection recalculation
-  if (factsUpdated > 0 && options.baseUserDataPath) {
-    try {
-      rebuildCompanyProjections(options.baseUserDataPath, companyId);
-    } catch (projErr) {
-      console.warn('[OutboxDispatcher] Projection rebuild warning:', projErr.message);
     }
   }
 

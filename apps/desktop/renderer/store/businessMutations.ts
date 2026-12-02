@@ -125,6 +125,26 @@ export async function reloadWorkbookProjection(eAPI: any, companyId: string) {
   return hydrateWorkbookProjection(result.data, companyId);
 }
 
+export function reconnectRequiresProjectionReload(result: any): boolean {
+  const details = result?.result;
+  if (!details) return true;
+  const changedCounts = [
+    details.recoveredCount,
+    details.pulledInitial,
+    details.supersededBatchSettingsCount,
+    details.recoveredVoidedPattaDuplicateCount,
+    details.recoveredPeriodScopeMismatchCount,
+    details.recoveredCapturedTicketCount,
+    details.recoveredNeverAcceptedDeleteCount,
+    details.reconciledCount,
+    details.pulledFinal,
+    details.pushed?.synced,
+    details.pushed?.conflict,
+    details.pushed?.deadLetter
+  ];
+  return changedCounts.some((count) => Number(count) > 0);
+}
+
 export function requestReconnect(eAPI: any, companyId: string) {
   void runReconnect(eAPI, companyId).catch(() => {
     // Offline  writes remain durable in SQLite/outbox; never fall back to legacy storage.
@@ -228,7 +248,12 @@ function refreshAfterReconnect(
   if (typeof eAPI?.SyncReconnect !== 'function') return;
   void runReconnect(eAPI, companyId).then(async (syncResult: any) => {
     if (!syncResult?.success || !isCompanySessionCurrent(get, session, companyId, initialLicenseStatus)) return;
-    if (!isCompanySessionCurrent(get, session, companyId, initialLicenseStatus)) return;
+    // The write already reloaded the projection; a reconnect that changed
+    // nothing needs no second 6 MB read and redraw.
+    if (!reconnectRequiresProjectionReload(syncResult) && !syncResult.result?.proofChanged) {
+      if (!get().isServerConnected) set({ isServerConnected: true } as Partial<WorkbookStore>);
+      return;
+    }
     const refreshed = await reloadWorkbookProjection(eAPI, companyId);
     if (!isCompanySessionCurrent(get, session, companyId, initialLicenseStatus)) return;
     const safeProjection = preserveWorkbookProjectionDrafts(
@@ -285,25 +310,27 @@ export async function submitWorkbookCommand(
   }
   if (!isCurrent()) return { mode: 'sync', success: false, committed: true, code: '_SESSION_CHANGED', error: 'The command committed, but the active company changed before projection reload' };
 
-  let projectionLoaded = false;
-  try {
-    const projection = await reloadWorkbookProjection(eAPI, command.companyId);
-    if (isCurrent() && (get().currentPeriod?.id === initialPeriodId ||
-      ['CreatePeriod', 'UpdatePeriod', 'ClosePeriod'].includes(command.commandType))) {
-      const safeProjection = preserveWorkbookProjectionDrafts(
-        projection,
-        get(),
-        command.commandType === 'UpdateBatchSettings' || hasFocusedEditableControl()
-      );
-      set(safeProjection as Partial<WorkbookStore>);
-      projectionLoaded = true;
+  const applyProjection = async (): Promise<boolean> => {
+    try {
+      const projection = await reloadWorkbookProjection(eAPI, command.companyId);
+      if (isCurrent() && (get().currentPeriod?.id === initialPeriodId ||
+        ['CreatePeriod', 'UpdatePeriod', 'ClosePeriod'].includes(command.commandType))) {
+        const safeProjection = preserveWorkbookProjectionDrafts(
+          projection,
+          get(),
+          command.commandType === 'UpdateBatchSettings' || hasFocusedEditableControl()
+        );
+        set(safeProjection as Partial<WorkbookStore>);
+        return true;
+      }
+    } catch {
+      // The command and outbox row are already committed. Reconnect/hydration can retry later.
+      if (isCurrent()) set({ payrollValuation: { companyId: command.companyId, period: null, workers: [],
+        accountingStatus: 'UNAVAILABLE', accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN' } });
     }
-  } catch {
-    // The command and outbox row are already committed. Reconnect/hydration can retry later.
-    if (isCurrent()) set({ payrollValuation: { companyId: command.companyId, period: null, workers: [],
-      accountingStatus: 'UNAVAILABLE', accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN' } });
-  }
-  refreshAfterReconnect(
+    return false;
+  };
+  const scheduleReconnect = () => refreshAfterReconnect(
     eAPI,
     command.companyId,
     get,
@@ -312,6 +339,15 @@ export async function submitWorkbookCommand(
     initialLicenseStatus,
     command.commandType === 'UpdateBatchSettings'
   );
+  if (command.commandType === 'CompletePattaBatch') {
+    // The issued numbers are committed in SQLite and already on the sheets
+    // being printed, so the print dialog must not wait for a full workbook
+    // reload (~6 MB). The reload still runs, before the post-sync one.
+    void applyProjection().finally(scheduleReconnect);
+    return { mode: 'sync', success: true, committed: true, localOnly: commandResult.result?.localOnly === true };
+  }
+  const projectionLoaded = await applyProjection();
+  scheduleReconnect();
   return {
     mode: 'sync',
     success: true,

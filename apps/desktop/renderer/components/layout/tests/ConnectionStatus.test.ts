@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, isPattaRangeConflict, shouldDeferProjectionReload, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
+import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, shouldRetryOutboxInBackground, FAILED_ONLY_RETRY_INTERVAL_MS, shouldThrottleBackgroundReload, BACKGROUND_RELOAD_MIN_INTERVAL_MS,isPattaRangeConflict, shouldDeferProjectionReload, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
 
 describe('manual sync company authority', () => {
   it('fails closed when auth and licensed companies disagree', () => {
@@ -102,5 +102,34 @@ describe('projection reload while typing', () => {
     expect(shouldDeferProjectionReload(0, 10_000)).toBe(false);
     expect(shouldDeferProjectionReload(9_000, 10_000)).toBe(true);
     expect(shouldDeferProjectionReload(8_400, 10_000)).toBe(false);
+  });
+});
+
+describe('background outbox retry', () => {
+  it('retries pending work on every tick', () => {
+    expect(shouldRetryOutboxInBackground(1, 0, 0, 1_000)).toBe(true);
+    expect(shouldRetryOutboxInBackground(1, 3, 1_000, 1_000)).toBe(true);
+  });
+
+  it('does nothing when the outbox is clean', () => {
+    expect(shouldRetryOutboxInBackground(0, 0, 0, 10 * FAILED_ONLY_RETRY_INTERVAL_MS)).toBe(false);
+  });
+
+  it('retries failed-only rows at most once per interval, not every tick', () => {
+    const last = 1_000_000;
+    expect(shouldRetryOutboxInBackground(0, 2, 0, last)).toBe(true);
+    expect(shouldRetryOutboxInBackground(0, 2, last, last + 15_000)).toBe(false);
+    expect(shouldRetryOutboxInBackground(0, 2, last, last + FAILED_ONLY_RETRY_INTERVAL_MS)).toBe(true);
+  });
+});
+
+describe('background projection reload throttle', () => {
+  it('reloads the first time and again once the interval has passed', () => {
+    expect(shouldThrottleBackgroundReload(0, 5_000)).toBe(false);
+    expect(shouldThrottleBackgroundReload(10_000, 10_000 + BACKGROUND_RELOAD_MIN_INTERVAL_MS)).toBe(false);
+  });
+
+  it('coalesces reloads requested by consecutive 2-second polls', () => {
+    expect(shouldThrottleBackgroundReload(10_000, 10_000 + BACKGROUND_CHANGE_POLL_INTERVAL_MS)).toBe(true);
   });
 });

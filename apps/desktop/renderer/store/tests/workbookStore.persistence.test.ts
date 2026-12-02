@@ -89,9 +89,12 @@ describe(' workbook batch command routing', () => {
         configs: [expect.objectContaining({ modelId: 'model-a', sizes: { M: '', L: '' } })]
       })
     }));
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
-    expect(api.SyncReconnect).toHaveBeenCalledWith('company-a');
-    expect(useWorkbookStore.getState().printedPartyHistory).toMatchObject([expect.objectContaining({ id: 'party-new', partyNumber: '1' })]);
+    // The print dialog does not wait for the workbook reload; it follows.
+    await vi.waitFor(() => {
+      expect(api.dbRead).toHaveBeenCalledWith('company-a');
+      expect(api.SyncReconnect).toHaveBeenCalledWith('company-a');
+      expect(useWorkbookStore.getState().printedPartyHistory).toMatchObject([expect.objectContaining({ id: 'party-new', partyNumber: '1' })]);
+    });
     expect(useWorkbookStore.getState().saveToDisk).not.toHaveBeenCalled();
   });
 

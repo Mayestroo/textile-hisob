@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const { isSafeCompanyId } = require('../core/companyPath.cjs');
 const { getCompanyDatabase } = require('../core/databaseManager.cjs');
 const { insertOutboxOperation, getOperation, updateOperationStatus, getTicketSubmitEvidence } = require('../outbox/outboxManager.cjs');
-const { rebuildCompanyProjections } = require('../readers/projectionReader.cjs');
 const { canonicalStringify, computePayloadHash } = require('../core/canonicalPayload.cjs');
 const { validateCausalOrdering } = require('./commandPipeline.cjs');
 const { allocatePattaNumbers, unavailablePattaNumbers, validatePattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
@@ -1584,11 +1583,6 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
     };
   }).immediate();
 
-  try {
-    result.projections = rebuildCompanyProjections(baseUserDataPath, normalized.companyId);
-  } catch (error) {
-    console.warn('[WorkbookCommandPipeline] Projection rebuild warning:', error.message);
-  }
   return result;
 }
 
