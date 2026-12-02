@@ -524,6 +524,11 @@ function restoreRejectedLifecycleEffects(db, companyId, op) {
         .run(party.is_reusable, op.operation_id, op.operation_id, party.updated_at, companyId, party.id,
           appliedAt, party.server_revision);
     }
+    // The server refused this finish, so no party may keep its provisional
+    // end, even one a newer feed change touched meanwhile; a stale end would
+    // later clash with the real finish proof and stop the change feed.
+    db.prepare(`UPDATE parties SET ended_at = NULL, ended_operation_id = NULL
+      WHERE company_id = ? AND ended_operation_id = ?`).run(companyId, op.operation_id);
     for (const ticket of record.before?.tickets || []) {
       if (record.kind === 'period-close-effects' &&
           db.prepare('SELECT close_operation_id FROM periods WHERE company_id = ? AND id = ?')

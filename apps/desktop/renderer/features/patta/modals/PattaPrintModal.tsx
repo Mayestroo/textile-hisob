@@ -97,6 +97,10 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
     nextPattaNumber,
     reusablePattaRanges
   ));
+  // An open party reprinted with a different patta count has no number for
+  // some sheets; the PC would refuse it anyway, so never print blank numbers.
+  const mismatchedParty = printableItems.find(({ workTickets }, itemIndex) =>
+    (pattaNumbersByItem[itemIndex] || []).length !== workTickets.length)?.item.partyNumber;
 
   // Generate flat list of tickets across all items in batch
   const tickets: PrintableTicket[] = React.useMemo(() => {
@@ -255,6 +259,11 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
   // Isolated, clean, exact-page printing with native Cancel detection
   const handlePrint = async () => {
     if (isPrinting || tickets.length === 0) return;
+    if (mismatchedParty !== undefined) {
+      addNotification('error', 'Patta soni o‘zgarmaydi',
+        `Partiya ${mismatchedParty} allaqachon pechat qilingan va uning patta soni boshqa. Yangi partiya raqamini tanlang.`);
+      return;
+    }
     setIsPrinting(true);
 
     const printedSummary = printableItems
@@ -418,7 +427,7 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button
             onClick={handlePrint}
-            disabled={isPrinting || tickets.length === 0}
+            disabled={isPrinting || tickets.length === 0 || mismatchedParty !== undefined}
             className="soft-btn soft-btn-primary"
             style={{
               padding: '8px 22px',

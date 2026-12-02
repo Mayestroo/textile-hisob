@@ -721,6 +721,84 @@ describe('Electron Client Sync & End-to-End Integration (Step 4)', () => {
     }
   }, 30000);
 
+  it('two PCs entering different pattas of the same party at the same time both sync without errors', async () => {
+    const secondClientDir = fs.mkdtempSync(path.join(os.tmpdir(), 'novda-sync-client-b-'));
+    const worker = fork(path.join(process.cwd(), 'apps/desktop/electron/sync/twoClientAcceptanceWorker.cjs'), [], {
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: process.env
+    });
+    let requestNumber = 0;
+    const responses = new Map<number, { resolve: (message: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
+    worker.on('message', (message: any) => {
+      if (message.type !== 'response') return;
+      const callbacks = responses.get(message.requestId);
+      if (!callbacks) return;
+      responses.delete(message.requestId);
+      clearTimeout(callbacks.timer);
+      if (message.error) callbacks.reject(new Error(message.error.stack || message.error.message));
+      else callbacks.resolve(message.result);
+    });
+    const requestWorker = (action: string, payload = {}) => new Promise<any>((resolve, reject) => {
+      const requestId = ++requestNumber;
+      const timer = setTimeout(() => { responses.delete(requestId); reject(new Error(`worker timed out: ${action}`)); }, 10000);
+      responses.set(requestId, { resolve, reject, timer });
+      worker.send({ requestId, action, payload }, (error) => { if (error) { clearTimeout(timer); responses.delete(requestId); reject(error); } });
+    });
+    try {
+      const dbA = seedCompany(COMPANY_A);
+      const now = '2026-09-15T12:00:00.000Z';
+      dbA.prepare(`INSERT INTO periods (id, company_id, name, start_date, end_date, is_closed, status, created_at)
+        VALUES ('race-P', ?, 'Race P', '2026-09-01', '2026-09-30', 0, 'OPEN', ?)`).run(COMPANY_A, now);
+      await seedServerParty('1', 15);
+      await serverPool.query(`INSERT INTO periods(id, company_id, start_date, end_date, is_closed)
+        VALUES ('race-P', $1, '2026-09-01', '2026-09-30', 0)`, [COMPANY_A]);
+      const clientA = new SyncClient({ baseUrl, token: TOKEN_A });
+      await requestWorker('init', { directory: secondClientDir, companyId: COMPANY_A, baseUrl,
+        token: `novda-test-token:${COMPANY_A}:electron-workstation-2` });
+
+      const ticket = (pattaNumber: number) => ({
+        commandId: `cmd_same_party_${pattaNumber}`, operationId: `op_same_party_${pattaNumber}`, companyId: COMPANY_A,
+        ticketId: `00000000-0000-4000-8000-${String(900 + pattaNumber).padStart(12, '0')}`,
+        modelId: 'm_test', periodId: 'race-P', partyNumber: '1', partyRecordId: 'party-sync-1',
+        effectiveDate: '2026-09-15', submittedAt: now, pattaNumber, qty: 15,
+        entries: [{ opName: 'Bichish', workerId: 1, rateSnapshot: null }]
+      });
+      const pattasA = [1, 3, 5];
+      const pattasB = [2, 4, 6];
+      // Both PCs enter their pattas before either has seen the other's work.
+      for (const number of pattasA) executeSubmitTicketCommand(testUserDataDir, COMPANY_A, ticket(number));
+      for (const number of pattasB) await requestWorker('submit', ticket(number));
+
+      const [pushA, pushB] = await Promise.all([
+        dispatchOutbox(dbA, COMPANY_A, clientA, { baseUserDataPath: testUserDataDir }),
+        requestWorker('dispatch')
+      ]);
+      expect([pushA.synced, pushA.conflict, pushA.deadLetter]).toEqual([3, 0, 0]);
+      expect([pushB.synced, pushB.conflict, pushB.deadLetter]).toEqual([3, 0, 0]);
+
+      // Each PC pulls the other's pattas and keeps its own accepted ones.
+      await Promise.all([
+        executeReconnectProtocol(dbA, COMPANY_A, clientA, { baseUserDataPath: testUserDataDir }),
+        requestWorker('reconnect')
+      ]);
+      expect(dbA.prepare(`SELECT patta_number, status FROM tickets WHERE company_id = ? AND party_record_id = 'party-sync-1'
+        ORDER BY patta_number`).all(COMPANY_A)).toEqual([1, 2, 3, 4, 5, 6].map((patta_number) => ({ patta_number, status: 'CONFIRMED' })));
+      expect(dbA.prepare(`SELECT COUNT(*) AS count FROM local_outbox WHERE company_id = ?
+        AND status IN ('CONFLICT', 'DEAD_LETTER', 'PENDING', 'SENDING')`).get(COMPANY_A).count).toBe(0);
+      for (const number of [...pattasA, ...pattasB]) {
+        const snapshot = await requestWorker('snapshot', { ticketId: ticket(number).ticketId, operationId: ticket(number).operationId });
+        expect(snapshot.ticket).toMatchObject({ status: 'CONFIRMED' });
+        if (pattasB.includes(number)) expect(snapshot.operation.status).toBe('SYNCED');
+      }
+      expect((await serverPool.query(`SELECT patta_number FROM tickets WHERE company_id = $1 AND party_record_id = 'party-sync-1'
+        ORDER BY patta_number`, [COMPANY_A])).rows.map((row: any) => Number(row.patta_number))).toEqual([1, 2, 3, 4, 5, 6]);
+    } finally {
+      closeAllCompanyDatabases();
+      if (worker.connected) { try { await requestWorker('close'); } catch {} }
+      if (!worker.killed && worker.exitCode === null) worker.kill();
+      fs.rmSync(secondClientDir, { recursive: true, force: true });
+    }
+  }, 30000);
+
   // ----------------------------------------------------------------
   // 4: Lost Response Recovery & Semantic Idempotency
   // ----------------------------------------------------------------

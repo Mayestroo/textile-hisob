@@ -11,7 +11,10 @@ function explicitPattaNumbers(party?: { pattaNumbers?: number[]; pattaCount: num
 /** Absolute owned number as-is; a legacy relative 1..count maps to its slot. */
 function resolveOwnedPattaNumber(owned: number[], entered: number): number {
   if (owned.includes(entered)) return entered;
-  return entered >= 1 && entered <= owned.length ? owned[entered - 1] : entered;
+  // A short relative number (1..count) is read as a sheet position only when it
+  // lies below every owned number; a number inside the list's span that this
+  // party does not own belongs to another party and stays out of range.
+  return entered >= 1 && entered <= owned.length && entered < Math.min(...owned) ? owned[entered - 1] : entered;
 }
 
 function formatOwnedNumbers(owned: number[]): string {
@@ -185,7 +188,9 @@ export function getTicketPartyStatus(
   const isValidSequential = ownedNumbers
     ? ownedNumbers.includes(currentPattaNum)
     : currentPattaNum >= minPattaForParty && currentPattaNum <= maxPattaForParty;
-  const isValidRelative = currentPattaNum >= 1 && currentPattaNum <= (partyOwner?.pattaCount || 0);
+  const isValidRelative = ownedNumbers
+    ? ownedNumbers.includes(actualPattaNum)
+    : currentPattaNum >= 1 && currentPattaNum <= (partyOwner?.pattaCount || 0);
   const isExceededPattaNum = strictPatta && !!partyOwner && partyOwner.modelId === model.id && !isValidSequential && !isValidRelative;
 
   const isArchivedInPreviousPeriod = !!(

@@ -356,7 +356,19 @@ export const PattaBatchView: React.FC = () => {
     if (itemsToPrint.length > 0) {
       // Numbers are fixed when the print window opens: fetch other PCs'
       // issuances and the current reusable numbers first.
+      const seenPartyIds = new Set((printedPartyHistory || []).map((party) => party.id));
       await refreshPattaIssuance();
+      // Another PC may have printed one of these party numbers meanwhile; the
+      // print would then merge into its party. Stop and let numbers recompute.
+      const pulled = (useWorkbookStore.getState().printedPartyHistory || []).filter((party) =>
+        !seenPartyIds.has(party.id) && party.isArchived !== true && !party.endedAt);
+      const taken = itemsToPrint.filter((item) => pulled.some((party) =>
+        String(party.partyNumber || '').trim() === String(item.partyNumber).trim()));
+      if (taken.length) {
+        addNotification('warning', 'Partiya raqami band',
+          `Partiya ${taken.map((item) => item.partyNumber).join(', ')} boshqa kompyuterda pechat qilindi. Raqamlar yangilandi — tekshirib, qayta bosing.`);
+        return;
+      }
       setPrintBatchItems(itemsToPrint);
     }
   };

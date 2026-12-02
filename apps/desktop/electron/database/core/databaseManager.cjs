@@ -8,6 +8,8 @@ const { sanitizeCompanyDbPath, isSafeCompanyId } = require('./companyPath.cjs');
 const { applyMigrations, verifySchemaCompatibility } = require('./migrationRunner.cjs');
 const { MIGRATIONS } = require('./schema.cjs');
 
+const REUSE_HEALTH_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+
 /**
  * Map of managed company SQLite database connections.
  * Key: canonical file path, Value: owning company and connection.
@@ -142,14 +144,24 @@ function getCompanyDatabase(baseUserDataPath, companyId, options = {}) {
   const connectionKey = process.platform === 'win32' ? canonicalPath.toLowerCase() : canonicalPath;
   // Reuse only this exact file, never another profile containing the same tenant.
   if (activeCompanyConnections.has(connectionKey)) {
-    const existingDb = activeCompanyConnections.get(connectionKey).db;
+    const entry = activeCompanyConnections.get(connectionKey);
+    const existingDb = entry.db;
     if (existingDb.open) {
       const currentVersion = verifySchemaCompatibility(existingDb);
-      runDatabaseIntegrityChecks(existingDb);
+      // Every IPC call reuses this connection. A full integrity_check plus
+      // foreign_key_check scans the whole file (~160 ms on a 25 MB profile)
+      // and blocks the main process, so on reuse it runs at most once per
+      // interval. Opening a connection and migrating still always check.
+      const now = Date.now();
+      if (!(now - (entry.checkedAt || 0) < REUSE_HEALTH_CHECK_INTERVAL_MS)) {
+        runDatabaseIntegrityChecks(existingDb);
+        entry.checkedAt = now;
+      }
       if (!options.skipMigration && currentVersion < MIGRATIONS[MIGRATIONS.length - 1].version) {
         preservePreUpgradeProfile(existingDb, currentVersion);
         applyMigrations(existingDb);
         runDatabaseIntegrityChecks(existingDb);
+        entry.checkedAt = Date.now();
       }
       return existingDb;
     }
@@ -173,7 +185,7 @@ function getCompanyDatabase(baseUserDataPath, companyId, options = {}) {
     // independent SQLite health checks have completed successfully.
     runDatabaseIntegrityChecks(db);
 
-    activeCompanyConnections.set(connectionKey, { companyId, db });
+    activeCompanyConnections.set(connectionKey, { companyId, db, checkedAt: Date.now() });
     return db;
   } catch (err) {
     if (db.open) {

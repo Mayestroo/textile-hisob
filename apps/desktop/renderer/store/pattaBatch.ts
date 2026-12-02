@@ -275,8 +275,13 @@ export function buildBatchPrintMutation(state: BatchState, printedItems: Printed
         const printed = item.pattaNumbers.map(Number);
         const held = new Set(working.filter((party) => party.isArchived !== true && !party.endedAt
           && (party.isClosed !== true || Boolean(party.monthClosedPeriodId))).flatMap(partyPattaNumbers));
+        // Same rule as SQLite and the server: below the high-water mark only a
+        // number a deletion released may be issued again.
+        const released = (number: number) => (state.reusablePattaRanges || [])
+          .some((range) => number >= Number(range.start) && number <= Number(range.end));
         if (printed.length !== pattaCount || new Set(printed).size !== printed.length
-          || printed.some((number) => !Number.isSafeInteger(number) || number < 1 || held.has(number))) {
+          || printed.some((number) => !Number.isSafeInteger(number) || number < 1 || held.has(number)
+            || (number < highWaterBefore && !released(number)))) {
           throw new Error('PATTA_RANGE_CONFLICT: patta raqamlari o‘zgardi, pechat oynasini qayta oching');
         }
         pattaNumbers = printed;
