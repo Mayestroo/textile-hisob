@@ -3,6 +3,7 @@
 const { canonicalStringify, computePayloadHash } = require('../core/canonicalPayload.cjs');
 const { validatePeriodArchive, classifyArchiveTicket, readCanonicalPeriodTickets } = require('../archive/periodArchiveValidator.cjs');
 const { classifyRetainedPeriodArchive } = require('../archive/periodArchiveEligibility.cjs');
+const { partyPattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 
 function parseJson(str, fallback) {
   if (!str) return fallback;
@@ -26,7 +27,7 @@ function readPattaJournalFacts(db, companyId, options = {}) {
            p.patta_count, p.cumulative_patta_count, p.ish_soni_per_patta,
            p.total_ish_soni, p.ish_soni, p.cumulative_ish_soni, p.sizes_json, p.size_order_json,
            p.printed_at, p.is_closed, p.closed_at, p.ended_at, p.ended_operation_id,
-           p.month_closed_period_id, p.archived_patta_numbers_json, p.is_archived,
+           p.month_closed_period_id, p.archived_patta_numbers_json, p.is_archived, p.is_reusable, p.patta_numbers_json,
            p.status, p.server_revision,
            COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
            COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number
@@ -48,6 +49,7 @@ function readPattaJournalFacts(db, companyId, options = {}) {
     cumulativePattaCount: Number(row.cumulative_patta_count || 0),
     pattaStartNumber: row.patta_start_number === null ? undefined : Number(row.patta_start_number),
     pattaEndNumber: row.patta_end_number === null ? undefined : Number(row.patta_end_number),
+    ...(row.patta_numbers_json ? { pattaNumbers: partyPattaNumbers({ patta_numbers_json: row.patta_numbers_json }) } : {}),
     ishSoniPerPatta: row.ish_soni_per_patta === null ? undefined : Number(row.ish_soni_per_patta),
     totalIshSoni: row.total_ish_soni === null ? undefined : Number(row.total_ish_soni),
     ishSoni: Number(row.ish_soni || 0),
@@ -62,6 +64,7 @@ function readPattaJournalFacts(db, companyId, options = {}) {
     monthClosedPeriodId: row.month_closed_period_id || null,
     archivedPattaNumbers: parseJson(row.archived_patta_numbers_json, []),
     isArchived: Boolean(row.is_archived),
+    isReusable: Boolean(row.is_reusable),
     serverRevision: Number(row.server_revision || 0)
   }));
 

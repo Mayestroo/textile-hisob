@@ -144,6 +144,8 @@ export interface PattaBatchSlice {
       sizes?: Record<string, string>;
       sizeOrder?: string[];
       color: string;
+      /** Exact numbers shown on the print preview; stored as-is. */
+      pattaNumbers?: number[];
     }>
   ) => Promise<void> | void;
   deletePrintedPartyRecord: (id: string) => Promise<void> | void;
@@ -155,6 +157,8 @@ export interface PattaBatchSlice {
 export interface PattaSequenceSlice {
   nextPattaNumber: number;
   reusablePattaRanges: Array<{ start: number; end: number }>;
+  /** Dispatch/pull with the server, then reload the latest patta sequence and reusable numbers. */
+  refreshPattaIssuance: () => Promise<void>;
 }
 
 export interface LicenseSlice {

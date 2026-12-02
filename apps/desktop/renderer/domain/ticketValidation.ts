@@ -1,6 +1,31 @@
 import { ModelConfig, Worker, TicketFormState, PrintedPartyRecord, SubmittedTicketRecord } from '../types/workbook';
 import { formatTicketDateTime } from '../utils/formatters';
 
+
+/** A party's exact printed list when it has one (may be non-contiguous). */
+function explicitPattaNumbers(party?: { pattaNumbers?: number[]; pattaCount: number } | null): number[] | null {
+  return party && Array.isArray(party.pattaNumbers) && party.pattaNumbers.length === party.pattaCount
+    ? party.pattaNumbers : null;
+}
+
+/** Absolute owned number as-is; a legacy relative 1..count maps to its slot. */
+function resolveOwnedPattaNumber(owned: number[], entered: number): number {
+  if (owned.includes(entered)) return entered;
+  return entered >= 1 && entered <= owned.length ? owned[entered - 1] : entered;
+}
+
+function formatOwnedNumbers(owned: number[]): string {
+  const sorted = [...owned].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j += 1;
+    parts.push(i === j ? String(sorted[i]) : `${sorted[i]}–${sorted[j]}`);
+    i = j;
+  }
+  return parts.join(', ');
+}
+
 export interface TicketValidationResult {
   isValid: boolean;
   errorType?: 'warning' | 'error';
@@ -141,8 +166,11 @@ export function getTicketPartyStatus(
     ? (partyOwner.pattaEndNumber ?? (partyOwner.cumulativePattaCount || partyOwner.pattaCount))
     : 1;
 
+  const ownedNumbers = explicitPattaNumbers(partyOwner);
   let actualPattaNum = currentPattaNum;
-  if (
+  if (ownedNumbers) {
+    actualPattaNum = resolveOwnedPattaNumber(ownedNumbers, currentPattaNum);
+  } else if (
     partyOwner &&
     currentPattaNum >= 1 &&
     currentPattaNum <= partyOwner.pattaCount &&
@@ -152,7 +180,11 @@ export function getTicketPartyStatus(
     actualPattaNum = minPattaForParty + currentPattaNum - 1;
   }
 
-  const isValidSequential = currentPattaNum >= minPattaForParty && currentPattaNum <= maxPattaForParty;
+  // Non-contiguous parties own exactly their list: 2743 between 2741 and
+  // 2750 belongs to another party even though it is inside min..max.
+  const isValidSequential = ownedNumbers
+    ? ownedNumbers.includes(currentPattaNum)
+    : currentPattaNum >= minPattaForParty && currentPattaNum <= maxPattaForParty;
   const isValidRelative = currentPattaNum >= 1 && currentPattaNum <= (partyOwner?.pattaCount || 0);
   const isExceededPattaNum = strictPatta && !!partyOwner && partyOwner.modelId === model.id && !isValidSequential && !isValidRelative;
 
@@ -176,6 +208,8 @@ export function getTicketPartyStatus(
     errorBannerText = `Partiya ${currentPartyStr} hali chop etilmagan! Avval «Patta» varag'ida chop eting.`;
   } else if (isWrongModelParty) {
     errorBannerText = `Partiya ${currentPartyStr} «${partyOwner?.modelName}» modeli uchun chiqarilgan!`;
+  } else if (isExceededPattaNum && ownedNumbers) {
+    errorBannerText = `Partiya ${currentPartyStr} pattalari: ${formatOwnedNumbers(ownedNumbers)} (${partyOwner?.pattaCount} ta)!`;
   } else if (isExceededPattaNum) {
     errorBannerText = minPattaForParty > 1
       ? `Partiya ${currentPartyStr} da pattalar ${minPattaForParty} dan ${maxPattaForParty} gacha (${partyOwner?.pattaCount} ta)!`
@@ -389,14 +423,26 @@ export function validateTicketForSubmission(
     ?? (partyOwner ? partyOwner.cumulativePattaCount - partyOwner.pattaCount + 1 : 1);
   const maxPattaForParty = partyOwner?.pattaEndNumber ?? partyOwner?.cumulativePattaCount ?? Number.MAX_SAFE_INTEGER;
 
+  const ownedNumbers = explicitPattaNumbers(partyOwner);
   let actualPattaNum = currentPattaNum;
-  if (
+  if (ownedNumbers) {
+    actualPattaNum = resolveOwnedPattaNumber(ownedNumbers, currentPattaNum);
+  } else if (
     currentPattaNum >= 1 &&
     currentPattaNum <= (partyOwner?.pattaCount || 0) &&
     minPattaForParty > 1 &&
     currentPattaNum < minPattaForParty
   ) {
     actualPattaNum = minPattaForParty + currentPattaNum - 1;
+  }
+
+  if (strictPatta && ownedNumbers && !ownedNumbers.includes(actualPattaNum)) {
+    return {
+      isValid: false,
+      errorType: 'error',
+      title: 'Patta raqami xato!',
+      message: `Partiya ${currentPartyStr} da faqat ${formatOwnedNumbers(ownedNumbers)} pattalar chiqarilgan! Patta ${currentPattaNum} bu partiyaga tegishli emas.`
+    };
   }
 
   if (strictPatta && (actualPattaNum < minPattaForParty || actualPattaNum > maxPattaForParty)) {

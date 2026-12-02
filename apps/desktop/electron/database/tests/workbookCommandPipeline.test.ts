@@ -960,12 +960,131 @@ describe(' workbook local command pipeline', () => {
       WHERE company_id = ? AND id IN ('party_reused', 'party_after_free_range') ORDER BY id`).all(companyId);
 
     expect(result).toMatchObject({ committed: true, status: 'PENDING_SYNC' });
+    // Every released number is refilled before the high-water mark: 3 is not left empty.
     expect(ranges).toEqual([
-      { id: 'party_after_free_range', patta_start_number: 4, patta_end_number: 5 },
+      { id: 'party_after_free_range', patta_start_number: 3, patta_end_number: 4 },
       { id: 'party_reused', patta_start_number: 1, patta_end_number: 2 }
     ]);
+    expect(db.prepare(`SELECT id, patta_numbers_json FROM parties WHERE company_id = ?
+      AND id IN ('party_reused', 'party_after_free_range') ORDER BY id`).all(companyId)).toEqual([
+      { id: 'party_after_free_range', patta_numbers_json: '[3,4]' },
+      { id: 'party_reused', patta_numbers_json: '[1,2]' }
+    ]);
     expect(db.prepare('SELECT next_patta_number FROM company_patta_sequences WHERE company_id = ?').get(companyId).next_patta_number)
-      .toBe(6);
+      .toBe(5);
+  });
+
+  describe('exact patta numbers (paper = PC = server)', () => {
+    const openPeriod = (db: any) => db.prepare(`INSERT INTO periods(id,company_id,name,start_date,is_closed,status,created_at,updated_at)
+      VALUES('dec',?,'Dekabr','2026-12-01',0,'OPEN','2026-12-01','2026-12-01')`).run(companyId);
+    let revision = 0;
+    const print = (batchId: string, parties: Array<{ id: string; partyNumber: string; count: number; pattaNumbers?: number[] }>) =>
+      workbookCommandPipeline.executeWorkbookCommand(userData, companyId, {
+        commandType: 'CompletePattaBatch', commandId: `cmd_${batchId}`, operationId: `op_${batchId}`, companyId, entityId: batchId,
+        payload: {
+          batchId, batchSettingsBaseRevision: revision++,
+          parties: parties.map((party) => ({ id: party.id, partyNumber: party.partyNumber, modelId: 'model_one', modelName: 'Model One',
+            color: 'Qora', pattaCount: party.count, ishSoniPerPatta: 10, ishSoni: 10 * party.count, totalIshSoni: 10 * party.count,
+            sizes: { M: party.count }, printedAt: '2026-12-02T08:00:00.000Z',
+            ...(party.pattaNumbers ? { pattaNumbers: party.pattaNumbers } : {}) })),
+          availableSizes: ['M'],
+          configs: [{ modelId: 'model_one', partyNumber: '', isCustomParty: false, totalIshSoni: '', color: 'Qora', sizes: { M: '' } }]
+        }
+      });
+    const archive = (operationId: string, ids: string[]) => workbookCommandPipeline.executeWorkbookCommand(userData, companyId, {
+      commandType: 'ArchivePartyHistory', commandId: operationId, operationId, companyId, entityId: companyId, payload: { partyRecordIds: ids }
+    });
+    const numbersOf = (db: any, id: string) => JSON.parse(db.prepare('SELECT patta_numbers_json FROM parties WHERE id = ?').get(id).patta_numbers_json);
+    const nextPatta = (db: any) => db.prepare('SELECT next_patta_number FROM company_patta_sequences WHERE company_id = ?').get(companyId).next_patta_number;
+
+    beforeEach(() => { revision = 0; });
+
+    it('260 (2741) -> 261 (2742..2749) -> 260 deleted -> 260 x4 = [2741, 2750, 2751, 2752], then 262 = [2753, 2754]', () => {
+      const db = seedModel();
+      openPeriod(db);
+      db.prepare(`INSERT INTO company_patta_sequences(company_id,next_patta_number,updated_at) VALUES(?,2741,'2026-12-01')`).run(companyId);
+      print('b260', [{ id: 'p260a', partyNumber: '260', count: 1 }]);
+      print('b261', [{ id: 'p261', partyNumber: '261', count: 8 }]);
+      expect(numbersOf(db, 'p260a')).toEqual([2741]);
+      expect(numbersOf(db, 'p261')).toEqual([2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749]);
+
+      archive('op_del_260', ['p260a']);
+      expect(db.prepare('SELECT is_archived, is_reusable FROM parties WHERE id = ?').get('p260a')).toEqual({ is_archived: 1, is_reusable: 1 });
+      const projection = require('../readers/projectionReader.cjs').loadWorkbookProjectionFromSqlite(db, companyId);
+      expect(projection.reusablePattaRanges).toEqual([{ start: 2741, end: 2741 }]);
+      expect(projection.nextPartyNumber).toBe(1);
+
+      print('b260b', [{ id: 'p260b', partyNumber: '260', count: 4 }]);
+      expect(numbersOf(db, 'p260b')).toEqual([2741, 2750, 2751, 2752]);
+      expect(db.prepare('SELECT patta_start_number, patta_end_number FROM parties WHERE id = ?').get('p260b'))
+        .toEqual({ patta_start_number: 2741, patta_end_number: 2752 });
+      expect(nextPatta(db)).toBe(2753);
+      // The outbox carries exactly the stored numbers to the server.
+      const sent = JSON.parse(db.prepare(`SELECT payload_json FROM local_outbox WHERE operation_id = 'op_b260b'`).get().payload_json);
+      expect(sent.parties[0].pattaNumbers).toEqual([2741, 2750, 2751, 2752]);
+
+      print('b262', [{ id: 'p262', partyNumber: '262', count: 2 }]);
+      expect(numbersOf(db, 'p262')).toEqual([2753, 2754]);
+      expect(numbersOf(db, 'p261')).toEqual([2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749]);
+    });
+
+    it('stores the printed numbers verbatim and refuses numbers an active party holds', () => {
+      const db = seedModel();
+      openPeriod(db);
+      print('b1', [{ id: 'pa', partyNumber: '1', count: 2, pattaNumbers: [5, 9] }]);
+      expect(numbersOf(db, 'pa')).toEqual([5, 9]);
+      expect(nextPatta(db)).toBe(10);
+      expect(() => print('b2', [{ id: 'pb', partyNumber: '2', count: 2, pattaNumbers: [9, 10] }]))
+        .toThrow(expect.objectContaining({ code: 'PATTA_RANGE_CONFLICT' }));
+      expect(db.prepare('SELECT COUNT(*) AS n FROM parties WHERE id = ?').get('pb').n).toBe(0);
+    });
+
+    it('freezes a deleted party that already had a ticket', () => {
+      const db = seedModel();
+      openPeriod(db);
+      print('b1', [{ id: 'pa', partyNumber: '1', count: 2 }]);
+      db.prepare(`INSERT INTO tickets(id,company_id,model_id,period_id,party_number,party_record_id,patta_number,qty,status,submitted_at,created_at)
+        VALUES('t1',?,'model_one','dec','1','pa',1,10,'CONFIRMED','2026-12-02','2026-12-02')`).run(companyId);
+      archive('op_del', ['pa']);
+      expect(db.prepare('SELECT is_archived, is_reusable FROM parties WHERE id = ?').get('pa')).toEqual({ is_archived: 1, is_reusable: 0 });
+      print('b2', [{ id: 'pb', partyNumber: '2', count: 1 }]);
+      expect(numbersOf(db, 'pb')).toEqual([3]);
+    });
+
+    it('month close keeps numbering continuous and freezes the closed month gaps', () => {
+      const db = seedModel();
+      openPeriod(db);
+      print('b1', [{ id: 'pa', partyNumber: '1', count: 2 }, { id: 'pb', partyNumber: '2', count: 2 }]);
+      archive('op_del', ['pa']);
+      workbookCommandPipeline.executeWorkbookCommand(userData, companyId, {
+        commandType: 'ClosePeriod', commandId: 'close_dec', operationId: 'close_dec', companyId, entityId: 'dec',
+        payload: { periodId: 'dec', endDate: '2026-12-31', nextPeriod: { id: 'jan', name: 'Yanvar', startDate: '2027-01-01' } }
+      });
+      expect(db.prepare('SELECT is_reusable FROM parties WHERE id = ?').get('pa').is_reusable).toBe(0);
+      expect(nextPatta(db)).toBe(5);
+      print('b2', [{ id: 'pc', partyNumber: '3', count: 1 }]);
+      expect(numbersOf(db, 'pc')).toEqual([5]);
+    });
+
+    it('series finish restarts party and patta numbers at 1 and closes every archived gap', () => {
+      const db = seedModel();
+      openPeriod(db);
+      print('b1', [{ id: 'pa', partyNumber: '1', count: 2 }, { id: 'pb', partyNumber: '2', count: 2 }]);
+      archive('op_del', ['pa']);
+      workbookCommandPipeline.executeWorkbookCommand(userData, companyId, {
+        commandType: 'CompletePartySeries', commandId: 'finish_dec', operationId: 'finish_dec', companyId, entityId: 'dec',
+        payload: { periodId: 'dec', endDate: '2026-12-20' }
+      });
+      expect(db.prepare('SELECT is_reusable, ended_operation_id FROM parties WHERE id = ?').get('pa'))
+        .toEqual({ is_reusable: 0, ended_operation_id: 'finish_dec' });
+      expect(db.prepare('SELECT ended_operation_id FROM parties WHERE id = ?').get('pb').ended_operation_id).toBe('finish_dec');
+      expect(nextPatta(db)).toBe(1);
+      const projection = require('../readers/projectionReader.cjs').loadWorkbookProjectionFromSqlite(db, companyId);
+      expect(projection.nextPartyNumber).toBe(1);
+      expect(projection.reusablePattaRanges).toEqual([]);
+      print('b2', [{ id: 'pc', partyNumber: '1', count: 2 }]);
+      expect(numbersOf(db, 'pc')).toEqual([1, 2]);
+    });
   });
 
   it('routes period, party, settings, series, and deactivation writes through the same durable outbox', () => {
@@ -1078,15 +1197,17 @@ describe(' workbook local command pipeline', () => {
     execute('CompletePartySeries', 'finishQ', 'party_series', 'Q', { periodId: 'Q', endDate: '2026-10-31' });
     const intent = JSON.parse(db.prepare(`SELECT payload_json FROM local_outbox WHERE operation_id='finishQ'`).get().payload_json);
     expect(intent.finishScopeHash).toMatch(/^[a-f0-9]{64}$/);
-    expect(db.prepare(`SELECT ended_at FROM parties WHERE id='B'`).get().ended_at).toBeNull();
+    // The local finish is provisional under its own operation id; the accepted
+    // feed fact for the same operation replaces its timestamp.
+    expect(db.prepare(`SELECT ended_operation_id FROM parties WHERE id='B'`).get().ended_operation_id).toBe('finishQ');
     applyChangesBatch(db, companyId, [
       event('party', 'A', 2, { partyRecordId: 'A', status: 'CLOSED', isClosed: true, closedAt: now,
         endedAt: now, endedOperationId: 'finishQ' }, '4'),
       event('party', 'B', 2, { partyRecordId: 'B', status: 'CLOSED', isClosed: true, closedAt: now,
         endedAt: now, endedOperationId: 'finishQ', monthClosedPeriodId: 'P' }, '5')
     ], '5');
-    expect(db.prepare(`SELECT ended_operation_id, month_closed_period_id FROM parties WHERE id='B'`).get())
-      .toEqual({ ended_operation_id: 'finishQ', month_closed_period_id: 'P' });
+    expect(db.prepare(`SELECT ended_at, ended_operation_id, month_closed_period_id FROM parties WHERE id='B'`).get())
+      .toEqual({ ended_at: now, ended_operation_id: 'finishQ', month_closed_period_id: 'P' });
     expect(db.prepare(`SELECT archive_json, sha256 FROM period_archives WHERE period_id='P'`).get()).toEqual(savedP);
     databaseManager.closeAllCompanyDatabases();
     const reopened = databaseManager.getCompanyDatabase(userData, companyId);
@@ -1136,8 +1257,8 @@ describe(' workbook local command pipeline', () => {
       commandType: 'CompletePartySeries', commandId: 'finishP', operationId: 'finishP',
       companyId, entityType: 'party_series', entityId: 'P', payload: { periodId: 'P', endDate: '2026-09-30' }
     });
-    expect(db.prepare(`SELECT status, ended_at FROM parties WHERE id='A'`).get())
-      .toEqual({ status: 'CLOSED', ended_at: null });
+    expect(db.prepare(`SELECT status, ended_operation_id FROM parties WHERE id='A'`).get())
+      .toEqual({ status: 'CLOSED', ended_operation_id: 'finishP' });
     expect(db.prepare(`SELECT next_patta_number FROM company_patta_sequences WHERE company_id=?`).get(companyId).next_patta_number).toBe(1);
     const outbox = db.prepare(`SELECT payload_json,local_archive_json FROM local_outbox WHERE operation_id='finishP'`).get();
     expect(JSON.parse(outbox.local_archive_json).effects.partyIds).toEqual(['A']);

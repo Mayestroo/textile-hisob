@@ -341,6 +341,8 @@ CREATE TABLE IF NOT EXISTS parties (
   is_closed INTEGER NOT NULL DEFAULT 0,
   closed_at TIMESTAMPTZ,
   archived_patta_numbers_json JSONB,
+  patta_numbers_json JSONB,
+  is_reusable BOOLEAN NOT NULL DEFAULT FALSE,
   status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE', -- 'ACTIVE', 'CLOSED'
   server_revision INTEGER NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -663,9 +663,14 @@ let splitPartyId: string | null = null;
     };
     expect(await apply('CompletePattaBatch', 'patta_batch', reusedRangeBatch.batchId, reusedRangeBatch))
       .toMatchObject({ status: 'APPLIED' });
-    expect((await pool!.query(`SELECT patta_start_number, patta_end_number FROM parties
+    // party_after_series [1, 2] already had a ticket on patta 2 when it was
+    // archived, so its numbers stay frozen; the next party continues at 3.
+    expect((await pool!.query(`SELECT id, is_reusable FROM parties
+      WHERE company_id = $1 AND id = 'party_after_series'`, [companyId])).rows)
+      .toEqual([{ id: 'party_after_series', is_reusable: false }]);
+    expect((await pool!.query(`SELECT patta_start_number, patta_end_number, patta_numbers_json FROM parties
       WHERE company_id = $1 AND id = 'party_reused_archive_range'`, [companyId])).rows)
-      .toEqual([{ patta_start_number: 1, patta_end_number: 2 }]);
+      .toEqual([{ patta_start_number: 3, patta_end_number: 4, patta_numbers_json: [3, 4] }]);
     await pool!.query(`UPDATE parties SET status = 'CLOSED', is_closed = 1
       WHERE company_id = $1 AND id = 'party_reused_archive_range'`, [companyId]);
   });

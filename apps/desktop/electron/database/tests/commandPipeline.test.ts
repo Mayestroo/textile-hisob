@@ -76,6 +76,25 @@ describe('Phase 2 Step 3: Local Transactional Command Pipeline & Durable Outbox 
     expect(db.prepare('SELECT qty FROM tickets WHERE id = ?').get(command.ticketId).qty).toBe(410);
   });
 
+  it('accepts only the exact printed numbers of a non-contiguous party', () => {
+    seedCompany(companyA);
+    const db = databaseManager.getCompanyDatabase(tempUserDataDir, companyA);
+    // 260 was reprinted after deletion with [2741, 2750, 2751, 2752]; 2742..2749 belong to 261.
+    db.prepare(`UPDATE parties SET ish_soni_per_patta = 10, patta_count = 4, patta_start_number = 2741,
+      patta_end_number = 2752, patta_numbers_json = '[2741,2750,2751,2752]' WHERE id = 'party_12'`).run();
+    const submit = (pattaNumber: number, suffix: string) => commandPipeline.executeSubmitTicketCommand(tempUserDataDir, companyA, {
+      commandId: `cmd-exact-${suffix}`, operationId: `op-exact-${suffix}`, companyId: companyA,
+      ticketId: `00000000-0000-4000-8000-00000000${suffix}`, modelId: 'model_101', partyRecordId: 'party_12',
+      partyNumber: '12', pattaNumber, qty: 10, allocationVersion: 1,
+      entries: [{ opName: 'Tikish', workerId: 1, qty: 10, rateSnapshot: 2 }]
+    });
+    expect(() => submit(2743, '2743')).toThrow(expect.objectContaining({ code: 'PATTA_NUMBER_OUT_OF_RANGE' }));
+    submit(2741, '2741');
+    submit(2750, '2750');
+    expect(db.prepare(`SELECT patta_number FROM tickets WHERE party_record_id = 'party_12' ORDER BY patta_number`).all()
+      .map((row: any) => row.patta_number)).toEqual([2741, 2750]);
+  });
+
   it('replaces a patta held for allocation review with a corrected entry, and refuses any other replacement', () => {
     seedCompany(companyA);
     const db = databaseManager.getCompanyDatabase(tempUserDataDir, companyA);

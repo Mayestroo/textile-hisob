@@ -43,7 +43,8 @@ const exactMigrations = [
   'deploy_worker_onboarding_profile_migration.sql',
   'deploy_historical_purge_fence_migration.sql',
   'deploy_allocation_resolution_migration.sql',
-  'deploy_staj_debt_ledger_migration.sql'
+  'deploy_staj_debt_ledger_migration.sql',
+  'deploy_party_patta_numbers_migration.sql'
 ].map((name, index) => ({ version: index + 1, name }));
 
 const exactForeignKeys = [

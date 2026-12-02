@@ -372,6 +372,23 @@ async function dispatchOutbox(db, companyId, syncClient, options = {}) {
             db.prepare(`UPDATE company_batch_settings SET server_revision = MAX(server_revision, ?), updated_at = ?
               WHERE company_id = ?`).run(acceptedSettingsRevision, res.committedAt || new Date().toISOString(), companyId);
           }
+          // The server stored exactly the printed numbers: mark new parties accepted
+          // and keep the local high-water mark at least past what was issued.
+          let issuedHighWater = 0;
+          for (const party of payload.parties || []) {
+            db.prepare(`UPDATE parties SET server_revision = MAX(server_revision, 1)
+              WHERE company_id = ? AND id = ? AND server_revision = 0`).run(companyId, party.partyRecordId);
+            for (const number of Array.isArray(party.pattaNumbers) ? party.pattaNumbers : []) {
+              issuedHighWater = Math.max(issuedHighWater, Number(number) || 0);
+            }
+          }
+          const pendingSeriesReset = db.prepare(`SELECT 1 FROM local_outbox WHERE company_id = ?
+            AND command_type = 'CompletePartySeries' AND status IN ('PENDING','SENDING') LIMIT 1`).get(companyId);
+          if (issuedHighWater > 0 && !pendingSeriesReset) {
+            db.prepare(`INSERT INTO company_patta_sequences(company_id, next_patta_number, updated_at) VALUES (?, ?, ?)
+              ON CONFLICT(company_id) DO UPDATE SET next_patta_number = MAX(next_patta_number, excluded.next_patta_number)`)
+              .run(companyId, issuedHighWater + 1, res.committedAt || new Date().toISOString());
+          }
           factsUpdated++;
         } else if (op.command_type === 'CompletePartySeries') {
           factsUpdated++;
@@ -489,11 +506,23 @@ function restoreRejectedLifecycleEffects(db, companyId, op) {
   db.transaction(() => {
     for (const party of record.before?.parties || []) {
       if (party.company_id !== companyId) continue;
+      // A provisional finish wrote this operation's own ended_at; clear only that.
       db.prepare(`UPDATE parties SET status = ?, is_closed = ?, closed_at = ?, archived_patta_numbers_json = ?,
+        ended_at = CASE WHEN ended_operation_id = ? THEN NULL ELSE ended_at END,
+        ended_operation_id = CASE WHEN ended_operation_id = ? THEN NULL ELSE ended_operation_id END,
         updated_at = ? WHERE company_id = ? AND id = ? AND updated_at = ? AND server_revision = ?
-        AND ended_at IS NULL AND month_closed_period_id IS NULL`)
+        AND (ended_at IS NULL OR ended_operation_id = ?) AND month_closed_period_id IS NULL`)
         .run(party.status, party.is_closed, party.closed_at, party.archived_patta_numbers_json,
-          party.updated_at, companyId, party.id, appliedAt, party.server_revision);
+          op.operation_id, op.operation_id,
+          party.updated_at, companyId, party.id, appliedAt, party.server_revision, op.operation_id);
+    }
+    for (const party of record.before?.archivedParties || []) {
+      db.prepare(`UPDATE parties SET is_reusable = ?,
+        ended_at = CASE WHEN ended_operation_id = ? THEN NULL ELSE ended_at END,
+        ended_operation_id = CASE WHEN ended_operation_id = ? THEN NULL ELSE ended_operation_id END,
+        updated_at = ? WHERE company_id = ? AND id = ? AND updated_at = ? AND server_revision = ?`)
+        .run(party.is_reusable, op.operation_id, op.operation_id, party.updated_at, companyId, party.id,
+          appliedAt, party.server_revision);
     }
     for (const ticket of record.before?.tickets || []) {
       if (record.kind === 'period-close-effects' &&

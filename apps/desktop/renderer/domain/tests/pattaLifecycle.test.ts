@@ -220,3 +220,16 @@ describe('exact-ID lifecycle cohorts separate from payroll', () => {
     });
   });
 });
+
+describe('lifecycle slots for non-contiguous printed numbers', () => {
+  it('creates one slot per printed number and never one for a number of another party', () => {
+    const { items } = selectLifecycleItems({
+      parties: [{ id: 'p260', companyId: 'c', modelId: 'm', pattaCount: 4, pattaStartNumber: 2741, pattaNumbers: [2741, 2750, 2751, 2752] }],
+      tickets: [{ id: 't1', companyId: 'c', modelId: 'm', partyRecordId: 'p260', pattaNumber: 2751, periodId: 'p', status: 'CONFIRMED', qty: 10 }],
+      periods: [{ id: 'p', isClosed: false }],
+      mode: 'current'
+    });
+    expect(items.map((item) => item.pattaNumber).sort((a, b) => a - b)).toEqual([2741, 2750, 2751, 2752]);
+    expect(items.find((item) => item.pattaNumber === 2751)?.ticketId).toBe('t1');
+  });
+});

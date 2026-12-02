@@ -35,6 +35,8 @@ describe('PattaJournalReader', () => {
         month_closed_period_id TEXT,
         archived_patta_numbers_json TEXT,
         is_archived INTEGER NOT NULL DEFAULT 0,
+        is_reusable INTEGER NOT NULL DEFAULT 0,
+        patta_numbers_json TEXT,
         status TEXT NOT NULL DEFAULT 'ACTIVE',
         server_revision INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
+import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, isPattaRangeConflict, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
 
 describe('manual sync company authority', () => {
   it('fails closed when auth and licensed companies disagree', () => {
@@ -84,5 +84,15 @@ describe('manual sync company authority', () => {
       success: true,
       result: { pushed: { attempted: 0, synced: 0, transientErrors: 0 } }
     }, 2)).toContain('2 ta buyruq lokal navbatda bor');
+  });
+});
+
+describe('patta range conflict notice', () => {
+  it('turns a refused print into an operator instruction instead of a raw error', () => {
+    const operation = { operation_id: 'op1', command_type: 'CompletePattaBatch', status: 'CONFLICT',
+      last_error: '{"code":"PATTA_RANGE_CONFLICT","message":"Patta numbers 2741 are already issued"}' };
+    expect(isPattaRangeConflict(operation)).toBe(true);
+    expect(summarizeFailedOutboxOperations([operation])[0]).toContain('qayta pechat qiling');
+    expect(isPattaRangeConflict({ ...operation, command_type: 'SubmitTicket' })).toBe(false);
   });
 });

@@ -469,7 +469,7 @@ function getOutboxDiagnostics(db, companyId) {
   `).all(companyId);
 
   stats.failedOperations = db.prepare(`
-    SELECT command_type, status, last_error, error_message, updated_at
+    SELECT operation_id, command_type, status, last_error, error_message, updated_at
     FROM local_outbox
     WHERE company_id = ? AND status IN ('CONFLICT', 'DEAD_LETTER')
     ORDER BY updated_at DESC, causal_sequence DESC

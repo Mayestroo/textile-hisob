@@ -21,6 +21,7 @@ export const PattaBatchView: React.FC = () => {
   const updatePattaBatchSize = useWorkbookStore((s) => s.updatePattaBatchSize);
   const batchPrintCompleted = useWorkbookStore((s) => s.batchPrintCompleted);
   const completePartySeries = useWorkbookStore((s) => s.completePartySeries);
+  const refreshPattaIssuance = useWorkbookStore((s) => s.refreshPattaIssuance);
   const addNotification = useWorkbookStore((s) => s.addNotification);
   const [sizeSystem, setSizeSystem] = useState<PattaSizeSystem>(() => {
     try {
@@ -123,7 +124,9 @@ export const PattaBatchView: React.FC = () => {
     const conflicts: Record<string, string> = {};
 
     // 1. Gather all existing party numbers in the current series (both active and closed from previous months)
-    const seriesHistory = (printedPartyHistory || []).filter((h) => h.isArchived !== true);
+    // Parties finished by CompletePartySeries leave the series; month-closed
+    // but unfinished parties stay in it.
+    const seriesHistory = (printedPartyHistory || []).filter((h) => h.isArchived !== true && !h.endedAt);
     const existingSeriesPartyNumbers = new Set<string>();
     for (const h of seriesHistory) {
       const pStr = String(h.partyNumber || '').trim();
@@ -351,6 +354,9 @@ export const PattaBatchView: React.FC = () => {
       });
 
     if (itemsToPrint.length > 0) {
+      // Numbers are fixed when the print window opens: fetch other PCs'
+      // issuances and the current reusable numbers first.
+      await refreshPattaIssuance();
       setPrintBatchItems(itemsToPrint);
     }
   };

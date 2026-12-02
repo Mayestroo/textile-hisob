@@ -119,7 +119,8 @@ async function readCompanySnapshot(client, companyId) {
       p.ish_soni_per_patta, p.total_ish_soni, p.ish_soni,
       p.cumulative_ish_soni, p.sizes_json, p.size_order_json, p.printed_at, p.is_closed, p.closed_at,
        p.ended_at, p.ended_operation_id, p.month_closed_period_id,
-      p.archived_patta_numbers_json, p.status, p.is_archived, p.server_revision, p.created_at, p.updated_at
+      p.archived_patta_numbers_json, p.status, p.is_archived, p.is_reusable, p.patta_numbers_json,
+      p.server_revision, p.created_at, p.updated_at
     FROM parties p
     LEFT JOIN model_id_aliases a ON a.company_id = p.company_id AND a.legacy_model_id = p.model_id
     LEFT JOIN protected_party_patta_ranges r ON r.company_id = p.company_id AND r.party_record_id = p.id
@@ -137,6 +138,8 @@ async function readCompanySnapshot(client, companyId) {
     cumulativePattaCount: numberValue(row.cumulative_patta_count),
     pattaStartNumber: numberValue(row.patta_start_number, null),
     pattaEndNumber: numberValue(row.patta_end_number, null),
+    ...(Array.isArray(row.patta_numbers_json) && row.patta_numbers_json.length
+      ? { pattaNumbers: row.patta_numbers_json.map(Number) } : {}),
     ishSoniPerPatta: numberValue(row.ish_soni_per_patta, null),
     totalIshSoni: numberValue(row.total_ish_soni, null),
     ishSoni: numberValue(row.ish_soni),
@@ -152,6 +155,7 @@ async function readCompanySnapshot(client, companyId) {
     archivedPattaNumbers: jsonValue(row.archived_patta_numbers_json, []),
     status: row.status,
     isArchived: Boolean(row.is_archived),
+    isReusable: Boolean(row.is_reusable),
     serverRevision: numberValue(row.server_revision),
     createdAt: dateValue(row.created_at),
     updatedAt: dateValue(row.updated_at)

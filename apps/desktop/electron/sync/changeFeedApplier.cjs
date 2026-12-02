@@ -634,6 +634,16 @@ function applyPeriodChange(db, companyId, entityId, changeType, payload, entityR
   }
 }
 
+// The server's exact printed list; a stored list is never replaced by absence.
+function remotePattaNumbersJson(payload) {
+  if (!Array.isArray(payload.pattaNumbers) || payload.pattaNumbers.length === 0) return null;
+  const numbers = payload.pattaNumbers.map(Number);
+  if (numbers.some((number) => !Number.isSafeInteger(number) || number < 1) || new Set(numbers).size !== numbers.length) {
+    throw new Error('INVALID_REMOTE_PATTA_NUMBERS');
+  }
+  return JSON.stringify(numbers);
+}
+
 function applyPartyChange(db, companyId, entityId, changeType, payload, entityRevision = 1) {
   const partyId = String(payload.partyRecordId || payload.id || entityId);
   const current = db.prepare(`SELECT company_id, server_revision, status, is_closed, closed_at, size_order_json,
@@ -642,12 +652,14 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
   const finishPresent = Object.prototype.hasOwnProperty.call(payload, 'endedAt') || Object.prototype.hasOwnProperty.call(payload, 'endedOperationId');
   if (finishPresent && (!payload.endedAt || !Number.isFinite(Date.parse(payload.endedAt)) ||
     typeof payload.endedOperationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.endedOperationId))) throw new Error('INVALID_PARTY_FINISH_PROOF');
-  if (current?.ended_operation_id && finishPresent && (current.ended_operation_id !== payload.endedOperationId || current.ended_at !== payload.endedAt)) throw new Error('CONFLICTING_PARTY_FINISH_PROOF');
+  // A local CompletePartySeries writes a provisional ended_at under its own
+  // operation id; the accepted fact for that same operation replaces its time.
+  if (current?.ended_operation_id && finishPresent && current.ended_operation_id !== payload.endedOperationId) throw new Error('CONFLICTING_PARTY_FINISH_PROOF');
   if (current?.month_closed_period_id && payload.monthClosedPeriodId != null && current.month_closed_period_id !== payload.monthClosedPeriodId) throw new Error('CONFLICTING_PARTY_MONTH_PROOF');
   if (payload.monthClosedPeriodId != null && !db.prepare(`SELECT 1 FROM periods WHERE company_id = ? AND id = ? AND is_closed = 1 AND close_operation_id IS NOT NULL`).get(companyId, payload.monthClosedPeriodId)) throw new Error('INVALID_PARTY_MONTH_PROOF');
   if (current && Number(current.server_revision || 0) >= Number(entityRevision || 0)) {
     if (Number(current.server_revision || 0) === Number(entityRevision || 0)) {
-      if (finishPresent && !current.ended_operation_id && current.status === 'CLOSED') {
+      if (finishPresent && (!current.ended_operation_id || current.ended_at !== payload.endedAt) && current.status === 'CLOSED') {
         db.prepare(`UPDATE parties SET ended_at = ?, ended_operation_id = ? WHERE company_id = ? AND id = ?`)
           .run(payload.endedAt, payload.endedOperationId, companyId, partyId);
       }
@@ -664,7 +676,7 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
   // close/carry patch; omission on older clients is never a clear instruction.
   const applyProof = () => {
     if (!current) return;
-    if (finishPresent) db.prepare(`UPDATE parties SET ended_at = COALESCE(ended_at, ?), ended_operation_id = COALESCE(ended_operation_id, ?) WHERE company_id = ? AND id = ?`)
+    if (finishPresent) db.prepare(`UPDATE parties SET ended_at = ?, ended_operation_id = ? WHERE company_id = ? AND id = ?`)
       .run(payload.endedAt, payload.endedOperationId, companyId, partyId);
     if (payload.monthClosedPeriodId) db.prepare(`UPDATE parties SET month_closed_period_id = COALESCE(month_closed_period_id, ?) WHERE company_id = ? AND id = ?`)
       .run(payload.monthClosedPeriodId, companyId, partyId);
@@ -672,8 +684,8 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
   if (!hasFullPartyPayload && payload.isArchived === true) {
     if (current) {
       db.prepare(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = 1, closed_at = ?,
-        server_revision = ?, updated_at = ? WHERE company_id = ? AND id = ?`)
-         .run(payload.closedAt || now, entityRevision, now, companyId, partyId);
+        is_reusable = ?, server_revision = ?, updated_at = ? WHERE company_id = ? AND id = ?`)
+         .run(payload.closedAt || now, payload.isReusable === true ? 1 : 0, entityRevision, now, companyId, partyId);
       applyProof();
     }
     return;
@@ -714,7 +726,7 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
   const values = [
     partyId, companyId, payload.partyNumber, payload.physicalPartyNumber || payload.partyNumber, payload.modelId,
     payload.modelName || null, payload.color || null, Number(payload.pattaCount || 0), Number(payload.cumulativePattaCount || 0),
-    payload.pattaStartNumber ?? null, payload.pattaEndNumber ?? null,
+    payload.pattaStartNumber ?? null, payload.pattaEndNumber ?? null, remotePattaNumbersJson(payload),
     payload.ishSoniPerPatta ?? null, payload.totalIshSoni ?? null, Number(payload.ishSoni || 0),
     Number(payload.cumulativeIshSoni || 0), JSON.stringify(payload.sizes || {}), payload.sizeOrder == null ? null : JSON.stringify(payload.sizeOrder), payload.printedAt || now, 0,
     JSON.stringify(payload.archivedPattaNumbers || []), 'ACTIVE', now, now, entityRevision
@@ -726,11 +738,11 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
     const payloadIsClosed = payload.status === 'CLOSED' || payload.isClosed === true || payload.isArchived === true;
     const updateParty = preserveClosedState
       ? `UPDATE parties SET model_name = ?, color = ?, patta_count = ?, cumulative_patta_count = ?,
-        patta_start_number = ?, patta_end_number = ?,
+        patta_start_number = ?, patta_end_number = ?, patta_numbers_json = COALESCE(?, patta_numbers_json),
         ish_soni_per_patta = ?, total_ish_soni = ?, ish_soni = ?, cumulative_ish_soni = ?, sizes_json = ?, size_order_json = ?,
         printed_at = ?, server_revision = ?, updated_at = ? WHERE company_id = ? AND id = ?`
       : `UPDATE parties SET model_name = ?, color = ?, patta_count = ?, cumulative_patta_count = ?,
-      patta_start_number = ?, patta_end_number = ?,
+      patta_start_number = ?, patta_end_number = ?, patta_numbers_json = COALESCE(?, patta_numbers_json),
       ish_soni_per_patta = ?, total_ish_soni = ?, ish_soni = ?, cumulative_ish_soni = ?, sizes_json = ?, size_order_json = ?,
       printed_at = ?, archived_patta_numbers_json = ?, status = ?, is_closed = ?,
       closed_at = CASE WHEN ? THEN ? ELSE closed_at END,
@@ -738,7 +750,7 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
       WHERE company_id = ? AND id = ?`;
     const partyValues = [
       payload.modelName || null, payload.color || null, Number(payload.pattaCount || 0), Number(payload.cumulativePattaCount || 0),
-      payload.pattaStartNumber ?? null, payload.pattaEndNumber ?? null,
+      payload.pattaStartNumber ?? null, payload.pattaEndNumber ?? null, remotePattaNumbersJson(payload),
       payload.ishSoniPerPatta ?? null, payload.totalIshSoni ?? null, Number(payload.ishSoni || 0),
       Number(payload.cumulativeIshSoni || 0), JSON.stringify(payload.sizes || {}), current ? current.size_order_json : (payload.sizeOrder == null ? null : JSON.stringify(payload.sizeOrder)), payload.printedAt || now
     ];
@@ -758,11 +770,11 @@ function applyPartyChange(db, companyId, entityId, changeType, payload, entityRe
   } else {
     db.prepare(`INSERT INTO parties (
       id, company_id, party_number, physical_party_number, model_id, model_name, color, patta_count,
-      cumulative_patta_count, patta_start_number, patta_end_number,
+      cumulative_patta_count, patta_start_number, patta_end_number, patta_numbers_json,
       ish_soni_per_patta, total_ish_soni, ish_soni, cumulative_ish_soni,
        sizes_json, size_order_json, printed_at, is_closed, archived_patta_numbers_json, status, created_at, updated_at,
       provenance, server_revision
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REMOTE_SYNC', ?)`)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REMOTE_SYNC', ?)`)
        .run(...values);
      if (finishPresent || payload.monthClosedPeriodId) {
        db.prepare(`UPDATE parties SET ended_at = ?, ended_operation_id = ?, month_closed_period_id = ? WHERE company_id = ? AND id = ?`)
