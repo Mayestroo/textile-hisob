@@ -452,6 +452,25 @@ function getNextEntityRevision(db, companyId, entityType, entityId, currentRevis
   return Number(currentRevision || 0) + Number(pending?.count || 0);
 }
 
+// Batch-form drafts are saved after every pause in typing. A settings update
+// that was never sent (no attempt, nothing depends on it, and it is the newest
+// batch mutation) is replaced by the newer one, so the queue holds at most one
+// draft instead of growing with every keystroke. The newer update then takes
+// over the same base revision because the superseded one no longer counts.
+function supersedeUnsentBatchSettings(db, companyId) {
+  const latest = db.prepare(`SELECT operation_id, command_type, status, attempt_count FROM local_outbox
+    WHERE company_id = ? AND status IN ('PENDING', 'SENDING')
+      AND (command_type = 'UpdateBatchSettings' OR command_type = 'CompletePattaBatch')
+    ORDER BY rowid DESC LIMIT 1`).get(companyId);
+  if (!latest || latest.command_type !== 'UpdateBatchSettings' || latest.status !== 'PENDING'
+    || Number(latest.attempt_count || 0) !== 0) return false;
+  const dependent = db.prepare(`SELECT 1 FROM local_outbox WHERE company_id = ? AND depends_on_operation_id = ?
+    AND status NOT IN ('SUPERSEDED') LIMIT 1`).get(companyId, latest.operation_id);
+  if (dependent) return false;
+  updateOperationStatus(db, companyId, latest.operation_id, 'SUPERSEDED', 'SUPERSEDED_BY_NEWER_BATCH_SETTINGS');
+  return true;
+}
+
 function getNextBatchSettingsRevision(db, companyId, currentRevision) {
   const pending = db.prepare(`SELECT COUNT(*) AS count FROM local_outbox
     WHERE company_id = ? AND status IN ('PENDING', 'SENDING')
@@ -1068,9 +1087,13 @@ function executeWorkbookMutation(db, normalized, options) {
 // A party deleted in the current open month before any accepted or pending
 // ticket gives its numbers back. Anything else is hidden but stays frozen.
 function isPartyReusableOnArchive(db, companyId, partyId) {
-  const party = db.prepare(`SELECT p.id, p.is_archived, p.ended_at, p.month_closed_period_id
+  const party = db.prepare(`SELECT p.id, p.is_archived, p.is_reusable, p.ended_at, p.month_closed_period_id
     FROM parties p WHERE p.company_id = ? AND p.id = ?`).get(companyId, partyId);
-  if (!party || Number(party.is_archived) === 1 || party.ended_at || party.month_closed_period_id) return false;
+  if (!party) return false;
+  // Archiving again (a second PC deleting the same party) keeps its decision:
+  // numbers already released and maybe reprinted must not be frozen back.
+  if (Number(party.is_archived) === 1) return Number(party.is_reusable) === 1;
+  if (party.ended_at || party.month_closed_period_id) return false;
   const ticket = db.prepare(`SELECT 1 FROM tickets WHERE company_id = ? AND party_record_id = ? AND status != 'VOIDED' LIMIT 1`)
     .get(companyId, partyId);
   return !ticket;
@@ -1527,6 +1550,7 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
         localOnlyDelete = true;
       }
     }
+    if (normalized.commandType === 'UpdateBatchSettings') supersedeUnsentBatchSettings(db, normalized.companyId);
     if (effectiveBaseRevision === undefined) {
       effectiveBaseRevision = executeWorkbookMutation(db, normalized, options);
     }

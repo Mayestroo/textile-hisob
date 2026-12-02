@@ -90,6 +90,33 @@ describe(' workbook local command pipeline', () => {
     void db;
   });
 
+  it('keeps at most one unsent batch-form draft in the outbox while the operator types', () => {
+    const db = seedModel('model_a');
+    const save = (operationId: string, count: string) => workbookCommandPipeline.executeWorkbookCommand(userData, companyId, {
+      commandType: 'UpdateBatchSettings', commandId: `cmd_${operationId}`, operationId, companyId, entityId: companyId,
+      payload: { availableSizes: ['M'], configs: [{ modelId: 'model_a', partyNumber: '', isCustomParty: false,
+        totalIshSoni: '', color: 'Qora', sizes: { M: count } }] }
+    });
+    save('op_draft_1', '1');
+    save('op_draft_2', '12');
+    save('op_draft_3', '125');
+    const queued = () => db.prepare(`SELECT operation_id, status, base_revision FROM local_outbox
+      WHERE command_type = 'UpdateBatchSettings' ORDER BY rowid`).all();
+    expect(queued()).toEqual([
+      { operation_id: 'op_draft_1', status: 'SUPERSEDED', base_revision: 0 },
+      { operation_id: 'op_draft_2', status: 'SUPERSEDED', base_revision: 0 },
+      { operation_id: 'op_draft_3', status: 'PENDING', base_revision: 0 }
+    ]);
+    expect(JSON.parse(db.prepare('SELECT sizes_json FROM patta_batch_settings WHERE model_id = ?').get('model_a').sizes_json)).toEqual({ M: '125' });
+    // A draft that was already attempted may have reached the server: it stays.
+    db.prepare(`UPDATE local_outbox SET attempt_count = 1 WHERE operation_id = 'op_draft_3'`).run();
+    save('op_draft_4', '1250');
+    expect(queued().slice(2)).toEqual([
+      { operation_id: 'op_draft_3', status: 'PENDING', base_revision: 0 },
+      { operation_id: 'op_draft_4', status: 'PENDING', base_revision: 1 }
+    ]);
+  });
+
   it('persists new-party size order immutably through update, close, and SQLite reopen', () => {
     seedModel('ordered_model');
     const submit = (commandType: string, operationId: string, entityId: string, payload: Record<string, any>) =>
@@ -998,6 +1025,15 @@ describe(' workbook local command pipeline', () => {
     const nextPatta = (db: any) => db.prepare('SELECT next_patta_number FROM company_patta_sequences WHERE company_id = ?').get(companyId).next_patta_number;
 
     beforeEach(() => { revision = 0; });
+
+    it('a second delete of an already archived party keeps its numbers released', () => {
+      const db = seedModel();
+      openPeriod(db);
+      print('b1', [{ id: 'p1', partyNumber: '1', count: 2 }]);
+      archive('op_del_a', ['p1']);
+      archive('op_del_b', ['p1']);
+      expect(db.prepare('SELECT is_reusable FROM parties WHERE id = ?').get('p1')).toEqual({ is_reusable: 1 });
+    });
 
     it('260 (2741) -> 261 (2742..2749) -> 260 deleted -> 260 x4 = [2741, 2750, 2751, 2752], then 262 = [2753, 2754]', () => {
       const db = seedModel();

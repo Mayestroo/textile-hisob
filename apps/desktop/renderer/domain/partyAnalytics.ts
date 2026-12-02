@@ -91,7 +91,8 @@ export function buildPartyTicketsList(
   const actualNumbers = new Set(slots.map(slot => slot.actual));
   const resolveNumber = (number: number): number | undefined => {
     if (actualNumbers.has(number)) return number;
-    if (Number.isSafeInteger(number) && number >= 1 && number <= slots.length) return slots[number - 1].actual;
+    if (Number.isSafeInteger(number) && number >= 1 && number <= slots.length
+      && slots.every(slot => number < slot.actual)) return slots[number - 1].actual;
     return undefined;
   };
   const ticketByPattaNumber = new Map<number, SubmittedTicketRecord>();

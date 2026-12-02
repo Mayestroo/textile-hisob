@@ -66,7 +66,8 @@ function partySlotNumbers(party: LifecycleParty): number[] {
 function resolvePartySlot(party: LifecycleParty, pattaNumber: number): number | undefined {
   const numbers = partySlotNumbers(party);
   if (numbers.includes(pattaNumber)) return pattaNumber;
-  return pattaNumber >= 1 && pattaNumber <= numbers.length ? numbers[pattaNumber - 1] : undefined;
+  return pattaNumber >= 1 && pattaNumber <= numbers.length && pattaNumber < Math.min(...numbers)
+    ? numbers[pattaNumber - 1] : undefined;
 }
 
 export function selectLifecycleItems(input: {

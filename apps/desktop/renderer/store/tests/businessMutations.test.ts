@@ -107,3 +107,25 @@ describe('workbook projection refresh draft preservation', () => {
     expect(order).toEqual(['pull-start', 'pull-end', 'reconnect']);
   });
 });
+
+describe('reconnect coalescing', () => {
+  it('shares one waiting reconnect instead of stacking one per save', async () => {
+    let release: (value: any) => void = () => {};
+    const SyncReconnect = vi.fn(() => new Promise((resolve) => { release = resolve; }));
+    const eAPI = { SyncReconnect };
+    const first = runReconnect(eAPI, 'company_coalesce');
+    // Not started yet: a second caller simply shares it.
+    expect(runReconnect(eAPI, 'company_coalesce')).toBe(first);
+    await vi.waitFor(() => expect(SyncReconnect).toHaveBeenCalledTimes(1));
+    // While it runs, later saves queue exactly one follow-up reconnect.
+    const second = runReconnect(eAPI, 'company_coalesce');
+    const third = runReconnect(eAPI, 'company_coalesce');
+    expect(second).toBe(third);
+    release({ success: true });
+    await first;
+    await vi.waitFor(() => expect(SyncReconnect).toHaveBeenCalledTimes(2));
+    release({ success: true });
+    await second;
+    expect(SyncReconnect).toHaveBeenCalledTimes(2);
+  });
+});

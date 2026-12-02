@@ -15,6 +15,8 @@ import { DEFAULT_BATCH_SIZES } from '../constants/batchConstants';
 import { buildBatchSettingsPayload, buildBatchPrintMutation, buildPartySummary } from './pattaBatch';
 import { createWorkbookCommand, localCommitSyncNotice, reloadWorkbookProjection, runReconnect, submitWorkbookCommand } from './businessMutations';
 import { normalizePattaSizeCounts } from '../domain/pattaQuantity';
+
+const PRINT_SYNC_WAIT_MS = 4000;
 import { formatDateIso } from '../utils/formatters';
 
 export const useWorkbookStore = create<WorkbookStore>((...args) => {
@@ -273,7 +275,14 @@ export const useWorkbookStore = create<WorkbookStore>((...args) => {
       const context = await getContext();
       if (!context?.success) return;
       const eAPI = getElectronApi();
-      try { await runReconnect(eAPI, context.companyId); } catch { /* offline: local authority */ }
+      // Wait a few seconds at most: a slow VPS or a long queue must not freeze
+      // the Print button. The server still refuses any number taken meanwhile.
+      try {
+        await Promise.race([
+          runReconnect(eAPI, context.companyId),
+          new Promise((resolve) => setTimeout(resolve, PRINT_SYNC_WAIT_MS))
+        ]);
+      } catch { /* offline: local authority */ }
       try {
         const projection = await reloadWorkbookProjection(eAPI, context.companyId);
         if (get().licenseStatus?.companyId !== context.companyId) return;
@@ -282,7 +291,11 @@ export const useWorkbookStore = create<WorkbookStore>((...args) => {
           nextPartyNumber: projection.nextPartyNumber,
           reusablePattaRanges: projection.reusablePattaRanges,
           printedPartyHistory: projection.printedPartyHistory,
-          submittedTickets: projection.submittedTickets
+          submittedTickets: projection.submittedTickets,
+          // The pull may carry another PC's batch-settings change; the print
+          // must use the revision SQLite now holds or it fails REVISION_CONFLICT.
+          batchSettingsServerRevision: projection.batchSettingsServerRevision,
+          batchSettingsPrintRevision: projection.batchSettingsPrintRevision
         });
       } catch { /* keep the current projection */ }
     },

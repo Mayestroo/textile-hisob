@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, isPattaRangeConflict, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
+import { allowsManualSync, BACKGROUND_CHANGE_POLL_INTERVAL_MS, isEditableInputTarget, reconnectRequiresProjectionReload, resolveManualSyncCompany, shouldRunBackgroundSync, isPattaRangeConflict, shouldDeferProjectionReload, summarizeFailedOutboxOperations, summarizeReconnectFailure } from '../ConnectionStatus';
 
 describe('manual sync company authority', () => {
   it('fails closed when auth and licensed companies disagree', () => {
@@ -94,5 +94,13 @@ describe('patta range conflict notice', () => {
     expect(isPattaRangeConflict(operation)).toBe(true);
     expect(summarizeFailedOutboxOperations([operation])[0]).toContain('qayta pechat qiling');
     expect(isPattaRangeConflict({ ...operation, command_type: 'SubmitTicket' })).toBe(false);
+  });
+});
+
+describe('projection reload while typing', () => {
+  it('waits until the operator pauses typing before a full reload', () => {
+    expect(shouldDeferProjectionReload(0, 10_000)).toBe(false);
+    expect(shouldDeferProjectionReload(9_000, 10_000)).toBe(true);
+    expect(shouldDeferProjectionReload(8_400, 10_000)).toBe(false);
   });
 });

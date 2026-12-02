@@ -28,6 +28,18 @@ export function isEditableInputTarget(target: unknown): boolean {
   return ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName) || element.isContentEditable === true;
 }
 
+export const TYPING_IDLE_BEFORE_RELOAD_MS = 1_500;
+
+/**
+ * A full projection reload reads ~6 MB from SQLite and redraws the workbook;
+ * mid-typing it makes keystrokes stutter. While the operator is typing the
+ * reload waits (the projection stays dirty) and runs at the next poll after
+ * a short pause. Local and server checks still guard every submission.
+ */
+export function shouldDeferProjectionReload(lastKeyAt: number, now: number): boolean {
+  return lastKeyAt > 0 && now - lastKeyAt < TYPING_IDLE_BEFORE_RELOAD_MS;
+}
+
 export function shouldRunBackgroundSync(online: boolean, hasCompany: boolean, documentVisible: boolean): boolean {
   return online && hasCompany && documentVisible;
 }
@@ -138,6 +150,12 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
   const projectionDirty = useRef(false);
   const pullContinuationTimer = useRef<number | undefined>(undefined);
   const notifiedPattaConflicts = useRef(new Set<string>());
+  const lastKeyAt = useRef(0);
+  useEffect(() => {
+    const onKey = () => { lastKeyAt.current = Date.now(); };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
   const markDisconnected = () => {
     const state = useWorkbookStore.getState();
     if (!state.isServerConnected && state.payrollValuation.syncStatus !== 'CURRENT') return;
@@ -217,6 +235,9 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
               if (!useWorkbookStore.getState().isServerConnected) {
                 useWorkbookStore.setState({ isServerConnected: true });
               }
+            } else if (shouldDeferProjectionReload(lastKeyAt.current, Date.now())) {
+              // The operator is typing: the next pull poll reloads after a pause.
+              projectionDirty.current = true;
             } else {
               const refreshed = await reloadWorkbookProjection(eAPI, activeCompanyId);
               if (!isCurrent()) return;
@@ -306,6 +327,10 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
         if (!useWorkbookStore.getState().isServerConnected) {
           useWorkbookStore.setState({ isServerConnected: true });
         }
+        return;
+      }
+      if (shouldDeferProjectionReload(lastKeyAt.current, Date.now())) {
+        if (!useWorkbookStore.getState().isServerConnected) useWorkbookStore.setState({ isServerConnected: true });
         return;
       }
 

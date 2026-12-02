@@ -715,7 +715,7 @@ async function executeCompletePartySeries(client, companyId, operationId, payloa
 
 async function executeArchivePartyHistory(client, companyId, operationId, payload) {
   const ids = [...payload.partyRecordIds].sort();
-  const current = await client.query(`SELECT p.id, p.is_archived, p.ended_at, p.month_closed_period_id,
+  const current = await client.query(`SELECT p.id, p.is_archived, p.is_reusable, p.ended_at, p.month_closed_period_id,
       EXISTS (SELECT 1 FROM tickets t WHERE t.company_id = p.company_id AND t.party_record_id = p.id
         AND t.status <> 'VOIDED') AS has_ticket
     FROM parties p WHERE p.company_id = $1 AND p.id = ANY($2::varchar[]) ORDER BY p.id FOR UPDATE OF p`, [companyId, ids]);
@@ -727,7 +727,11 @@ async function executeArchivePartyHistory(client, companyId, operationId, payloa
   for (const row of current.rows) {
     // Only a party deleted in the current open month before any ticket gives
     // its numbers back; anything else is hidden but its numbers stay frozen.
-    const reusable = !row.is_archived && !row.ended_at && !row.month_closed_period_id && !row.has_ticket;
+    // Archiving an archived party again keeps its earlier decision, so a
+    // second PC's delete cannot freeze numbers that were already reprinted.
+    const reusable = row.is_archived
+      ? row.is_reusable === true
+      : !row.ended_at && !row.month_closed_period_id && !row.has_ticket;
     const updated = await client.query(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = TRUE, is_reusable = $4,
       closed_at = COALESCE(closed_at, $1), server_revision = server_revision + 1, updated_at = $1
       WHERE company_id = $2 AND id = $3 RETURNING server_revision`, [now, companyId, row.id, reusable]);

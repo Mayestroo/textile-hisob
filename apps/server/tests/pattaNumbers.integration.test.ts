@@ -160,6 +160,22 @@ describeDisposable('PostgreSQL 16 exact patta numbers (paper = PC = server)', ()
     expect(await ticket(3, 'p261', '261', 2743)).toMatchObject({ status: 'APPLIED' });
   });
 
+  it('accepts different pattas of one party sent at the same moment from two devices', async () => {
+    const numbers = [2755, 2756, 2757, 2758, 2759, 2760, 2761, 2762];
+    expect(await apply('CreateParty', 'party', 'p_parallel', partyPayload('p_parallel', '280', 8, numbers))).toMatchObject({ status: 'APPLIED' });
+    const reqB = { auth: { ...req.auth, deviceId: 'device-workbook-test-b' } };
+    const results = await Promise.all(numbers.map((pattaNumber, index) => {
+      const ticketId = `00000000-0000-4000-8000-${String(710000 + index).padStart(12, '0')}`;
+      const payload = { ...ids('parallel'), ticketId, modelId: 'pn_model', periodId: 'pn_period', partyNumber: '280',
+        partyRecordId: 'p_parallel', pattaNumber, qty: 10, effectiveDate: '2026-11-03', submittedAt: '2026-11-03T11:00:00.000Z',
+        entries: [{ opName: 'Sew', workerId: 951, qty: 10 }] };
+      return processSingleOperation(pool, index % 2 ? reqB : req, operation('SubmitTicket', 'ticket', ticketId, payload));
+    }));
+    expect(results.map((result: any) => result.status)).toEqual(numbers.map(() => 'APPLIED'));
+    expect((await pool!.query(`SELECT patta_number FROM tickets WHERE company_id = $1 AND party_record_id = 'p_parallel'
+      ORDER BY patta_number`, [companyId])).rows.map((row: any) => Number(row.patta_number))).toEqual(numbers);
+  });
+
   it('freezes a party deleted after its tickets and keeps the unused rest of a gap free', async () => {
     // 261 already has a ticket: deleting it must not release 2742..2749.
     expect(await archive(['p261'])).toMatchObject({ status: 'APPLIED' });
@@ -169,7 +185,7 @@ describeDisposable('PostgreSQL 16 exact patta numbers (paper = PC = server)', ()
   });
 
   it('freezes released numbers when the month closes and continues the numbering', async () => {
-    expect(await apply('CreateParty', 'party', 'p270', partyPayload('p270', '270', 2, [2755, 2756]))).toMatchObject({ status: 'APPLIED' });
+    expect(await apply('CreateParty', 'party', 'p270', partyPayload('p270', '270', 2, [2763, 2764]))).toMatchObject({ status: 'APPLIED' });
     expect(await archive(['p270'])).toMatchObject({ status: 'APPLIED' });
     expect((await storedNumbers('p270')).is_reusable).toBe(true);
     await pool!.query(`UPDATE tickets SET is_closed = 1 WHERE company_id = $1`, [companyId]);
@@ -178,9 +194,9 @@ describeDisposable('PostgreSQL 16 exact patta numbers (paper = PC = server)', ()
     if (closed.status !== 'APPLIED') throw new Error(`ClosePeriod failed: ${JSON.stringify(closed)}`);
     const frozen = await pool!.query(`SELECT is_reusable, month_closed_period_id FROM parties WHERE company_id = $1 AND id = 'p270'`, [companyId]);
     expect(frozen.rows[0]).toEqual({ is_reusable: false, month_closed_period_id: 'pn_period' });
-    expect(await apply('CreateParty', 'party', 'p270_reuse', partyPayload('p270_reuse', '271', 1, [2755])))
+    expect(await apply('CreateParty', 'party', 'p270_reuse', partyPayload('p270_reuse', '271', 1, [2763])))
       .toMatchObject({ status: 'REJECTED', error: { code: 'PATTA_RANGE_CONFLICT' } });
     // Numbering after a month close continues from the high-water mark.
-    expect(await nextPatta()).toBe(2757);
+    expect(await nextPatta()).toBe(2765);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -1279,6 +1279,27 @@ describe('Phase 2 Step 1: Local SQLite Engine & V1-> Migration Foundation', () =
         db.close();
       }
     }).toThrow();
+  });
+
+  it('rechecks a reused connection at most once per interval and still catches damage after it', () => {
+    databaseManager.getCompanyDatabase(tempUserDataDir, companyId);
+    const db = databaseManager.getCompanyDatabase(tempUserDataDir, companyId);
+    db.pragma('foreign_keys = OFF');
+    db.prepare(`INSERT INTO ticket_entries (id, ticket_id, company_id, op_name, worker_id, qty, created_at)
+      VALUES ('orphan-reuse', 'missing-ticket-reuse', ?, 'Bichish', 999999, 1, ?)`).run(companyId, new Date().toISOString());
+    db.pragma('foreign_keys = ON');
+    // Within the interval every IPC call reuses the connection without a full scan.
+    expect(databaseManager.getCompanyDatabase(tempUserDataDir, companyId)).toBe(db);
+    const realNow = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 11 * 60 * 1000);
+    try {
+      expect(() => databaseManager.getCompanyDatabase(tempUserDataDir, companyId)).toThrowError(
+        expect.objectContaining({ code: 'DATABASE_FOREIGN_KEY_VIOLATION' }));
+    } finally {
+      spy.mockRestore();
+      db.prepare(`DELETE FROM ticket_entries WHERE id = 'orphan-reuse'`).run();
+      databaseManager.closeCompanyDatabase(companyId);
+    }
   });
 
   it('runs combined SQLite health checks and fails closed on orphaned rows', () => {

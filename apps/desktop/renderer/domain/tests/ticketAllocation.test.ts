@@ -61,3 +61,22 @@ describe('printed patta quantity must equal its issued quantity', () => {
       .toMatchObject({ isValid: false, title: 'Bu patta allaqachon kiritilgan!' });
   });
 });
+
+describe('exact patta number lists', () => {
+  // After a reset: party 1 [1..3] deleted, party 2 owns [4, 5, 6], party 3 refilled [1, 2, 3, 7].
+  const party3: any = { id: 'party-3', partyNumber: '3', modelId: 'model-a', modelName: 'Model A', isClosed: false,
+    pattaCount: 4, cumulativePattaCount: 7, pattaStartNumber: 1, pattaEndNumber: 7, pattaNumbers: [1, 2, 3, 7],
+    ishSoniPerPatta: 410, ishSoni: 1640 };
+  const form = (patta: string): any => ({ date: '2026-12-02', party: '3', patta, color: '', size: 'M', qty: 410,
+    entries: { 'Yeng tikish': [{ workerId: 1, qty: 410 }] } });
+  const options = { strictParty: true, strictPatta: true };
+
+  it('refuses a number inside the span that belongs to another party instead of mapping it to a sheet', () => {
+    expect(validateTicketForSubmission(form('4'), model, workers, [party3], [], options)).toMatchObject({ isValid: false, title: 'Patta raqami xato!' });
+    expect(getTicketPartyStatus(form('4'), model, [party3], [], options)).toMatchObject({ hasBlockingError: true });
+  });
+
+  it('accepts an owned number', () => {
+    expect(validateTicketForSubmission(form('7'), model, workers, [party3], [], options)).toMatchObject({ isValid: true, actualPattaNum: 7 });
+  });
+});

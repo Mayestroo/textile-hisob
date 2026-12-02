@@ -141,9 +141,24 @@ function enqueueCompanySync(companyId: string, operation: () => Promise<any>): P
   return next;
 }
 
+// A reconnect that is queued but not started yet will push everything written
+// before it starts, so later callers share it instead of queueing one each.
+// Without this, every batch-form save stacked another full push/pull.
+const waitingReconnects = new Map<string, Promise<any>>();
+
 export function runReconnect(eAPI: any, companyId: string): Promise<any> {
   if (typeof eAPI?.SyncReconnect !== 'function') return Promise.resolve({ success: false, code: '_SYNC_UNAVAILABLE' });
-  return enqueueCompanySync(companyId, () => eAPI.SyncReconnect(companyId));
+  const waiting = waitingReconnects.get(companyId);
+  if (waiting) return waiting;
+  const run = enqueueCompanySync(companyId, () => {
+    if (waitingReconnects.get(companyId) === run) waitingReconnects.delete(companyId);
+    return eAPI.SyncReconnect(companyId);
+  });
+  waitingReconnects.set(companyId, run);
+  void run.finally(() => {
+    if (waitingReconnects.get(companyId) === run) waitingReconnects.delete(companyId);
+  }).catch(() => {});
+  return run;
 }
 
 export function runSyncPull(eAPI: any, companyId: string): Promise<any> {
