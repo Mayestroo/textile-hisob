@@ -286,6 +286,8 @@ describe('server ClosePeriod completion/query contract (NOT PostgreSQL runtime v
         expect(values.slice(2)).toEqual([companyId, 'party-a', 'period-a']);
         partyClosed = true; return { rows: [{ server_revision: 2 }] };
       }
+      // No archived reusable parties in this fixture: nothing to freeze.
+      if (sql.startsWith('UPDATE parties SET is_reusable = FALSE')) return { rows: [] };
       if (sql.startsWith('UPDATE tickets SET is_closed')) {
         expect(sql).not.toMatch(/status\s*(=|IN)/);
         expect(values[0]).toBe(companyId);

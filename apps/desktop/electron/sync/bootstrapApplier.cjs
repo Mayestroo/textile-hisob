@@ -191,6 +191,9 @@ function validateBootstrapResponse(response, companyId) {
       requireCondition(PARTY_STATUSES.has(party.status) && requireRevision(party.serverRevision));
       requireCondition(Number.isSafeInteger(party.pattaCount) && party.pattaCount >= 0);
       requireCondition(Number.isSafeInteger(party.cumulativePattaCount) && party.cumulativePattaCount >= 0);
+      requireCondition(party.pattaNumbers === undefined || party.pattaNumbers === null || (Array.isArray(party.pattaNumbers)
+        && party.pattaNumbers.every((number) => Number.isSafeInteger(number) && number > 0)
+        && new Set(party.pattaNumbers).size === party.pattaNumbers.length));
       requireCondition(requireNumber(party.ishSoni) && requireNumber(party.cumulativeIshSoni));
       requireCondition((party.isClosed === true || party.isClosed === false)
         && (party.isArchived === true || party.isArchived === false));
@@ -451,8 +454,9 @@ function insertBootstrapRows(db, companyId, snapshot, nextPattaNumber) {
     cumulative_patta_count, patta_start_number, patta_end_number,
     ish_soni_per_patta, total_ish_soni, ish_soni, cumulative_ish_soni,
     sizes_json, size_order_json, printed_at, is_closed, closed_at, archived_patta_numbers_json, status, created_at,
-     updated_at, provenance, server_revision, is_archived, ended_at, ended_operation_id, month_closed_period_id
-   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REMOTE_BOOTSTRAP', ?, ?, ?, ?, ?)`);
+     updated_at, provenance, server_revision, is_archived, ended_at, ended_operation_id, month_closed_period_id,
+     patta_numbers_json, is_reusable
+   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REMOTE_BOOTSTRAP', ?, ?, ?, ?, ?, ?, ?)`);
   const partyIsProtected = db.prepare(`SELECT 1 FROM legacy_party_collision_exceptions
     WHERE company_id = ? AND party_id = ? AND status = 'ACTIVE' LIMIT 1`);
   const saveProtectedRange = db.prepare(`INSERT INTO protected_party_patta_ranges(
@@ -469,7 +473,9 @@ function insertBootstrapRows(db, companyId, snapshot, nextPattaNumber) {
        JSON.stringify(party.sizes), party.sizeOrder == null ? null : JSON.stringify(party.sizeOrder), party.printedAt || null, party.isClosed ? 1 : 0, party.closedAt || null,
       JSON.stringify(party.archivedPattaNumbers), party.status, party.createdAt || new Date().toISOString(),
        party.updatedAt || party.createdAt || new Date().toISOString(), party.serverRevision, party.isArchived ? 1 : 0,
-       party.endedAt || null, party.endedOperationId || null, party.monthClosedPeriodId || null);
+       party.endedAt || null, party.endedOperationId || null, party.monthClosedPeriodId || null,
+       Array.isArray(party.pattaNumbers) && party.pattaNumbers.length ? JSON.stringify(party.pattaNumbers) : null,
+       party.isReusable === true ? 1 : 0);
     if (protectedRow && Number.isSafeInteger(party.pattaStartNumber) && Number.isSafeInteger(party.pattaEndNumber)) {
       saveProtectedRange.run(companyId, party.id, party.pattaStartNumber, party.pattaEndNumber);
     }
@@ -833,15 +839,15 @@ function reapplyBootstrapAfterHistoricalPurge(db, companyId, response, options =
         cumulative_patta_count, patta_start_number, patta_end_number, ish_soni_per_patta, total_ish_soni,
         ish_soni, cumulative_ish_soni, sizes_json, size_order_json, printed_at, is_closed, closed_at,
         archived_patta_numbers_json, status, created_at, updated_at, provenance, server_revision,
-        is_archived, ended_at, ended_operation_id, month_closed_period_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        is_archived, ended_at, ended_operation_id, month_closed_period_id, patta_numbers_json, is_reusable
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         party.id, party.company_id, party.party_number, party.physical_party_number, party.model_id,
         party.model_name, party.color, party.patta_count, party.cumulative_patta_count,
         party.patta_start_number, party.patta_end_number, party.ish_soni_per_patta, party.total_ish_soni,
         party.ish_soni, party.cumulative_ish_soni, party.sizes_json, party.size_order_json, party.printed_at,
         party.is_closed, party.closed_at, party.archived_patta_numbers_json, party.status, party.created_at,
         party.updated_at, party.provenance, party.server_revision, party.is_archived, party.ended_at,
-        party.ended_operation_id, party.month_closed_period_id
+        party.ended_operation_id, party.month_closed_period_id, party.patta_numbers_json ?? null, party.is_reusable ?? 0
       );
     }
     const currentPartyIds = new Set(db.prepare('SELECT id FROM parties WHERE company_id = ?').all(companyId).map((r) => r.id));

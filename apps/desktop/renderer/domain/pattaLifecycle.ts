@@ -8,6 +8,8 @@ export interface LifecycleParty {
   modelId: string;
   pattaCount: number;
   pattaStartNumber?: number | null;
+  /** Exact printed numbers; may be non-contiguous after a deleted party was refilled. */
+  pattaNumbers?: number[] | null;
   isClosed?: boolean;
   isArchived?: boolean;
   endedAt?: string | null;
@@ -53,6 +55,20 @@ export interface LifecycleItem {
   pendingAttempt?: boolean;
 }
 
+/** A party's slot numbers in print order: the stored list, else start..start+count-1. */
+function partySlotNumbers(party: LifecycleParty): number[] {
+  if (Array.isArray(party.pattaNumbers) && party.pattaNumbers.length === party.pattaCount) return party.pattaNumbers;
+  const start = party.pattaStartNumber || 1;
+  return Array.from({ length: Math.max(0, party.pattaCount) }, (_, offset) => start + offset);
+}
+
+/** Absolute number when owned, else a legacy relative number 1..count mapped to its slot. */
+function resolvePartySlot(party: LifecycleParty, pattaNumber: number): number | undefined {
+  const numbers = partySlotNumbers(party);
+  if (numbers.includes(pattaNumber)) return pattaNumber;
+  return pattaNumber >= 1 && pattaNumber <= numbers.length ? numbers[pattaNumber - 1] : undefined;
+}
+
 export function selectLifecycleItems(input: {
   parties: readonly LifecycleParty[];
   tickets: readonly LifecycleTicket[];
@@ -79,6 +95,7 @@ export function selectLifecycleItems(input: {
     const slots = buildPartyTicketsList({ id: party.id, companyId: party.companyId, modelId: party.modelId,
       partyNumber: '', pattaCount: party.pattaCount, cumulativePattaCount: (party.pattaStartNumber || 1) + party.pattaCount - 1,
       pattaStartNumber: party.pattaStartNumber || 1, pattaEndNumber: (party.pattaStartNumber || 1) + party.pattaCount - 1,
+      pattaNumbers: partySlotNumbers(party),
       sizes: { __slot: String(party.pattaCount) }, ishSoniPerPatta: 0, totalIshSoni: 0, ishSoni: 0,
       cumulativeIshSoni: 0, printedAt: '', archivedPattaNumbers: [], isClosed: false } as any,
     partyTickets.map((ticket) => ({ id: ticket.id, partyRecordId: ticket.partyRecordId, partyNumber: '', modelId: ticket.modelId,
@@ -91,11 +108,7 @@ export function selectLifecycleItems(input: {
     const ticket = tickets.find((candidate) => candidate.id === ticketId);
     const party = ticket?.partyRecordId ? partyById.get(ticket.partyRecordId) : undefined;
     if (!ticket || !party) continue;
-    const start = party.pattaStartNumber || 1;
-    const absoluteEnd = start + party.pattaCount - 1;
-    const target = ticket.pattaNumber >= start && ticket.pattaNumber <= absoluteEnd
-      ? ticket.pattaNumber
-      : ticket.pattaNumber >= 1 && ticket.pattaNumber <= party.pattaCount ? start + ticket.pattaNumber - 1 : undefined;
+    const target = resolvePartySlot(party, ticket.pattaNumber);
     if (target !== undefined && [...normalizedNumber.values()].includes(target)) {
       normalizedNumber.set(ticket.id, target);
       unresolvedPartyTicketIds.delete(ticket.id);
@@ -108,8 +121,7 @@ export function selectLifecycleItems(input: {
   });
   const absoluteTicketIds = new Set(tickets.filter((ticket) => {
     const party = ticket.partyRecordId ? partyById.get(ticket.partyRecordId) : undefined;
-    const start = party?.pattaStartNumber || 1;
-    return Boolean(party && ticket.pattaNumber >= start && ticket.pattaNumber <= start + party.pattaCount - 1);
+    return Boolean(party && partySlotNumbers(party).includes(ticket.pattaNumber));
   }).map(ticket => ticket.id));
   const pendingAttemptSlots = new Set<string>();
   if (mode !== 'archive') for (const ticket of normalizedTickets) {
@@ -118,13 +130,7 @@ export function selectLifecycleItems(input: {
     const period = periodById.get(ticket.periodId);
     if (!party || !period || period.isClosed || party.isClosed || party.isArchived || ended(party) ||
         party.modelId !== ticket.modelId || (party.companyId && ticket.companyId && party.companyId !== ticket.companyId)) continue;
-    const start = party.pattaStartNumber || 1;
-    const end = start + party.pattaCount - 1;
-    const target = ticket.pattaNumber >= start && ticket.pattaNumber <= end
-      ? ticket.pattaNumber
-      : ticket.pattaNumber >= 1 && ticket.pattaNumber <= party.pattaCount
-        ? start + ticket.pattaNumber - 1
-        : undefined;
+    const target = resolvePartySlot(party, ticket.pattaNumber);
     if (target === undefined) continue;
     const companyId = ticket.companyId || party.companyId || 'company_main';
     pendingAttemptSlots.add(`${companyId}:${party.id}:${target}`);
@@ -195,8 +201,7 @@ export function selectLifecycleItems(input: {
   if (mode !== 'archive') for (const party of parties) {
     if (mode === 'current' && party.isArchived) continue;
     const pCompany = party.companyId || 'company_main';
-    for (let offset = 0; offset < party.pattaCount; offset += 1) {
-      const pattaNumber = (party.pattaStartNumber || 1) + offset;
+    for (const pattaNumber of partySlotNumbers(party)) {
       const key = `${pCompany}:${party.id}:${pattaNumber}`;
       if (occupied.has(key) || items.some(item => item.key === key)) continue;
       const legacy = party.isArchived || party.isClosed || party.archivedPattaNumbers?.includes(pattaNumber);

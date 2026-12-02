@@ -2,7 +2,7 @@ import React from 'react';
 import { Printer, X, FileText } from 'lucide-react';
 import { ModelConfig } from '../../../types/workbook';
 import { useWorkbookStore } from '../../../store/workbookStore';
-import { buildPattaPreviewStarts } from '../../../store/pattaBatch';
+import { buildPattaPreviewNumbers } from '../../../store/pattaBatch';
 import { buildPartyWorkSummary, buildPattaWorkTickets, calculateBatchWorkQuantities } from '../../../domain/pattaQuantity';
 import { formatDateOnly } from '../../../utils/formatters';
 import { sortPattaSizes, comparePattaSizes } from '../../../domain/pattaSizeSystem';
@@ -18,7 +18,7 @@ export interface PrintBatchItem {
 
 interface PattaPrintModalProps {
   items: PrintBatchItem[];
-  onReserve?: (items: Array<{ modelId: string; partyNumber: string; pattaCount: number; ishSoniPerPatta?: number; totalIshSoni?: number; ishSoni: number; sizes?: Record<string, string>; sizeOrder?: string[]; color: string }>) => Promise<boolean> | boolean;
+  onReserve?: (items: Array<{ modelId: string; partyNumber: string; pattaCount: number; ishSoniPerPatta?: number; totalIshSoni?: number; ishSoni: number; sizes?: Record<string, string>; sizeOrder?: string[]; color: string; pattaNumbers?: number[] }>) => Promise<boolean> | boolean;
   onPrinted?: (printedItems: Array<{
     modelId: string;
     partyNumber: string;
@@ -85,25 +85,27 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
     };
   }), [items]);
 
+  // The exact numbers each sheet carries. They are frozen when the modal
+  // opens and sent with the print command, so paper = PC = server.
+  const [pattaNumbersByItem] = React.useState<number[][]>(() => buildPattaPreviewNumbers(
+    printedPartyHistory || [],
+    printableItems.map(({ item, workTickets }) => ({
+      modelId: item.model.id,
+      partyNumber: String(item.partyNumber),
+      pattaCount: workTickets.length
+    })),
+    nextPattaNumber,
+    reusablePattaRanges
+  ));
+
   // Generate flat list of tickets across all items in batch
   const tickets: PrintableTicket[] = React.useMemo(() => {
     const list: PrintableTicket[] = [];
     const today = formatDateOnly(new Date());
 
-    const pattaStarts = buildPattaPreviewStarts(
-      printedPartyHistory || [],
-      printableItems.map(({ item, workTickets }) => ({
-        modelId: item.model.id,
-        partyNumber: String(item.partyNumber),
-        pattaCount: workTickets.length
-      })),
-      nextPattaNumber,
-      reusablePattaRanges
-    );
-
     for (let itemIndex = 0; itemIndex < printableItems.length; itemIndex += 1) {
       const { item, workTickets, sizesSummary } = printableItems[itemIndex];
-      const pattaStart = pattaStarts[itemIndex];
+      const itemPattaNumbers = pattaNumbersByItem[itemIndex] || [];
 
       const rawOps = (item.model.pattaOpsOrder && item.model.pattaOpsOrder.length > 0)
         ? item.model.pattaOpsOrder
@@ -127,7 +129,7 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
         const workTicket = workTickets[index];
         list.push({
           ticketIndex: list.length + 1,
-          pattaNumber: pattaStart + index,
+          pattaNumber: itemPattaNumbers[index],
           party: item.partyNumber || '1',
           size: workTicket.size,
           modelTitle: cleanTitle,
@@ -141,7 +143,7 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
       }
     }
     return list;
-  }, [printableItems, nextPattaNumber, printedPartyHistory, reusablePattaRanges]);
+  }, [printableItems, pattaNumbersByItem]);
 
   // Group tickets into pairs (2 tickets per A4 page in Portrait / Kitob format)
   const a4Pages: PrintableTicket[][] = React.useMemo(() => {
@@ -256,7 +258,7 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
     setIsPrinting(true);
 
     const printedSummary = printableItems
-      .map(({ item, workTickets, sizeEntries }) => {
+      .map(({ item, workTickets, sizeEntries }, itemIndex) => {
         const pattaCount = workTickets.length;
         const sortedSizes = sizeEntries.map(([size]) => size);
         return {
@@ -266,7 +268,8 @@ export const PattaPrintModal: React.FC<PattaPrintModalProps> = ({
           ...buildPartyWorkSummary(calculateBatchWorkQuantities(Number(item.ishSoniPerPatta), pattaCount).totalIshSoni, pattaCount),
           sizes: Object.fromEntries(sizeEntries.map(([size, count]) => [size, String(count)])),
           sizeOrder: sortedSizes,
-          color: item.color || item.model.color || 'Кора'
+          color: item.color || item.model.color || 'Кора',
+          pattaNumbers: pattaNumbersByItem[itemIndex]
         };
       })
       .filter((p) => p.pattaCount > 0);

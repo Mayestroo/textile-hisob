@@ -13,7 +13,7 @@ import { getElectronApi, resolveElectronRuntimeMode } from './runtimeMode';
 import { cancelDebouncedSave, triggerDebouncedSave } from './helpers/debounceSave';
 import { DEFAULT_BATCH_SIZES } from '../constants/batchConstants';
 import { buildBatchSettingsPayload, buildBatchPrintMutation, buildPartySummary } from './pattaBatch';
-import { createWorkbookCommand, localCommitSyncNotice, reloadWorkbookProjection, submitWorkbookCommand } from './businessMutations';
+import { createWorkbookCommand, localCommitSyncNotice, reloadWorkbookProjection, runReconnect, submitWorkbookCommand } from './businessMutations';
 import { normalizePattaSizeCounts } from '../domain/pattaQuantity';
 import { formatDateIso } from '../utils/formatters';
 
@@ -265,6 +265,26 @@ export const useWorkbookStore = create<WorkbookStore>((...args) => {
         get().addNotification('error', '_BATCH_INVALID', error instanceof Error ? error.message : 'Patta batch was invalid.');
         return false;
       }
+    },
+    refreshPattaIssuance: async () => {
+      // Before numbers are shown for printing, send queued work and pull other
+      // devices' issuances so two PCs do not preview the same patta numbers.
+      // Offline printing still works; the server then refuses a collision.
+      const context = await getContext();
+      if (!context?.success) return;
+      const eAPI = getElectronApi();
+      try { await runReconnect(eAPI, context.companyId); } catch { /* offline: local authority */ }
+      try {
+        const projection = await reloadWorkbookProjection(eAPI, context.companyId);
+        if (get().licenseStatus?.companyId !== context.companyId) return;
+        set({
+          nextPattaNumber: projection.nextPattaNumber,
+          nextPartyNumber: projection.nextPartyNumber,
+          reusablePattaRanges: projection.reusablePattaRanges,
+          printedPartyHistory: projection.printedPartyHistory,
+          submittedTickets: projection.submittedTickets
+        });
+      } catch { /* keep the current projection */ }
     },
     deletePrintedPartyRecord: async (id: string) => {
       const context = await getContext();

@@ -1,5 +1,6 @@
 'use strict';
 const { ticketEntryId } = require('../../../../../packages/contracts/ticketEntryIdentity.cjs');
+const { partyPattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 
 /**
  * Local Transactional Command Pipeline
@@ -361,10 +362,19 @@ function executeSubmitTicketCommand(baseUserDataPath, activeCompanyId, command, 
     }
 
     const partyRow = partyRecordId
-      ? db.prepare('SELECT id, party_number, ish_soni_per_patta FROM parties WHERE id = ? AND company_id = ?').get(partyRecordId, companyId)
+      ? db.prepare('SELECT id, party_number, ish_soni_per_patta, patta_numbers_json FROM parties WHERE id = ? AND company_id = ?').get(partyRecordId, companyId)
       : null;
     if (partyRecordId && !partyRow) {
       throw createCommandError('PARTY_NOT_FOUND', `Party "${partyRecordId}" not found for company "${companyId}"`);
+    }
+    // A party with an explicit number list owns exactly those numbers, which
+    // may be non-contiguous; a number between them belongs to another party.
+    if (partyRow?.patta_numbers_json) {
+      const owned = partyPattaNumbers({ patta_numbers_json: partyRow.patta_numbers_json });
+      if (owned.length && !owned.includes(Number(pattaNumber))) {
+        throw createCommandError('PATTA_NUMBER_OUT_OF_RANGE',
+          `Patta ${pattaNumber} partiya ${partyRow.party_number || partyNumber} raqamlariga kirmaydi (${owned.join(', ')}).`);
+      }
     }
     // The server accepts a linked printed ticket only at its issued per-patta
     // quantity; anything else is parked for accountant review. Refuse it here

@@ -1688,6 +1688,17 @@ const MIGRATIONS = [
       PRIMARY KEY(company_id,event_id), UNIQUE(company_id,operation_id,event_type));
       CREATE INDEX IF NOT EXISTS idx_local_staj_debt_worker ON staj_debt_claims(company_id,worker_id);
       CREATE INDEX IF NOT EXISTS idx_local_staj_debt_period ON staj_debt_events(company_id,period_id,event_type);`)
+  },
+  {
+    version: 28,
+    name: '028_party_patta_numbers',
+    up: (db) => {
+      const existing = new Set(db.prepare('PRAGMA table_info(parties)').all().map((column) => column.name));
+      if (!existing.has('patta_numbers_json')) db.exec('ALTER TABLE parties ADD COLUMN patta_numbers_json TEXT');
+      if (!existing.has('is_reusable')) db.exec('ALTER TABLE parties ADD COLUMN is_reusable INTEGER NOT NULL DEFAULT 0');
+      // Archived rows from before explicit reuse are frozen: never jump back into old gaps.
+      db.exec('UPDATE parties SET is_reusable = 0 WHERE is_archived = 1');
+    }
   }
 ];
 

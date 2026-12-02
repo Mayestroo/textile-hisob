@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildBatchSettingsPayload, buildBatchPrintMutation, buildPattaPreviewStarts, findNextPartyNumber, removePattaSizeFromBatchConfigs } from '../pattaBatch';
+import { allocatePattaNumbers, buildBatchSettingsPayload, buildBatchPrintMutation, buildPattaPreviewNumbers, findNextPartyNumber, removePattaSizeFromBatchConfigs } from '../pattaBatch';
 import { buildPartyWorkSummary } from '../../domain/pattaQuantity';
 
 describe(' patta batch command payloads', () => {
@@ -113,8 +113,10 @@ describe(' patta batch command payloads', () => {
       { modelId: 'model-b', partyNumber: '2', pattaCount: 3, ...buildPartyWorkSummary(30, 3), color: 'Ko\'k' }
     ], new Date('2026-10-07T10:00:00.000Z'));
 
-    expect(result.parties.map((party) => [party.pattaStartNumber, party.pattaEndNumber])).toEqual([[9, 11], [13, 15]]);
-    expect(result.nextPattaNumber).toBe(16);
+    // Every free number is refilled individually (no gap stays empty).
+    expect(result.parties.map((party) => party.pattaNumbers)).toEqual([[5, 6, 9], [10, 11, 12]]);
+    expect(result.parties.map((party) => [party.pattaStartNumber, party.pattaEndNumber])).toEqual([[5, 9], [10, 12]]);
+    expect(result.nextPattaNumber).toBe(13);
   });
 
   it('makes archived party numbers available for reuse', () => {
@@ -136,7 +138,7 @@ describe(' patta batch command payloads', () => {
   });
 
   it('previews archived patta ranges before the high-water sequence without overlapping active ranges', () => {
-    const starts = buildPattaPreviewStarts([{
+    const numbers = buildPattaPreviewNumbers([{
       id: 'active', partyNumber: '2', modelId: 'model-b', modelName: 'Model B', color: 'Qora',
       pattaCount: 12, cumulativePattaCount: 24, pattaStartNumber: 13, pattaEndNumber: 24,
       ishSoni: 0, cumulativeIshSoni: 0, printedAt: ''
@@ -145,7 +147,35 @@ describe(' patta batch command payloads', () => {
       { modelId: 'model-c', partyNumber: '3', pattaCount: 2 }
     ], 25, [{ start: 1, end: 12 }]);
 
-    expect(starts).toEqual([1, 25]);
+    expect(numbers).toEqual([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [25, 26]]);
+  });
+
+  const party = (id: string, partyNumber: string, pattaNumbers: number[], extra: any = {}): any => ({
+    id, partyNumber, modelId: 'model-a', modelName: 'Model A', color: 'Qora', pattaCount: pattaNumbers.length,
+    cumulativePattaCount: Math.max(...pattaNumbers), pattaStartNumber: Math.min(...pattaNumbers),
+    pattaEndNumber: Math.max(...pattaNumbers), pattaNumbers, ishSoni: 0, cumulativeIshSoni: 0, printedAt: '', ...extra
+  });
+
+  it('refills a deleted party gap first, then continues from the high-water mark', () => {
+    // 260 (2741) -> 261 (2742..2749) -> 260 deleted -> 260 reprinted with 4 pattas.
+    const history = [party('p261', '261', [2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749])];
+    const first = allocatePattaNumbers(history, 4, 2750, [{ start: 2741, end: 2741 }]);
+    expect(first).toEqual({ pattaNumbers: [2741, 2750, 2751, 2752], nextPattaNumber: 2753 });
+    const next = allocatePattaNumbers([...history, party('p260', '260', first.pattaNumbers)], 2, first.nextPattaNumber, [{ start: 2741, end: 2741 }]);
+    expect(next.pattaNumbers).toEqual([2753, 2754]);
+  });
+
+  it('previews the exact non-contiguous numbers each sheet carries', () => {
+    const history = [party('p261', '261', [2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749])];
+    expect(buildPattaPreviewNumbers(history, [
+      { modelId: 'model-a', partyNumber: '260', pattaCount: 4 },
+      { modelId: 'model-b', partyNumber: '262', pattaCount: 2 }
+    ], 2750, [{ start: 2741, end: 2741 }])).toEqual([[2741, 2750, 2751, 2752], [2753, 2754]]);
+  });
+
+  it('restarts party numbering after a finished series but keeps month-closed parties', () => {
+    expect(findNextPartyNumber([party('a', '1', [1], { endedAt: '2026-11-30T00:00:00Z', isClosed: true }), party('b', '2', [2], { endedAt: '2026-11-30T00:00:00Z', isClosed: true })])).toBe(1);
+    expect(findNextPartyNumber([party('a', '1', [1], { isClosed: true, monthClosedPeriodId: 'oct' }), party('b', '2', [2])])).toBe(3);
   });
 
   it('removes a deleted size from every stored model batch config', () => {

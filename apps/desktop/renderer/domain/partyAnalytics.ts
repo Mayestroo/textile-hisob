@@ -68,6 +68,11 @@ export function buildPartyTicketsList(
     ...Object.keys(sizesObj)
   ]));
   const slots: Array<{ actual: number; relative: number; size: string }> = [];
+  // Parties printed after a deletion may own non-contiguous numbers such as
+  // [2741, 2750, 2751, 2752]; the stored list is the paper's truth.
+  const explicitNumbers = Array.isArray(partyRecord.pattaNumbers)
+    && partyRecord.pattaNumbers.length === partyRecord.pattaCount
+    ? partyRecord.pattaNumbers : undefined;
 
   for (const sz of allSizes) {
     const countForSize = parseInt(sizesObj[sz] || '0', 10);
@@ -75,7 +80,7 @@ export function buildPartyTicketsList(
 
     for (let i = 0; i < countForSize; i++) {
       const relNum = currentPattaIndex++;
-      const actualSeqNum = startPatta + relNum - 1;
+      const actualSeqNum = explicitNumbers?.[relNum - 1] ?? startPatta + relNum - 1;
       slots.push({ actual: actualSeqNum, relative: relNum, size: sz });
     }
   }
@@ -86,7 +91,7 @@ export function buildPartyTicketsList(
   const actualNumbers = new Set(slots.map(slot => slot.actual));
   const resolveNumber = (number: number): number | undefined => {
     if (actualNumbers.has(number)) return number;
-    if (Number.isSafeInteger(number) && number >= 1 && number <= slots.length) return startPatta + number - 1;
+    if (Number.isSafeInteger(number) && number >= 1 && number <= slots.length) return slots[number - 1].actual;
     return undefined;
   };
   const ticketByPattaNumber = new Map<number, SubmittedTicketRecord>();

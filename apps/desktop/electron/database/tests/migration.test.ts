@@ -552,7 +552,7 @@ describe('Phase 2 Step 1: Local SQLite Engine & V1-> Migration Foundation', () =
 
     // The isolated fixture retains nullable v25 columns; additive migrations
     // is replay-safe when upgrading metadata after an interrupted fixture.
-    expect(migrationRunner.applyMigrations(db)).toMatchObject({ previousVersion: 23, currentVersion: 27, appliedCount: 4 });
+    expect(migrationRunner.applyMigrations(db)).toMatchObject({ previousVersion: 23, currentVersion: 28, appliedCount: 5 });
     expect(db.prepare('SELECT sizes_json,size_order_json,status FROM parties WHERE id=?').get('legacy-order-party'))
       .toEqual({ sizes_json: '{"M":2}', size_order_json: null, status: 'ACTIVE' });
   });
@@ -716,7 +716,7 @@ describe('Phase 2 Step 1: Local SQLite Engine & V1-> Migration Foundation', () =
       expect(db.prepare('SELECT * FROM ticket_entries').all()).toEqual(entriesBefore);
       expect(db.prepare('SELECT * FROM production_adjustments').all()).toEqual(correctionsBefore);
       expect(db.prepare('SELECT * FROM period_archives').all()).toEqual(archivesBefore);
-      expect(migrationRunner.applyMigrations(db)).toMatchObject({ previousVersion: 27, currentVersion: 27, appliedCount: 0 });
+      expect(migrationRunner.applyMigrations(db)).toMatchObject({ previousVersion: 28, currentVersion: 28, appliedCount: 0 });
     } finally { db.close(); }
 
     const reopened = new Database(dbPath);

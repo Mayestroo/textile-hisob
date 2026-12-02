@@ -12,6 +12,7 @@
  */
 
 const { getCompanyDatabase } = require('../core/databaseManager.cjs');
+const { partyPattaNumbers, releasedPattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 
 /**
  * Loads normalized TicketFact objects from SQLite for a given company.
@@ -249,6 +250,16 @@ function loadWorkersFromSqlite(db, companyId, periodId = null) {
   }));
 }
 
+function compressPattaNumbers(numbers) {
+  const ranges = [];
+  for (const number of numbers) {
+    const last = ranges[ranges.length - 1];
+    if (last && number === last.end + 1) last.end = number;
+    else ranges.push({ start: number, end: number });
+  }
+  return ranges;
+}
+
 function loadPartiesFromSqlite(db, companyId) {
   const rows = db.prepare(`
      SELECT p.id, p.company_id, p.party_number,
@@ -257,7 +268,7 @@ function loadPartiesFromSqlite(db, companyId) {
             patta_count, cumulative_patta_count, ish_soni_per_patta,
              total_ish_soni, ish_soni, cumulative_ish_soni, sizes_json, size_order_json,
              printed_at, is_closed, closed_at, ended_at, ended_operation_id, month_closed_period_id, archived_patta_numbers_json,
-            status, server_revision,
+            status, server_revision, p.patta_numbers_json,
             COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
             COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number
      FROM parties p
@@ -278,6 +289,7 @@ function loadPartiesFromSqlite(db, companyId) {
     cumulativePattaCount: Number(row.cumulative_patta_count || 0),
     pattaStartNumber: row.patta_start_number === null ? undefined : Number(row.patta_start_number),
     pattaEndNumber: row.patta_end_number === null ? undefined : Number(row.patta_end_number),
+    ...(row.patta_numbers_json ? { pattaNumbers: partyPattaNumbers({ patta_numbers_json: row.patta_numbers_json }) } : {}),
     ishSoniPerPatta: row.ish_soni_per_patta === null ? undefined : Number(row.ish_soni_per_patta),
     totalIshSoni: row.total_ish_soni === null ? undefined : Number(row.total_ish_soni),
     ishSoni: Number(row.ish_soni || 0),
@@ -441,15 +453,16 @@ function loadWorkbookProjectionFromSqlite(db, companyId) {
   }));
   const nextPattaNumber = Number(db.prepare(`SELECT next_patta_number FROM company_patta_sequences WHERE company_id = ?`)
     .get(companyId)?.next_patta_number || 1);
-  const reusablePattaRanges = db.prepare(`SELECT COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
-    COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number
+  // Only numbers released in the current open month (deleted before any
+  // ticket) and not held again by an active party are offered for reuse.
+  const allocationRows = db.prepare(`SELECT p.patta_numbers_json,
+      COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
+      COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number,
+      p.status, p.is_closed, p.is_archived, p.is_reusable, p.ended_at, p.month_closed_period_id
     FROM parties p LEFT JOIN protected_party_patta_ranges r
       ON r.company_id = p.company_id AND r.party_record_id = p.id
-    WHERE p.company_id = ? AND p.is_archived = 1
-      AND COALESCE(p.patta_start_number, r.patta_start_number) IS NOT NULL
-      AND COALESCE(p.patta_end_number, r.patta_end_number) IS NOT NULL
-    ORDER BY COALESCE(p.patta_start_number, r.patta_start_number), p.id`).all(companyId)
-    .map((row) => ({ start: Number(row.patta_start_number), end: Number(row.patta_end_number) }));
+    WHERE p.company_id = ?`).all(companyId);
+  const reusablePattaRanges = compressPattaNumbers(releasedPattaNumbers({ parties: allocationRows, nextPattaNumber: Number.MAX_SAFE_INTEGER }));
    const currentPeriod = visiblePeriod || {
     id: 'period_default',
     name: 'Default period',
@@ -457,7 +470,7 @@ function loadWorkbookProjectionFromSqlite(db, companyId) {
     isClosed: false
   };
   const seriesPartyNumbers = printedPartyHistory
-    .filter((party) => !party.isArchived)
+    .filter((party) => !party.isArchived && !party.endedAt)
     .map((party) => Number.parseInt(String(party.partyNumber), 10))
     .filter((partyNumber) => Number.isSafeInteger(partyNumber) && partyNumber > 0);
   const seriesPartyNumberSet = new Set(seriesPartyNumbers);

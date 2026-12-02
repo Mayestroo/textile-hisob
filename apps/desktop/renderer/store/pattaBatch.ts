@@ -15,6 +15,7 @@ type PrintedItem = {
   sizes?: Record<string, string>;
   sizeOrder?: string[];
   color: string;
+  pattaNumbers?: number[];
 };
 
 export function createRecordId() {
@@ -51,42 +52,94 @@ function computeCumulative(history: PrintedPartyRecord[]) {
   });
 }
 
+type PattaRange = { start: number; end: number };
+
+/** Exact numbers a party owns in print order; legacy rows expand start..end. */
+export function partyPattaNumbers(party: Pick<PrintedPartyRecord, 'pattaNumbers' | 'pattaStartNumber' | 'pattaEndNumber'>): number[] {
+  const explicit = party.pattaNumbers;
+  if (Array.isArray(explicit) && explicit.length > 0
+    && explicit.every((number) => Number.isSafeInteger(number) && number > 0)
+    && new Set(explicit).size === explicit.length) return [...explicit];
+  const start = Number(party.pattaStartNumber);
+  const end = Number(party.pattaEndNumber);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) return [];
+  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+}
+
+/** Holds its numbers in the current series: not deleted and not finished. */
+function isOccupyingParty(party: PrintedPartyRecord) {
+  return party.isArchived !== true && !party.endedAt && (party.isClosed !== true || Boolean(party.monthClosedPeriodId));
+}
+
+/**
+ * Numbers for a new party: released numbers of the current open month first
+ * (ascending), then fresh numbers from the high-water mark, skipping every
+ * number an active party still holds. 260 (2741) deleted after 261
+ * (2742..2749) is reprinted with 4 pattas as [2741, 2750, 2751, 2752].
+ */
+export function allocatePattaNumbers(
+  history: PrintedPartyRecord[],
+  pattaCount: number,
+  nextPattaNumber: number,
+  reusablePattaRanges: PattaRange[] = []
+): { pattaNumbers: number[]; nextPattaNumber: number } {
+  const highWater = Math.max(1, Number(nextPattaNumber) || 1);
+  const count = Number(pattaCount);
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error('INVALID_PATTA_COUNT');
+  const occupied = new Set<number>();
+  for (const party of history) {
+    if (isOccupyingParty(party)) for (const number of partyPattaNumbers(party)) occupied.add(number);
+  }
+  const released = new Set<number>();
+  for (const range of reusablePattaRanges) {
+    const start = Number(range.start);
+    const end = Number(range.end);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) continue;
+    for (let number = start; number <= end && number < highWater; number += 1) {
+      if (!occupied.has(number)) released.add(number);
+    }
+  }
+  const pattaNumbers = [...released].sort((left, right) => left - right).slice(0, count);
+  let candidate = highWater;
+  while (pattaNumbers.length < count) {
+    if (!Number.isSafeInteger(candidate)) throw new Error('INVALID_PATTA_COUNT');
+    if (!occupied.has(candidate)) pattaNumbers.push(candidate);
+    candidate += 1;
+  }
+  return { pattaNumbers, nextPattaNumber: Math.max(highWater, Math.max(...pattaNumbers) + 1) };
+}
+
+/**
+ * Legacy-only contiguous allocator kept for the protected offline slice
+ * (createPattaBatchSlice.ts). Canonical printing uses allocatePattaNumbers.
+ */
 export function findAvailablePattaStart(
   history: PrintedPartyRecord[],
   pattaCount: number,
   nextPattaNumber: number,
-  reusablePattaRanges: Array<{ start: number; end: number }> = []
+  reusablePattaRanges: PattaRange[] = []
 ): number {
   const highWater = Math.max(1, Number(nextPattaNumber) || 1);
   const count = Number(pattaCount);
   if (!Number.isSafeInteger(count) || count < 1) throw new Error('INVALID_PATTA_COUNT');
-  const historyRanges = history.flatMap((party) => {
-    const start = Number(party.pattaStartNumber);
-    const end = Number(party.pattaEndNumber);
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) return [];
-    return [{ start, end, archived: party.isArchived === true, closed: party.isClosed === true }];
-  });
-  const ranges = historyRanges.concat(reusablePattaRanges.map((range) => ({
-    start: Number(range.start), end: Number(range.end), archived: true, closed: true
-  })).filter((range) => Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end)
-    && range.start > 0 && range.end >= range.start));
-  const occupied = ranges.filter((range) => !range.archived && !range.closed).sort((a, b) => a.start - b.start);
-  const released = ranges.filter((range) => range.archived && range.start < highWater)
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-
+  const occupied = history.filter(isOccupyingParty).flatMap((party) => {
+    const numbers = partyPattaNumbers(party);
+    return numbers.length ? [{ start: Math.min(...numbers), end: Math.max(...numbers) }] : [];
+  }).sort((a, b) => a.start - b.start);
+  const released = reusablePattaRanges.filter((range) => Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end)
+    && range.start > 0 && range.end >= range.start && range.start < highWater).sort((a, b) => a.start - b.start);
+  const fits = (candidate: number) => occupied.find((item) => item.start <= candidate + count - 1 && item.end >= candidate);
   for (const range of released) {
     let candidate = range.start;
-    const releasedEnd = Math.min(range.end, highWater - 1);
-    while (candidate + count - 1 <= releasedEnd) {
-      const conflict = occupied.find((item) => item.start <= candidate + count - 1 && item.end >= candidate);
+    while (candidate + count - 1 <= Math.min(range.end, highWater - 1)) {
+      const conflict = fits(candidate);
       if (!conflict) return candidate;
       candidate = conflict.end + 1;
     }
   }
-
   let candidate = highWater;
   while (candidate + count - 1 <= Number.MAX_SAFE_INTEGER) {
-    const conflict = occupied.find((item) => item.start <= candidate + count - 1 && item.end >= candidate);
+    const conflict = fits(candidate);
     if (!conflict) return candidate;
     candidate = conflict.end + 1;
   }
@@ -94,7 +147,9 @@ export function findAvailablePattaStart(
 }
 
 export function findNextPartyNumber(history: PrintedPartyRecord[]): number {
-  const seriesNumbers = new Set(history.filter((party) => party.isArchived !== true)
+  // A party finished by CompletePartySeries leaves the series (numbering
+  // restarts at 1); a month close keeps unfinished parties in it.
+  const seriesNumbers = new Set(history.filter((party) => party.isArchived !== true && !party.endedAt)
     .map((party) => Number.parseInt(String(party.partyNumber).trim(), 10))
     .filter((number) => Number.isSafeInteger(number) && number > 0));
   let next = 1;
@@ -117,22 +172,22 @@ export function removePattaSizeFromBatchConfigs(
   ]));
 }
 
-export function buildPattaPreviewStarts(
+/** The exact numbers each print sheet will carry, in request order. */
+export function buildPattaPreviewNumbers(
   history: PrintedPartyRecord[],
   requests: Array<{ modelId: string; partyNumber: string; pattaCount: number }>,
   nextPattaNumber: number,
-  reusablePattaRanges: Array<{ start: number; end: number }> = []
-): number[] {
+  reusablePattaRanges: PattaRange[] = []
+): number[][] {
   const working = [...history];
   let highWater = Math.max(1, Number(nextPattaNumber) || 1);
   return requests.map((request, index) => {
     const existing = working.find((party) => !party.isClosed && party.isArchived !== true
       && party.modelId === request.modelId && String(party.partyNumber).trim() === String(request.partyNumber).trim());
+    if (existing) return partyPattaNumbers(existing);
     const count = Math.max(1, Number(request.pattaCount) || 1);
-    const start = existing?.pattaStartNumber
-      ?? findAvailablePattaStart(working, count, highWater, reusablePattaRanges);
-    if (!existing && request.pattaCount > 0) {
-      const end = start + request.pattaCount - 1;
+    const allocation = allocatePattaNumbers(working, count, highWater, reusablePattaRanges);
+    if (request.pattaCount > 0) {
       working.push({
         id: `preview-${index}`,
         partyNumber: String(request.partyNumber),
@@ -140,16 +195,17 @@ export function buildPattaPreviewStarts(
         modelName: '',
         color: '',
         pattaCount: request.pattaCount,
-        cumulativePattaCount: end,
-        pattaStartNumber: start,
-        pattaEndNumber: end,
+        cumulativePattaCount: Math.max(...allocation.pattaNumbers),
+        pattaStartNumber: Math.min(...allocation.pattaNumbers),
+        pattaEndNumber: Math.max(...allocation.pattaNumbers),
+        pattaNumbers: allocation.pattaNumbers,
         ishSoni: 0,
         cumulativeIshSoni: 0,
         printedAt: ''
       });
-      if (start >= highWater) highWater = end + 1;
+      highWater = allocation.nextPattaNumber;
     }
-    return start;
+    return allocation.pattaNumbers;
   });
 }
 
@@ -197,9 +253,9 @@ export function buildBatchPrintMutation(state: BatchState, printedItems: Printed
   let nextGlobalPatta = Math.max(1, Number(state.nextPattaNumber) || 1);
   for (const item of printedItems) {
     let partyNumber = String(item.partyNumber).trim();
-    const conflictingModel = working.find((party) => party.isArchived !== true && party.modelId !== item.modelId && String(party.partyNumber).trim() === partyNumber);
+    const conflictingModel = working.find((party) => party.isArchived !== true && !party.endedAt && party.modelId !== item.modelId && String(party.partyNumber).trim() === partyNumber);
     if (conflictingModel) {
-      while (working.some((party) => party.isArchived !== true && String(party.partyNumber).trim() === String(nextSequential))) nextSequential += 1;
+      while (working.some((party) => party.isArchived !== true && !party.endedAt && String(party.partyNumber).trim() === String(nextSequential))) nextSequential += 1;
       partyNumber = String(nextSequential++);
     }
     const model = state.models.find((candidate) => candidate.id === item.modelId);
@@ -207,10 +263,28 @@ export function buildBatchPrintMutation(state: BatchState, printedItems: Printed
     const existingIndex = working.findIndex((party) => !party.isClosed && party.modelId === item.modelId && String(party.partyNumber).trim() === partyNumber);
     const existing = existingIndex >= 0 ? working[existingIndex] : undefined;
     const pattaCount = Number(item.pattaCount || 0);
-    const pattaStartNumber = existing?.pattaStartNumber
-      ?? findAvailablePattaStart(working, pattaCount, nextGlobalPatta, state.reusablePattaRanges);
-    const pattaEndNumber = existing?.pattaEndNumber ?? (pattaStartNumber + pattaCount - 1);
-    if (!existing && pattaStartNumber >= nextGlobalPatta) nextGlobalPatta = pattaEndNumber + 1;
+    let pattaNumbers = existing ? partyPattaNumbers(existing) : [];
+    if (!existing && pattaCount > 0) {
+      const highWaterBefore = nextGlobalPatta;
+      const allocation = allocatePattaNumbers(working, pattaCount, nextGlobalPatta, state.reusablePattaRanges);
+      pattaNumbers = allocation.pattaNumbers;
+      nextGlobalPatta = allocation.nextPattaNumber;
+      // The preview already put numbers on paper: keep exactly those, unless
+      // another party took one meanwhile (then the operator must reprint).
+      if (item.pattaNumbers && item.pattaNumbers.length) {
+        const printed = item.pattaNumbers.map(Number);
+        const held = new Set(working.filter((party) => party.isArchived !== true && !party.endedAt
+          && (party.isClosed !== true || Boolean(party.monthClosedPeriodId))).flatMap(partyPattaNumbers));
+        if (printed.length !== pattaCount || new Set(printed).size !== printed.length
+          || printed.some((number) => !Number.isSafeInteger(number) || number < 1 || held.has(number))) {
+          throw new Error('PATTA_RANGE_CONFLICT: patta raqamlari o‘zgardi, pechat oynasini qayta oching');
+        }
+        pattaNumbers = printed;
+        nextGlobalPatta = Math.max(highWaterBefore, Math.max(...printed) + 1);
+      }
+    }
+    const pattaStartNumber = existing?.pattaStartNumber ?? (pattaNumbers.length ? Math.min(...pattaNumbers) : nextGlobalPatta);
+    const pattaEndNumber = existing?.pattaEndNumber ?? (pattaNumbers.length ? Math.max(...pattaNumbers) : pattaStartNumber - 1);
     const totalIshSoni = Number(item.totalIshSoni ?? item.ishSoni ?? 0);
     const party: PrintedPartyRecord = {
       id: existingIndex >= 0 ? working[existingIndex].id : createRecordId(),
@@ -222,6 +296,7 @@ export function buildBatchPrintMutation(state: BatchState, printedItems: Printed
       cumulativePattaCount: Math.max(0, pattaEndNumber),
       pattaStartNumber: pattaCount ? pattaStartNumber : undefined,
       pattaEndNumber: pattaCount ? pattaEndNumber : undefined,
+      ...(pattaCount && pattaNumbers.length === pattaCount ? { pattaNumbers } : {}),
       ishSoniPerPatta: Number(item.ishSoniPerPatta || 0),
       totalIshSoni,
       ishSoni: totalIshSoni,

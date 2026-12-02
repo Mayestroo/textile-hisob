@@ -10,7 +10,7 @@ const {
   validateCommandPayload
 } = require('../payloadValidation.cjs');
 const { isAllowedGrandfatheredPair } = require('../../../../../packages/domain/partyPolicy.cjs');
-const { findAvailablePattaStart } = require('../../../../../packages/domain/pattaSequence.cjs');
+const { allocatePattaNumbers, partyPattaNumbers, unavailablePattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 const { executeWorkbookOperation, appendChange } = require('../workbookOperations.cjs');
 const { acquireCompanyChangeLock } = require('../changeFeedWatermark.cjs');
 const { assertOperationAllowedUnderPurgeFence } = require('../historicalPurgeFence.cjs');
@@ -770,7 +770,7 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
 
   if (partyRecordId) {
     const partyRes = await client.query(
-      `SELECT p.id, p.party_number, p.model_id, p.patta_count, p.ish_soni_per_patta,
+      `SELECT p.id, p.party_number, p.model_id, p.patta_count, p.ish_soni_per_patta, p.patta_numbers_json,
         COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
         COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number
        FROM parties p
@@ -796,7 +796,13 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
     if (Number(qty) !== issuedQty) {
       throw createOpError('ALLOCATION_REVIEW_REQUIRED', 'Ticket quantity does not match authoritative issuance; preserve this operation for correction and review');
     }
-    if (party.patta_start_number !== null && party.patta_end_number !== null
+    // An explicit list may be non-contiguous: a number between its min and
+    // max can belong to another party, so membership is exact.
+    if (Array.isArray(party.patta_numbers_json) && party.patta_numbers_json.length) {
+      if (!partyPattaNumbers(party).includes(Number(pattaNumber))) {
+        throw createOpError('PATTA_NUMBER_OUT_OF_RANGE', 'Ticket patta number is not one of the numbers printed for this party');
+      }
+    } else if (party.patta_start_number !== null && party.patta_end_number !== null
       && (Number(pattaNumber) < Number(party.patta_start_number) || Number(pattaNumber) > Number(party.patta_end_number))) {
       throw createOpError('PATTA_NUMBER_OUT_OF_RANGE', 'Ticket patta number is outside the assigned party-series range');
     }
@@ -1179,6 +1185,7 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
   const serverRevision = 1;
   let pattaStartNumber = null;
   let pattaEndNumber = null;
+  let pattaNumbers = null;
   let cumulativePattaCount = 0;
   if (Number(payload.pattaCount || 0) > 0) {
     await client.query(`INSERT INTO company_patta_sequences(company_id, next_patta_number)
@@ -1186,8 +1193,10 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
     const sequence = await client.query(`SELECT next_patta_number FROM company_patta_sequences
       WHERE company_id = $1 FOR UPDATE`, [companyId]);
     const currentNextPattaNumber = Number(sequence.rows[0].next_patta_number);
-    const partyRanges = await client.query(`SELECT COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
-      COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number, p.status, p.is_archived
+    const partyRanges = await client.query(`SELECT p.patta_numbers_json,
+      COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
+      COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number,
+      p.status, p.is_closed, p.is_archived, p.is_reusable, p.ended_at, p.month_closed_period_id
       FROM parties p LEFT JOIN protected_party_patta_ranges r
         ON r.company_id = p.company_id AND r.party_record_id = p.id
       WHERE p.company_id = $1`, [companyId]);
@@ -1198,22 +1207,38 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
         && Number(party.patta_start_number) <= range.end && Number(party.patta_end_number) >= range.start);
       if (overlaps) throw createOpError('LEGACY_PATTA_RANGE_CONFLICT', 'Original printed patta range overlaps an active server issuance');
       pattaStartNumber = range.start;
+      pattaEndNumber = range.end;
+    } else if (Array.isArray(payload.pattaNumbers)) {
+      // Paper already carries these numbers. Accept them exactly, or refuse
+      // loudly when another device issued one of them first; never renumber.
+      if (payload.pattaNumbers.length !== Number(payload.pattaCount)) {
+        throw createOpError('INVALID_PATTA_NUMBERS', 'pattaNumbers must contain exactly pattaCount numbers');
+      }
+      const taken = unavailablePattaNumbers({
+        pattaNumbers: payload.pattaNumbers, parties: partyRanges.rows, nextPattaNumber: currentNextPattaNumber
+      });
+      if (taken.length) {
+        throw createOpError('PATTA_RANGE_CONFLICT',
+          `Patta numbers ${taken.join(', ')} are already issued or frozen; reprint after sync`);
+      }
+      pattaNumbers = payload.pattaNumbers.map(Number);
     } else {
-      pattaStartNumber = findAvailablePattaStart({
+      pattaNumbers = allocatePattaNumbers({
         nextPattaNumber: currentNextPattaNumber,
         pattaCount: Number(payload.pattaCount),
         parties: partyRanges.rows
-      });
+      }).pattaNumbers;
     }
-    pattaEndNumber = pattaStartNumber + Number(payload.pattaCount) - 1;
+    if (pattaNumbers) {
+      pattaStartNumber = Math.min(...pattaNumbers);
+      pattaEndNumber = Math.max(...pattaNumbers);
+    }
     if (!Number.isSafeInteger(pattaEndNumber)) {
       throw createOpError('INVALID_PATTA_COUNT', 'Patta sequence exceeds the safe integer range');
     }
     cumulativePattaCount = pattaEndNumber;
-    if (pattaEndNumber >= currentNextPattaNumber) {
-      await client.query(`UPDATE company_patta_sequences SET next_patta_number = $2, updated_at = NOW()
-        WHERE company_id = $1`, [companyId, pattaEndNumber + 1]);
-    }
+    await client.query(`UPDATE company_patta_sequences SET next_patta_number = GREATEST(next_patta_number, $2), updated_at = NOW()
+      WHERE company_id = $1`, [companyId, pattaEndNumber + 1]);
   }
 
   // 4. Insert Authoritative Party Fact
@@ -1223,12 +1248,12 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
       patta_count, cumulative_patta_count, patta_start_number, patta_end_number,
       ish_soni_per_patta, total_ish_soni,
        ish_soni, cumulative_ish_soni, sizes_json, size_order_json, printed_at, is_closed, status,
-      server_revision, created_at, updated_at
+      server_revision, created_at, updated_at, patta_numbers_json
     ) VALUES (
       $1, $2, $3, $4, $5, $6, $7,
       $8, $9, $10, $11, $12, $13,
        $14, $15, $16, $17, $18, 0, 'ACTIVE',
-       $19, NOW(), NOW()
+       $19, NOW(), NOW(), $20::jsonb
     )`,
     [
       partyRecordId,
@@ -1249,7 +1274,8 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
       payload.sizes !== undefined ? JSON.stringify(payload.sizes) : null,
       payload.sizeOrder !== undefined ? JSON.stringify(payload.sizeOrder) : null,
       payload.printedAt || new Date().toISOString(),
-      serverRevision
+      serverRevision,
+      pattaNumbers ? JSON.stringify(pattaNumbers) : null
     ]
   );
 
@@ -1263,7 +1289,8 @@ async function executeCreateParty(client, companyId, operationId, payload, canon
       ...payload,
       cumulativePattaCount,
       pattaStartNumber,
-      pattaEndNumber
+      pattaEndNumber,
+      ...(pattaNumbers ? { pattaNumbers } : {})
     })]
   );
 

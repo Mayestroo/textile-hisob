@@ -7,7 +7,7 @@ const { insertOutboxOperation, getOperation, updateOperationStatus, getTicketSub
 const { rebuildCompanyProjections } = require('../readers/projectionReader.cjs');
 const { canonicalStringify, computePayloadHash } = require('../core/canonicalPayload.cjs');
 const { validateCausalOrdering } = require('./commandPipeline.cjs');
-const { findAvailablePattaStart } = require('../../../../../packages/domain/pattaSequence.cjs');
+const { allocatePattaNumbers, unavailablePattaNumbers, validatePattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 const { finishScopeHash } = require('../../../../../packages/domain/pattaFinishScope.cjs');
 const { toMinorUnits, fromMinorUnits } = require('../../../../../packages/domain/stajDebtLedger.cjs');
 
@@ -339,6 +339,15 @@ function normalizePartyPayload(command, companyId, operationId, commandId, comma
     sizeOrder = input.sizeOrder.map((name, index) => assertText(String(name).trim(), `sizeOrder[${index}]`, 64));
     if (new Set(sizeOrder.map((name) => name.toLocaleUpperCase())).size !== sizeOrder.length) throw createCommandError('DUPLICATE_PARTY_SIZE_ORDER', 'sizeOrder values must be unique');
   } else sizeOrder = input.sizeOrder;
+  const pattaCount = assertNonNegativeInteger(input.pattaCount ?? 0, 'pattaCount');
+  let pattaNumbers;
+  if (input.pattaNumbers !== undefined && input.pattaNumbers !== null) {
+    try {
+      pattaNumbers = validatePattaNumbers(input.pattaNumbers, pattaCount);
+    } catch {
+      throw createCommandError('INVALID_PATTA_NUMBERS', 'pattaNumbers must list pattaCount unique positive integers');
+    }
+  }
   return {
     commandId,
     operationId,
@@ -350,7 +359,8 @@ function normalizePartyPayload(command, companyId, operationId, commandId, comma
     physicalPartyNumber: input.physicalPartyNumber === undefined ? partyNumber : assertEntityKey(input.physicalPartyNumber, 'physicalPartyNumber'),
     modelName: input.modelName === undefined ? '' : assertText(String(input.modelName), 'modelName', 256),
     color: input.color === undefined ? '' : assertText(String(input.color), 'color', 128),
-    pattaCount: assertNonNegativeInteger(input.pattaCount ?? 0, 'pattaCount'),
+    pattaCount,
+    ...(pattaNumbers ? { pattaNumbers } : {}),
     cumulativePattaCount: assertNonNegativeInteger(input.cumulativePattaCount ?? 0, 'cumulativePattaCount'),
     ishSoniPerPatta: input.ishSoniPerPatta === undefined ? null : assertFiniteNumber(input.ishSoniPerPatta, 'ishSoniPerPatta', { min: 0 }),
     totalIshSoni: input.totalIshSoni === undefined ? null : assertFiniteNumber(input.totalIshSoni, 'totalIshSoni', { min: 0 }),
@@ -700,12 +710,12 @@ function insertPartyRecord(db, companyId, party) {
   db.prepare(`
     INSERT INTO parties (
       id, company_id, party_number, physical_party_number, model_id, model_name, color,
-      patta_count, cumulative_patta_count, patta_start_number, patta_end_number,
+      patta_count, cumulative_patta_count, patta_start_number, patta_end_number, patta_numbers_json,
       ish_soni_per_patta, total_ish_soni,
        ish_soni, cumulative_ish_soni, sizes_json, size_order_json, printed_at, is_closed,
       archived_patta_numbers_json, status, created_at, updated_at, provenance, server_revision
     ) VALUES (
-       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'ACTIVE', ?, ?, 'LOCAL_COMMAND', 0
+       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'ACTIVE', ?, ?, 'LOCAL_COMMAND', 0
     )
   `).run(
     party.partyRecordId,
@@ -717,8 +727,9 @@ function insertPartyRecord(db, companyId, party) {
     party.color || null,
     party.pattaCount,
     party.cumulativePattaCount,
-    party.pattaStartNumber,
-    party.pattaEndNumber,
+    party.pattaStartNumber ?? (Array.isArray(party.pattaNumbers) ? Math.min(...party.pattaNumbers) : null),
+    party.pattaEndNumber ?? (Array.isArray(party.pattaNumbers) ? Math.max(...party.pattaNumbers) : null),
+    Array.isArray(party.pattaNumbers) ? JSON.stringify(party.pattaNumbers) : null,
     party.ishSoniPerPatta,
     party.totalIshSoni,
     party.ishSoni,
@@ -1034,9 +1045,12 @@ function executeWorkbookMutation(db, normalized, options) {
       .all(companyId, ...payload.partyRecordIds);
     if (rows.length !== payload.partyRecordIds.length) throw createCommandError('PARTY_NOT_FOUND', 'One or more parties to archive were not found');
     const now = new Date().toISOString();
-    const archive = db.prepare(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = 1,
+    const archive = db.prepare(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = 1, is_reusable = ?,
       closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE company_id = ? AND id = ?`);
-    for (const partyId of payload.partyRecordIds) archive.run(now, now, companyId, partyId);
+    for (const partyId of payload.partyRecordIds) {
+      const reusable = isPartyReusableOnArchive(db, companyId, partyId);
+      archive.run(reusable ? 1 : 0, now, now, companyId, partyId);
+    }
     return 0;
   }
   if (commandType === 'UpdateBatchSettings') {
@@ -1049,6 +1063,53 @@ function executeWorkbookMutation(db, normalized, options) {
   if (commandType === 'CompletePattaBatch') return executeCompletePattaBatch(db, normalized);
   if (commandType === 'CompletePartySeries') return executeCompletePartySeries(db, normalized);
   throw createCommandError('UNKNOWN_COMMAND', `Unsupported workbook command: ${commandType}`);
+}
+
+// A party deleted in the current open month before any accepted or pending
+// ticket gives its numbers back. Anything else is hidden but stays frozen.
+function isPartyReusableOnArchive(db, companyId, partyId) {
+  const party = db.prepare(`SELECT p.id, p.is_archived, p.ended_at, p.month_closed_period_id
+    FROM parties p WHERE p.company_id = ? AND p.id = ?`).get(companyId, partyId);
+  if (!party || Number(party.is_archived) === 1 || party.ended_at || party.month_closed_period_id) return false;
+  const ticket = db.prepare(`SELECT 1 FROM tickets WHERE company_id = ? AND party_record_id = ? AND status != 'VOIDED' LIMIT 1`)
+    .get(companyId, partyId);
+  return !ticket;
+}
+
+function readPartyAllocationRows(db, companyId) {
+  return db.prepare(`SELECT p.id, p.patta_numbers_json,
+      COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
+      COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number,
+      p.status, p.is_closed, p.is_archived, p.is_reusable, p.ended_at, p.month_closed_period_id
+    FROM parties p LEFT JOIN protected_party_patta_ranges r
+      ON r.company_id = p.company_id AND r.party_record_id = p.id
+    WHERE p.company_id = ?`).all(companyId);
+}
+
+// Fill in numbers for new parties of a print command that did not carry them,
+// before the payload is hashed, so the outbox sends exactly what is stored.
+function assignMissingBatchPattaNumbers(db, normalized, previous) {
+  const previousParties = previous ? (JSON.parse(previous.payload_json).parties || []) : [];
+  const sequence = db.prepare('SELECT next_patta_number FROM company_patta_sequences WHERE company_id = ?').get(normalized.companyId);
+  let nextPattaNumber = Number(sequence?.next_patta_number || 1);
+  const rows = readPartyAllocationRows(db, normalized.companyId);
+  const reserved = [];
+  for (const party of normalized.payload.parties) {
+    if (party.pattaNumbers || party.pattaCount < 1) {
+      if (party.pattaNumbers) reserved.push(...party.pattaNumbers);
+      continue;
+    }
+    const replayed = previousParties.find((candidate) => candidate.partyRecordId === party.partyRecordId);
+    if (Array.isArray(replayed?.pattaNumbers)) {
+      party.pattaNumbers = replayed.pattaNumbers;
+      continue;
+    }
+    if (db.prepare('SELECT 1 FROM parties WHERE company_id = ? AND id = ?').get(normalized.companyId, party.partyRecordId)) continue;
+    const allocation = allocatePattaNumbers({ nextPattaNumber, pattaCount: party.pattaCount, parties: rows, extraOccupied: reserved });
+    party.pattaNumbers = allocation.pattaNumbers;
+    reserved.push(...allocation.pattaNumbers);
+    nextPattaNumber = allocation.nextPattaNumber;
+  }
 }
 
 function executeClosePeriod(db, normalized) {
@@ -1177,6 +1238,9 @@ function executeClosePeriod(db, normalized) {
     )
   `).run(companyId, entityId, period.start_date, payload.endDate);
   db.prepare('DELETE FROM local_ticket_forms WHERE company_id = ?').run(companyId);
+  // Deleted parties of the closing month never hand their numbers to the next month.
+  db.prepare('UPDATE parties SET is_reusable = 0, updated_at = ? WHERE company_id = ? AND is_archived = 1 AND is_reusable = 1')
+    .run(now, companyId);
 
   if (normalized.periodArchiveForWrite) {
     const archive = normalized.periodArchiveForWrite;
@@ -1224,20 +1288,20 @@ function executeCompletePattaBatch(db, normalized) {
       updatePartyRecord(db, normalized.companyId, party);
     } else {
       if (party.pattaCount < 1) throw createCommandError('INVALID_PATTA_COUNT', 'A printed party must contain at least one patta');
-      const partyRanges = db.prepare(`SELECT COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
-        COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number, p.status, p.is_archived
-        FROM parties p LEFT JOIN protected_party_patta_ranges r
-          ON r.company_id = p.company_id AND r.party_record_id = p.id
-        WHERE p.company_id = ?`).all(normalized.companyId);
-      party.pattaStartNumber = findAvailablePattaStart({
-        nextPattaNumber,
-        pattaCount: party.pattaCount,
-        parties: partyRanges
-      });
-      party.pattaEndNumber = party.pattaStartNumber + party.pattaCount - 1;
-      if (!Number.isSafeInteger(party.pattaEndNumber)) throw createCommandError('INVALID_PATTA_COUNT', 'Patta sequence exceeds the safe integer range');
+      // Store exactly the numbers on the printed paper; never renumber them here.
+      const allocationRows = readPartyAllocationRows(db, normalized.companyId);
+      const pattaNumbers = party.pattaNumbers || allocatePattaNumbers({
+        nextPattaNumber, pattaCount: party.pattaCount, parties: allocationRows
+      }).pattaNumbers;
+      const taken = unavailablePattaNumbers({ pattaNumbers, parties: allocationRows, nextPattaNumber });
+      if (taken.length) {
+        throw createCommandError('PATTA_RANGE_CONFLICT', `Patta numbers ${taken.join(', ')} are already issued or frozen; reload before printing`);
+      }
+      party.pattaNumbers = pattaNumbers;
+      party.pattaStartNumber = Math.min(...pattaNumbers);
+      party.pattaEndNumber = Math.max(...pattaNumbers);
       party.cumulativePattaCount = party.pattaEndNumber;
-      if (party.pattaStartNumber >= nextPattaNumber) nextPattaNumber = party.pattaEndNumber + 1;
+      nextPattaNumber = Math.max(nextPattaNumber, party.pattaEndNumber + 1);
       insertPartyRecord(db, normalized.companyId, party);
     }
   }
@@ -1264,9 +1328,14 @@ function executeCompletePartySeries(db, normalized) {
   if (normalized.finishParties.length === 0) return 0;
   for (const party of normalized.finishParties) {
     db.prepare(`UPDATE parties SET status = 'CLOSED', is_closed = 1,
-      closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE company_id = ? AND id = ?`)
-      .run(now, now, normalized.companyId, party.id);
+      closed_at = COALESCE(closed_at, ?), ended_at = COALESCE(ended_at, ?),
+      ended_operation_id = COALESCE(ended_operation_id, ?), updated_at = ? WHERE company_id = ? AND id = ?`)
+      .run(now, now, normalized.operationId, now, normalized.companyId, party.id);
   }
+  // A new series starts at patta 1: gaps left by deleted parties are closed for good.
+  db.prepare(`UPDATE parties SET is_reusable = 0, ended_at = ?, ended_operation_id = ?, updated_at = ?
+    WHERE company_id = ? AND is_archived = 1 AND ended_at IS NULL`)
+    .run(now, normalized.operationId, now, normalized.companyId);
   db.prepare(`UPDATE tickets SET is_closed = 1 WHERE company_id = ? AND (
     period_id = ? OR (period_id IS NULL AND date(submitted_at) >= date(?) AND date(submitted_at) <= date(?))
   )`).run(normalized.companyId, normalized.payload.periodId, period.start_date, normalized.payload.endDate);
@@ -1376,10 +1445,15 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
           before: { parties, settings: db.prepare('SELECT * FROM patta_batch_settings WHERE company_id = ?').all(normalized.companyId),
             sequence: db.prepare('SELECT * FROM company_patta_sequences WHERE company_id = ?').get(normalized.companyId) || null,
             tickets: db.prepare('SELECT id, is_closed, server_revision FROM tickets WHERE company_id = ? AND period_id = ?')
-              .all(normalized.companyId, normalized.payload.periodId) },
+              .all(normalized.companyId, normalized.payload.periodId),
+            archivedParties: db.prepare(`SELECT id, is_reusable, updated_at, server_revision FROM parties
+              WHERE company_id = ? AND is_archived = 1 AND ended_at IS NULL`).all(normalized.companyId) },
           effects: { partyIds: parties.map((party) => party.id) } });
         if (Buffer.byteLength(normalized.localArchiveJson) > 8 * 1024 * 1024) throw createCommandError('SERIES_EFFECTS_TOO_LARGE', 'Series effects exceed 8 MiB');
       }
+    }
+    if (normalized.commandType === 'CompletePattaBatch' && normalized.payload.batchSettingsBaseRevision !== null) {
+      assignMissingBatchPattaNumbers(db, normalized, previous);
     }
     if (!previous && normalized.commandType === 'ClosePeriod') {
       normalized.periodArchiveForWrite = normalized.localArchiveJson ? JSON.parse(normalized.localArchiveJson) : null;
@@ -1387,7 +1461,9 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
         periodArchive: normalized.periodArchiveForWrite,
         before: { period: db.prepare('SELECT * FROM periods WHERE company_id = ? AND id = ?').get(normalized.companyId, normalized.entityId),
           parties: db.prepare(`SELECT * FROM parties WHERE company_id = ? AND status != 'CLOSED' AND is_closed = 0`).all(normalized.companyId),
-          tickets: db.prepare(`SELECT id, is_closed, server_revision FROM tickets WHERE company_id = ? AND period_id = ?`).all(normalized.companyId, normalized.entityId) } });
+          tickets: db.prepare(`SELECT id, is_closed, server_revision FROM tickets WHERE company_id = ? AND period_id = ?`).all(normalized.companyId, normalized.entityId),
+          archivedParties: db.prepare(`SELECT id, is_reusable, updated_at, server_revision FROM parties
+            WHERE company_id = ? AND is_archived = 1 AND is_reusable = 1`).all(normalized.companyId) } });
       if (Buffer.byteLength(normalized.localArchiveJson) > 8 * 1024 * 1024) throw createCommandError('PERIOD_EFFECTS_TOO_LARGE', 'Period effects exceed 8 MiB');
     }
     const payloadJson = canonicalStringify({ ...normalized.payload,

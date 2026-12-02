@@ -76,6 +76,8 @@ export interface PrintedPartyRecord {
   cumulativePattaCount: number; // Jami to'plangan patta soni (oldingi + yangi)
   pattaStartNumber?: number;    // Faol partiyalar turkumidagi birinchi patta raqami
   pattaEndNumber?: number;      // Faol partiyalar turkumidagi oxirgi patta raqami
+  /** Pechatda qog'ozga chiqqan aniq patta raqamlari (uzluksiz bo'lmasligi mumkin, masalan [2741, 2750, 2751, 2752]). */
+  pattaNumbers?: number[];
   ishSoniPerPatta?: number;     // 1 ta patta uchun ish soni (masalan: 50)
   totalIshSoni?: number;        // Jami ish soni = pattaCount * ishSoniPerPatta
   ishSoni: number;              // Ushbu partiyadagi jami ish soni (masalan: 750)
@@ -87,6 +89,7 @@ export interface PrintedPartyRecord {
   archivedPattaNumbers?: number[]; // Oldingi oylarda topshirilib arxivlangan patta raqamlari
   isClosed?: boolean;           // Reservation compatibility, not evidence of finish.
   isArchived?: boolean;         //  kanonik tarixdan yashirilgan holati
+  isReusable?: boolean;         // Joriy ochiq oyda ticketsiz o'chirilgan: raqamlari qayta beriladi
   closedAt?: string;            // Reservation closure time, not finish proof.
   endedAt?: string | null;
   endedOperationId?: string | null;

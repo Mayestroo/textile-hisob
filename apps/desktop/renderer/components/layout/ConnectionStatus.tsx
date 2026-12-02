@@ -52,10 +52,20 @@ export function reconnectRequiresProjectionReload(result: any): boolean {
   return changedCounts.some((count) => Number(count) > 0);
 }
 
+export const PATTA_RANGE_CONFLICT_NOTICE = 'Bu pechatdagi patta raqamlari boshqa kompyuterda allaqachon berilgan. '
+  + 'Partiya serverda saqlanmadi: chiqqan qog‘ozlarni ishlatmang, sinxronlangandan keyin qayta pechat qiling.';
+
+/** A print the server refused because another PC issued the same patta numbers first. */
+export function isPattaRangeConflict(operation: any): boolean {
+  const reason = String(operation?.last_error || operation?.error_message || '');
+  return operation?.command_type === 'CompletePattaBatch' && reason.includes('PATTA_RANGE_CONFLICT');
+}
+
 export function summarizeFailedOutboxOperations(operations: unknown): string[] {
   if (!Array.isArray(operations)) return [];
   return operations.slice(0, 5).map((operation: any) => {
     const command = typeof operation?.command_type === 'string' ? operation.command_type : 'Buyruq';
+    if (isPattaRangeConflict(operation)) return `Patta pechati: ${PATTA_RANGE_CONFLICT_NOTICE}`;
     const reason = operation?.last_error || operation?.error_message || operation?.status || 'SYNC_FAILED';
     return `${command}: ${String(reason).replace(/[\r\n]+/g, ' ').slice(0, 180)}`;
   });
@@ -127,6 +137,7 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
   const pullInFlight = useRef(false);
   const projectionDirty = useRef(false);
   const pullContinuationTimer = useRef<number | undefined>(undefined);
+  const notifiedPattaConflicts = useRef(new Set<string>());
   const markDisconnected = () => {
     const state = useWorkbookStore.getState();
     if (!state.isServerConnected && state.payrollValuation.syncStatus !== 'CURRENT') return;
@@ -158,6 +169,13 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
           ...summarizeFailedOutboxOperations(diagnostics.failedOperations),
           ...summarizeFailedOutboxOperations(diagnostics.pendingErrors)
         ].slice(0, 5));
+        // Paper with these numbers is already printed: tell the operator once.
+        for (const operation of Array.isArray(diagnostics.failedOperations) ? diagnostics.failedOperations : []) {
+          const key = String(operation?.operation_id || '');
+          if (!key || !isPattaRangeConflict(operation) || notifiedPattaConflicts.current.has(key)) continue;
+          notifiedPattaConflicts.current.add(key);
+          useWorkbookStore.getState().addNotification('error', 'Patta raqamlari band', PATTA_RANGE_CONFLICT_NOTICE);
+        }
         return;
       }
       const result = await eAPI.OutboxPending({ companyId: activeCompanyId, limit: 1000 });

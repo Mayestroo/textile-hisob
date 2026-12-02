@@ -797,6 +797,15 @@ function validateCreateParty(payload, context) {
     const value = optionalNumber(payload, field, { safeInteger: true, min: 0 });
     if (value !== undefined) normalized[field] = value;
   }
+  if (hasOwn(payload, 'pattaNumbers') && payload.pattaNumbers !== undefined && payload.pattaNumbers !== null) {
+    // The exact numbers already printed on paper: accepted as-is, never renumbered.
+    const { validatePattaNumbers } = require('../../../../packages/domain/pattaSequence.cjs');
+    try {
+      normalized.pattaNumbers = validatePattaNumbers(payload.pattaNumbers, normalized.pattaCount);
+    } catch {
+      throw createValidationError('INVALID_PATTA_NUMBERS', 'pattaNumbers must list pattaCount unique positive integers', { field: 'pattaNumbers' });
+    }
+  }
   for (const field of ['ishSoniPerPatta', 'totalIshSoni', 'ishSoni', 'cumulativeIshSoni']) {
     const value = optionalNumber(payload, field, { min: 0 });
     if (value !== undefined) normalized[field] = value;

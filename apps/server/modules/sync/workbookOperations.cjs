@@ -250,7 +250,7 @@ async function readPeriodArchiveSource(client, companyId, period) {
       COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
       COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number,
        ish_soni_per_patta, total_ish_soni, ish_soni, cumulative_ish_soni, sizes_json, size_order_json, printed_at,
-       p.is_closed, p.closed_at, p.archived_patta_numbers_json
+       p.is_closed, p.closed_at, p.archived_patta_numbers_json, p.patta_numbers_json
       FROM parties p
       LEFT JOIN model_id_aliases a ON a.company_id = p.company_id AND a.legacy_model_id = p.model_id
       LEFT JOIN protected_party_patta_ranges r ON r.company_id = p.company_id AND r.party_record_id = p.id
@@ -294,6 +294,7 @@ async function readPeriodArchiveSource(client, companyId, period) {
     pattaCount: row.patta_count, cumulativePattaCount: row.cumulative_patta_count,
     pattaStartNumber: row.patta_start_number === null ? undefined : Number(row.patta_start_number),
     pattaEndNumber: row.patta_end_number === null ? undefined : Number(row.patta_end_number),
+    ...(Array.isArray(row.patta_numbers_json) && row.patta_numbers_json.length ? { pattaNumbers: row.patta_numbers_json.map(Number) } : {}),
     ishSoniPerPatta: row.ish_soni_per_patta === null ? undefined : Number(row.ish_soni_per_patta),
     totalIshSoni: row.total_ish_soni === null ? undefined : Number(row.total_ish_soni),
     ishSoni: Number(row.ish_soni || 0), cumulativeIshSoni: Number(row.cumulative_ish_soni || 0),
@@ -434,6 +435,19 @@ async function executeClosePeriod(client, companyId, operationId, payload, canon
     lastChangeId = Number(change.rows[0].change_id);
   }
 
+  // Parties deleted in the closing month never hand their numbers to the next
+  // month: the sequence continues and old gaps are frozen.
+  const frozen = await client.query(`UPDATE parties SET is_reusable = FALSE, month_closed_period_id = $3,
+      server_revision = server_revision + 1, updated_at = $1
+    WHERE company_id = $2 AND is_archived = TRUE AND is_reusable = TRUE AND ended_at IS NULL
+      AND month_closed_period_id IS NULL RETURNING id, server_revision, closed_at`, [now, companyId, period.id]);
+  for (const party of frozen.rows) {
+    const change = await appendChange(client, companyId, 'party', party.id, party.server_revision, operationId, 'UPDATE',
+      { partyRecordId: party.id, status: 'CLOSED', isClosed: true, isArchived: true, isReusable: false,
+        monthClosedPeriodId: period.id,
+        closedAt: party.closed_at instanceof Date ? party.closed_at.toISOString() : party.closed_at }, now);
+    lastChangeId = Number(change.rows[0].change_id);
+  }
   const closedTickets = await client.query(`UPDATE tickets SET is_closed = 1, server_revision = server_revision + 1
     WHERE company_id = $1 AND (period_id = $2 OR (period_id IS NULL AND submitted_at::date >= $3::date AND submitted_at::date <= $4::date))
       AND is_closed = 0 RETURNING id, server_revision`, [companyId, period.id, period.start_date, payload.endDate]);
@@ -504,7 +518,10 @@ async function executeUpdateParty(client, companyId, operationId, payload, canon
       ...updatePayload,
       cumulativePattaCount: Number(current.cumulative_patta_count || 0),
       pattaStartNumber: current.patta_start_number === null ? undefined : Number(current.patta_start_number),
-      pattaEndNumber: current.patta_end_number === null ? undefined : Number(current.patta_end_number)
+      pattaEndNumber: current.patta_end_number === null ? undefined : Number(current.patta_end_number),
+      // Issued numbers are immutable: echo the stored list, never the request's.
+      ...(Array.isArray(current.patta_numbers_json) && current.patta_numbers_json.length
+        ? { pattaNumbers: current.patta_numbers_json.map(Number) } : { pattaNumbers: undefined })
       };
     })();
   const change = await appendChange(client, companyId, 'party', partyRecordId, revision, operationId, 'UPDATE', changePayload, now);
@@ -651,6 +668,18 @@ async function executeCompletePartySeries(client, companyId, operationId, payloa
          endedAt: now, endedOperationId: operationId, monthClosedPeriodId: selected.month_closed_period_id }, now);
     lastChangeId = Number(change.rows[0].change_id);
   }
+  // The new series starts at patta 1: every gap left by deleted parties closes.
+  const endedArchived = await client.query(`UPDATE parties SET is_reusable = FALSE, ended_at = $1, ended_operation_id = $2,
+      server_revision = server_revision + 1, updated_at = $1
+    WHERE company_id = $3 AND is_archived = TRUE AND ended_at IS NULL RETURNING id, server_revision, closed_at`,
+  [now, operationId, companyId]);
+  for (const party of endedArchived.rows) {
+    const change = await appendChange(client, companyId, 'party', party.id, party.server_revision, operationId, 'UPDATE',
+      { partyRecordId: party.id, status: 'CLOSED', isClosed: true, isArchived: true, isReusable: false,
+        closedAt: party.closed_at instanceof Date ? party.closed_at.toISOString() : party.closed_at,
+        endedAt: now, endedOperationId: operationId }, now);
+    lastChangeId = Number(change.rows[0].change_id);
+  }
   const tickets = await client.query(`UPDATE tickets SET is_closed = 1, server_revision = server_revision + 1
     WHERE company_id = $1 AND (period_id = $2 OR (period_id IS NULL AND submitted_at::date >= $3::date AND submitted_at::date <= $4::date))
       AND is_closed = 0 RETURNING id, server_revision`, [companyId, payload.periodId, period.rows[0].start_date, payload.endDate]);
@@ -686,18 +715,24 @@ async function executeCompletePartySeries(client, companyId, operationId, payloa
 
 async function executeArchivePartyHistory(client, companyId, operationId, payload) {
   const ids = [...payload.partyRecordIds].sort();
-  const current = await client.query(`SELECT id FROM parties WHERE company_id = $1 AND id = ANY($2::varchar[]) FOR UPDATE`, [companyId, ids]);
+  const current = await client.query(`SELECT p.id, p.is_archived, p.ended_at, p.month_closed_period_id,
+      EXISTS (SELECT 1 FROM tickets t WHERE t.company_id = p.company_id AND t.party_record_id = p.id
+        AND t.status <> 'VOIDED') AS has_ticket
+    FROM parties p WHERE p.company_id = $1 AND p.id = ANY($2::varchar[]) ORDER BY p.id FOR UPDATE OF p`, [companyId, ids]);
   const foundIds = current.rows.map((row) => row.id);
   const foundIdSet = new Set(foundIds);
   const missingIds = ids.filter((id) => !foundIdSet.has(id));
   const now = new Date().toISOString();
   let lastChangeId = 0;
   for (const row of current.rows) {
-    const updated = await client.query(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = TRUE,
+    // Only a party deleted in the current open month before any ticket gives
+    // its numbers back; anything else is hidden but its numbers stay frozen.
+    const reusable = !row.is_archived && !row.ended_at && !row.month_closed_period_id && !row.has_ticket;
+    const updated = await client.query(`UPDATE parties SET status = 'CLOSED', is_closed = 1, is_archived = TRUE, is_reusable = $4,
       closed_at = COALESCE(closed_at, $1), server_revision = server_revision + 1, updated_at = $1
-      WHERE company_id = $2 AND id = $3 RETURNING server_revision`, [now, companyId, row.id]);
+      WHERE company_id = $2 AND id = $3 RETURNING server_revision`, [now, companyId, row.id, reusable]);
     const change = await appendChange(client, companyId, 'party', row.id, updated.rows[0].server_revision, operationId, 'UPDATE',
-      { partyRecordId: row.id, status: 'CLOSED', isClosed: true, isArchived: true, closedAt: now }, now);
+      { partyRecordId: row.id, status: 'CLOSED', isClosed: true, isArchived: true, isReusable: reusable, closedAt: now }, now);
     lastChangeId = Number(change.rows[0].change_id);
   }
   const aggregate = await appendChange(client, companyId, 'party_history', companyId, 1, operationId, 'UPDATE',

@@ -110,3 +110,20 @@ describe('party printed/legacy number namespaces', () => {
     expect(buildPartyTicketsList(legacy, [], ['L', 'M']).map((row) => row.size)).toEqual(['M', 'XXL']);
   });
 });
+
+describe('buildPartyTicketsList with non-contiguous printed numbers', () => {
+  it('maps slots to the exact printed list and resolves relative numbers through it', () => {
+    const party = {
+      id: 'p260', partyNumber: '260', modelId: 'm', modelName: 'M', color: 'Qora', pattaCount: 4,
+      cumulativePattaCount: 2752, pattaStartNumber: 2741, pattaEndNumber: 2752, pattaNumbers: [2741, 2750, 2751, 2752],
+      ishSoniPerPatta: 10, ishSoni: 40, cumulativeIshSoni: 40, sizes: { M: '4' }, printedAt: ''
+    } as PrintedPartyRecord;
+    const tickets = [
+      { id: 't1', partyRecordId: 'p260', partyNumber: '260', modelId: 'm', pattaNumber: 2750, qty: 10, status: 'CONFIRMED', submittedAt: '' },
+      { id: 't2', partyRecordId: 'p260', partyNumber: '260', modelId: 'm', pattaNumber: 4, qty: 10, status: 'CONFIRMED', submittedAt: '' }
+    ] as SubmittedTicketRecord[];
+    const list = buildPartyTicketsList(party, tickets, ['M']);
+    expect(list.map((item) => item.pattaNumber)).toEqual([2741, 2750, 2751, 2752]);
+    expect(list.filter((item) => item.isSubmitted).map((item) => item.pattaNumber)).toEqual([2750, 2752]);
+  });
+});
