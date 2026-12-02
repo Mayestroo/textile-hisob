@@ -1699,6 +1699,16 @@ const MIGRATIONS = [
       // Archived rows from before explicit reuse are frozen: never jump back into old gaps.
       db.exec('UPDATE parties SET is_reusable = 0 WHERE is_archived = 1');
     }
+  },
+  {
+    version: 29,
+    name: '029_outbox_entity_index',
+    // Payroll reads look up each ticket's outbox history on every projection
+    // reload; without this the lookup scans the whole company queue once per
+    // ticket, and the queue only grows. (A ticket_entries(company_id,
+    // ticket_id) index was measured too: the planner then picks it for the
+    // payroll scan and the read gets ~3x slower, so it is deliberately absent.)
+    up: (db) => db.exec('CREATE INDEX IF NOT EXISTS idx_outbox_company_entity ON local_outbox(company_id, entity_type, entity_id);')
   }
 ];
 

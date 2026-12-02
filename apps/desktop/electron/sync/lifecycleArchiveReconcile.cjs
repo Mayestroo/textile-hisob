@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { validatePeriodArchive, readCanonicalPeriodTickets } = require('../database/archive/periodArchiveValidator.cjs');
 
@@ -12,6 +13,16 @@ function captureFirstAcceptanceContext(db, companyId, periodId, operationId) {
   const outbox = db.prepare(`SELECT * FROM local_outbox WHERE company_id = ? AND operation_id = ?
     AND command_type = 'ClosePeriod' AND entity_id = ?`).get(companyId, operationId, periodId) || null;
   return { companyId, periodId, period, marker, archive, outbox };
+}
+
+// Every reconnect re-checks each accepted closed-period archive against its
+// tickets. Parsing and validating a large archive is the expensive part, and
+// for a closed period neither side normally changes, so remember the exact
+// inputs that last validated cleanly and skip the work while they still match.
+const validatedArchives = new WeakMap();
+
+function archiveValidationKey(known, stored, canonicalTickets) {
+  return `${known}:${stored?.sha256 || ''}:${createHash('sha256').update(JSON.stringify(canonicalTickets)).digest('hex')}`;
 }
 
 // Only a locally authored provisional archive can be replaced on first
@@ -40,6 +51,10 @@ async function reconcileLifecycleArchives(db, companyId, client) {
     const stored = db.prepare('SELECT archive_json, sha256 FROM period_archives WHERE company_id = ? AND period_id = ?')
       .get(companyId, row.entity_id);
     if (known) {
+      let validated = validatedArchives.get(db);
+      if (!validated) validatedArchives.set(db, validated = new Map());
+      const validationKey = archiveValidationKey(known, stored, canonicalTickets);
+      if (validated.get(row.entity_id) === validationKey) continue;
       let storedData = null;
       try { storedData = stored && JSON.parse(stored.archive_json); } catch { /* invalid stored evidence */ }
       const close = db.prepare('SELECT close_operation_id FROM periods WHERE company_id = ? AND id = ?')
@@ -47,7 +62,11 @@ async function reconcileLifecycleArchives(db, companyId, client) {
       const acceptedContext = close?.close_operation_id === row.operation_id;
       if (acceptedContext && stored && stored.sha256 === known &&
           !validatePeriodArchive(storedData, stored.sha256, companyId, row.entity_id,
-            { binding: 'retained-local-owner', canonicalTickets })) continue;
+            { binding: 'retained-local-owner', canonicalTickets })) {
+        validated.set(row.entity_id, validationKey);
+        continue;
+      }
+      validated.delete(row.entity_id);
       incomplete++;
       integrityProblems.push({ code: 'ACCEPTED_ARCHIVE_REPAIR_REQUIRED', periodId: row.entity_id });
       continue;

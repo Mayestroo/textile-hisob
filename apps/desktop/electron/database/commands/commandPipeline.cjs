@@ -20,7 +20,6 @@ const { partyPattaNumbers } = require('../../../../../packages/domain/pattaSeque
 const { isSafeCompanyId } = require('../core/companyPath.cjs');
 const { getCompanyDatabase } = require('../core/databaseManager.cjs');
 const { insertOutboxOperation, getOperation, updateOperationStatus, getTicketSubmitEvidence } = require('../outbox/outboxManager.cjs');
-const { rebuildCompanyProjections } = require('../readers/projectionReader.cjs');
 const { canonicalStringify, computePayloadHash } = require('../core/canonicalPayload.cjs');
 const { assertPeriodOpen } = require('../../../../../packages/domain/periodWriteGuard.cjs');
 
@@ -510,13 +509,6 @@ function executeSubmitTicketCommand(baseUserDataPath, activeCompanyId, command, 
     };
   }).immediate();
 
-  // Rebuild pure domain projections after successful commit
-  try {
-    result.projections = rebuildCompanyProjections(baseUserDataPath, companyId);
-  } catch (projErr) {
-    console.warn('[CommandPipeline] Post-commit projection rebuild warning:', projErr.message);
-  }
-
   return result;
 }
 
@@ -729,12 +721,6 @@ function executeRecordAdjustmentCommand(baseUserDataPath, activeCompanyId, comma
     };
   }).immediate();
 
-  try {
-    result.projections = rebuildCompanyProjections(baseUserDataPath, companyId);
-  } catch (projErr) {
-    console.warn('[CommandPipeline] Post-commit projection rebuild warning:', projErr.message);
-  }
-
   return result;
 }
 
@@ -923,12 +909,6 @@ function executeReverseAdjustmentCommand(baseUserDataPath, activeCompanyId, comm
       committed: true
     };
   }).immediate();
-
-  try {
-    result.projections = rebuildCompanyProjections(baseUserDataPath, companyId);
-  } catch (projErr) {
-    console.warn('[CommandPipeline] Post-commit projection rebuild warning:', projErr.message);
-  }
 
   return result;
 }
@@ -1124,13 +1104,6 @@ function executeResolveReconciliationCandidateCommand(baseUserDataPath, activeCo
       isReplay: false
     };
   }).immediate();
-
-  // Pending reconciliation intent has no accounting projection effect.
-  try {
-    result.projections = rebuildCompanyProjections(baseUserDataPath, companyId);
-  } catch (projErr) {
-    console.warn('[CommandPipeline] Post-commit projection rebuild warning:', projErr.message);
-  }
 
   return result;
 }

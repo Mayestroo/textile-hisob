@@ -4,7 +4,6 @@ const { getLocalCursor, applyChangesBatch } = require('./changeFeedApplier.cjs')
 const { markFeedUnavailable } = require('./feedEvidence.cjs');
 const { dispatchOutbox } = require('./outboxDispatcher.cjs');
 const { reapplyBootstrapAfterHistoricalPurge } = require('./bootstrapApplier.cjs');
-const { rebuildCompanyProjections } = require('../database/readers/projectionReader.cjs');
 const {
   acknowledgeOutboxOperation,
   listOutboxReconciliationCandidates,
@@ -179,7 +178,6 @@ async function executePullOnlyProtocol(db, companyId, syncClient, options = {}) 
  * 4. PUSH pending local outbox
  * 5. Process responses
  * 6. FINAL PULL
- * 7. Rebuild projections
  *
  * @param {import('better-sqlite3').Database} db
  * @param {string} companyId
@@ -321,13 +319,9 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
   proofChanged = initialProofState !== finalProofState;
   pulledFinal += applyRes.appliedCount;
 
-  // ----------------------------------------------------
-  // STEP 7: Deterministic projection rebuild
-  // ----------------------------------------------------
-  let projections = null;
-  if (options.baseUserDataPath) {
-    projections = rebuildCompanyProjections(options.baseUserDataPath, companyId);
-  }
+  // Projections are pure reads of SQLite: the renderer recomputes them with its
+  // own projection reload only when this result reports a change, so a
+  // no-change reconnect must not rebuild (and ship over IPC) a result nobody reads.
 
   return {
     success: true,
@@ -346,8 +340,7 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
     proofChanged,
     finalCursor: getLocalCursor(db),
     purgeRebootstrapped,
-    ...(rebootstrapStats ? { rebootstrap: rebootstrapStats } : {}),
-    projections
+    ...(rebootstrapStats ? { rebootstrap: rebootstrapStats } : {})
   };
 }
 

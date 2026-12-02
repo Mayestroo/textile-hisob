@@ -6,7 +6,7 @@ import { useWorkbookStore } from '../../store/workbookStore';
 import { isValidCompanyId } from '../../store/helpers/hydration';
 import { getElectronApi, resolveElectronRuntimeMode, ElectronRuntimeModeResult } from '../../store/runtimeMode';
 import { captureSessionIdentity, isSessionCurrent } from '../../store/sessionGuard';
-import { preserveWorkbookProjectionDrafts, reloadWorkbookProjection, runReconnect, runSyncPull, stalePayrollValuation } from '../../store/businessMutations';
+import { preserveWorkbookProjectionDrafts, reconnectRequiresProjectionReload, reloadWorkbookProjection, runReconnect, runSyncPull, stalePayrollValuation } from '../../store/businessMutations';
 import { Wifi, WifiOff, RefreshCw, AlertTriangle } from 'lucide-react';
 
 export const BACKGROUND_CHANGE_POLL_INTERVAL_MS = 2_000;
@@ -40,28 +40,43 @@ export function shouldDeferProjectionReload(lastKeyAt: number, now: number): boo
   return lastKeyAt > 0 && now - lastKeyAt < TYPING_IDLE_BEFORE_RELOAD_MS;
 }
 
+export const BACKGROUND_RELOAD_MIN_INTERVAL_MS = 6_000;
+
+/**
+ * While other PCs keep entering pattas, every 2-second poll pulls something
+ * and used to reload the whole workbook (~6 MB, a main-process read plus a
+ * full redraw) each time. Pulled facts are already in SQLite and every
+ * submission is still checked locally and by the server, so the visible
+ * reload is coalesced to at most once per interval; the projection stays
+ * dirty and the next poll after the interval reloads it.
+ */
+export function shouldThrottleBackgroundReload(lastReloadAt: number, now: number): boolean {
+  return lastReloadAt > 0 && now - lastReloadAt < BACKGROUND_RELOAD_MIN_INTERVAL_MS;
+}
+
 export function shouldRunBackgroundSync(online: boolean, hasCompany: boolean, documentVisible: boolean): boolean {
   return online && hasCompany && documentVisible;
 }
 
-export function reconnectRequiresProjectionReload(result: any): boolean {
-  const details = result?.result;
-  if (!details) return true;
-  const changedCounts = [
-    details.recoveredCount,
-    details.pulledInitial,
-    details.supersededBatchSettingsCount,
-    details.recoveredVoidedPattaDuplicateCount,
-    details.recoveredPeriodScopeMismatchCount,
-    details.recoveredCapturedTicketCount,
-    details.recoveredNeverAcceptedDeleteCount,
-    details.reconciledCount,
-    details.pulledFinal,
-    details.pushed?.synced,
-    details.pushed?.conflict,
-    details.pushed?.deadLetter
-  ];
-  return changedCounts.some((count) => Number(count) > 0);
+export { reconnectRequiresProjectionReload };
+
+export const FAILED_ONLY_RETRY_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Pending work is retried on every background tick. Rows that already failed
+ * (CONFLICT/DEAD_LETTER) only need an occasional retry for receipt recovery or
+ * a queued cancellation; retrying them every tick ran a full push/pull, archive
+ * check and projection reload every 15 seconds for as long as one row failed.
+ */
+export function shouldRetryOutboxInBackground(
+  pendingChanges: number,
+  failedChanges: number,
+  lastFailedOnlySyncAt: number,
+  now: number
+): boolean {
+  if (pendingChanges > 0) return true;
+  if (failedChanges === 0) return false;
+  return now - lastFailedOnlySyncAt >= FAILED_ONLY_RETRY_INTERVAL_MS;
 }
 
 export const PATTA_RANGE_CONFLICT_NOTICE = 'Bu pechatdagi patta raqamlari boshqa kompyuterda allaqachon berilgan. '
@@ -151,6 +166,7 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
   const pullContinuationTimer = useRef<number | undefined>(undefined);
   const notifiedPattaConflicts = useRef(new Set<string>());
   const lastKeyAt = useRef(0);
+  const lastBackgroundReloadAt = useRef(0);
   useEffect(() => {
     const onKey = () => { lastKeyAt.current = Date.now(); };
     window.addEventListener('keydown', onKey, true);
@@ -329,11 +345,13 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
         }
         return;
       }
-      if (shouldDeferProjectionReload(lastKeyAt.current, Date.now())) {
+      if (shouldDeferProjectionReload(lastKeyAt.current, Date.now())
+        || shouldThrottleBackgroundReload(lastBackgroundReloadAt.current, Date.now())) {
         if (!useWorkbookStore.getState().isServerConnected) useWorkbookStore.setState({ isServerConnected: true });
         return;
       }
 
+      lastBackgroundReloadAt.current = Date.now();
       const refreshed = await reloadWorkbookProjection(eAPI, activeCompanyId);
       if (!isCurrent()) return;
       const safeProjection = preserveWorkbookProjectionDrafts(
@@ -364,11 +382,12 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
   // Writes request reconnect after committing. Only retry outstanding local work here;
   // input focus/blur and scrolling are not evidence of a business mutation.
   useEffect(() => {
+    let lastFailedOnlySyncAt = 0;
     const syncWhileVisible = () => {
       if (!shouldRunBackgroundSync(online, Boolean(activeCompanyId), document.visibilityState === 'visible')) return;
       const { pendingChanges, failedChanges } = useSyncStore.getState();
-      // Failed rows can still need receipt recovery or queued cancellation delivery.
-      if (pendingChanges === 0 && failedChanges === 0) return;
+      if (!shouldRetryOutboxInBackground(pendingChanges, failedChanges, lastFailedOnlySyncAt, Date.now())) return;
+      if (pendingChanges === 0) lastFailedOnlySyncAt = Date.now();
       void synchronize(false);
     };
     const timer = setInterval(syncWhileVisible, 15_000);
