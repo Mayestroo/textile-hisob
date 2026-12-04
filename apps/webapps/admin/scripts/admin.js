@@ -8,7 +8,10 @@
     expiresAt: 0,
     user: null,
     sessionActorId: '',
-    access: null
+    access: null,
+    renewAt: Infinity,
+    renewing: null,
+    expiryTimer: 0
   };
 
   const byId = (id) => document.getElementById(id);
@@ -96,9 +99,10 @@
     state.user = null;
     state.sessionActorId = '';
     window.clearTimeout(state.expiryTimer);
+    state.renewAt = Infinity;
     // Telegram initData is only valid for a few minutes, so the panel must be reopened from the bot.
     showAuthError(message || 'Sessiya muddati tugadi.', {
-      detail: 'Xavfsizlik uchun sessiya 15 daqiqa amal qiladi. Panelni yopib, bot orqali qayta oching.',
+      detail: 'Panel uzoq vaqt yopiq turgani uchun sessiya tugadi. Panelni yopib, bot orqali qayta oching.',
       closeInstead: Boolean(telegram?.close)
     });
   }
@@ -107,6 +111,10 @@
     const headers = new Headers(options.headers || {});
     headers.set('Accept', 'application/json');
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    // Timers are paused while Telegram is in the background, so renew a due session before using it.
+    if (options.auth !== false && !options.skipRenew && state.sessionToken && Date.now() >= state.renewAt) {
+      await renewSession();
+    }
     if (state.sessionToken && options.auth !== false) headers.set('Authorization', `Bearer ${state.sessionToken}`);
     let response;
     try {
@@ -337,12 +345,12 @@
     try { window.sessionStorage.setItem(companyWorkerFilterKey(), JSON.stringify({ query: companyPanel.workerQuery, filter: companyPanel.workerFilter })); }
     catch { /* Filtering remains available when session storage is blocked. */ }
   }
-  async function loadCompanyCollection(route, companyId, resultKey) {
-    const limit = 100;
+  async function loadCompanyCollection(route, companyId, resultKey, filters = {}) {
+    const limit = 1000;
     const rows = [];
     let offset = 0;
     while (offset < 10000) {
-      const result = await request(withQuery(route, { companyId, limit, offset }));
+      const result = await request(withQuery(route, { ...filters, companyId, limit, offset }));
       const page = result[resultKey] || [];
       rows.push(...page);
       if (page.length < limit || (Number.isFinite(Number(result.total)) && rows.length >= Number(result.total))) break;
@@ -373,7 +381,7 @@
   async function startCompanyAdminApp(companyId) {
     if (companyPanel.companyId !== companyId) {
       Object.assign(companyPanel, { periodId: '', periods: [], workers: [], payroll: [], parties: [],
-        models: [], tickets: [], selectedWorker: null, selectedModel: null, pickMode: null,
+        models: [], tickets: [], workSummary: null, selectedWorker: null, selectedModel: null, pickMode: null,
         workerFilter: 'all', partyFilter: 'active', workerQuery: '', rateDraft: null, dailyDate: tashkentToday() });
     }
     companyPanel.companyId = companyId;
@@ -411,22 +419,45 @@
     const isCurrent = () => companyPanel.companyId === companyId && companyPanel.periodId === periodId
       && companyPanel.dataLoadVersion === version && state.sessionToken === token && state.sessionActorId === actor;
     try {
-      const [payrollRes, workers, parties, models, tickets] = await Promise.all([
+      // Ticket entries are the largest collection; the home screen does not wait for them.
+      const ticketsPromise = loadCompanyCollection(`${API}/tickets`, companyId, 'tickets', { periodId });
+      ticketsPromise.catch(() => { /* Reported when awaited below. */ });
+      const [payrollRes, workers, parties, models, summaryRes] = await Promise.all([
         request(withQuery(`${API}/payroll`, payrollQuery())),
         loadCompanyCollection(`${API}/workers`, companyId, 'workers'),
         loadCompanyCollection(`${API}/parties`, companyId, 'parties'),
         loadCompanyCollection(`${API}/models`, companyId, 'models'),
-        loadCompanyCollection(`${API}/tickets`, companyId, 'tickets')
+        // Server-side totals; if unavailable, figures fall back to the loaded entries.
+        periodId ? request(withQuery(`${API}/work-summary`, { companyId, periodId })).catch(() => null) : null
       ]);
       if (!isCurrent()) return;
+      const summary = summaryRes?.summary;
+      companyPanel.workSummary = summary && summary.companyId === companyId && summary.periodId === periodId ? summary : null;
       companyPanel.payroll = payrollRes.payroll?.workers || [];
       const payrollMap = new Map(companyPanel.payroll.map((worker) => [String(worker.workerId), worker]));
       companyPanel.workers = workers.map((worker) => ({ ...worker, ...(payrollMap.get(String(worker.workerId)) || {}) }));
       companyPanel.parties = parties;
       companyPanel.models = models;
-      companyPanel.tickets = tickets;
+      const ticketsKey = `${companyId}:${periodId}`;
+      if (companyPanel.ticketsKey !== ticketsKey) { companyPanel.tickets = []; companyPanel.ticketsLoading = true; }
       renderCompanyHome(payrollRes.payroll || {});
       renderCompanyWorkers();
+      renderCompanyParties();
+      renderCompanyModels();
+      let tickets;
+      try { tickets = await ticketsPromise; }
+      catch (error) {
+        // The rest of the panel is already usable; only operation-based figures stay unknown.
+        if (!isCurrent()) return;
+        companyPanel.ticketsLoading = false;
+        renderCompanyParties();
+        coToast(`Operatsiyalar olinmadi: ${errorText(error)}`, 'error');
+        return;
+      }
+      if (!isCurrent()) return;
+      companyPanel.tickets = tickets;
+      companyPanel.ticketsKey = ticketsKey;
+      companyPanel.ticketsLoading = false;
       renderCompanyParties();
       renderCompanyModels();
       if (typeof onCompanyDataLoaded === 'function') onCompanyDataLoaded();
@@ -550,7 +581,25 @@
     return false;
   }
 
+  // Figures shown as "…" only while neither server totals nor entries are available.
+  function workFiguresPending() {
+    return !companyPanel.workSummary && Boolean(companyPanel.ticketsLoading);
+  }
+
   function getPartiesTicketMetrics(partiesList, isClosed = false) {
+    const summary = companyPanel.workSummary;
+    if (summary) {
+      const byParty = new Map((summary.parties || []).map((row) => [String(row.partyRecordId), row]));
+      let totalPatta = 0; let totalWork = 0; let enteredPatta = 0; let enteredWork = 0;
+      for (const p of partiesList) {
+        totalPatta += Number(p.pattaCount || 0);
+        totalWork += Number(p.ishSoni || 0);
+        const row = byParty.get(String(p.partyRecordId));
+        if (row) { enteredPatta += Number(row.pattaCount || 0); enteredWork += Number(row.qty || 0); }
+      }
+      if (isClosed && enteredPatta === 0 && totalPatta > 0) { enteredPatta = totalPatta; enteredWork = totalWork; }
+      return { totalPatta, totalWork, enteredPatta, enteredWork };
+    }
     const partyIdSet = new Set();
     const partyNumSet = new Set();
     let totalPatta = 0;
@@ -619,8 +668,9 @@
     card.appendChild(head);
 
     const meta = coText('div', 'co-party-meta');
-    meta.appendChild(coText('span', '', `Patta ${number(metrics.enteredPatta)} / ${number(metrics.totalPatta)}`));
-    meta.appendChild(coText('span', '', `Ish ${number(metrics.enteredWork)} / ${number(metrics.totalWork)} dona`));
+    const entered = (value) => (workFiguresPending() ? '…' : number(value));
+    meta.appendChild(coText('span', '', `Patta ${entered(metrics.enteredPatta)} / ${number(metrics.totalPatta)}`));
+    meta.appendChild(coText('span', '', `Ish ${entered(metrics.enteredWork)} / ${number(metrics.totalWork)} dona`));
     card.appendChild(meta);
 
     const progress = coText('div', 'co-progress'); const fill = coText('i');
@@ -648,12 +698,22 @@
     const list = isClosedFilter ? closed : active;
     const topMetrics = getPartiesTicketMetrics(list, isClosedFilter);
 
-    byId('companyPattaDone')?.replaceChildren(
-      coText('span', '', number(topMetrics.enteredPatta)), document.createTextNode(' '),
-      coText('small', '', `/ ${number(topMetrics.totalPatta)}`));
-    byId('companyWorkDone')?.replaceChildren(
-      coText('span', '', number(topMetrics.enteredWork)), document.createTextNode(' '),
-      coText('small', '', `/ ${number(topMetrics.totalWork)} dona`));
+    const entered = (value) => (workFiguresPending() ? '…' : number(value));
+    const periodTotals = companyPanel.workSummary?.period;
+    if (periodTotals) {
+      // Same figures as the desktop journal: every confirmed patta of the selected period.
+      byId('companyPattaDone')?.replaceChildren(
+        coText('span', '', number(periodTotals.pattaCount)), document.createTextNode(' '), coText('small', '', 'ta · davrda'));
+      byId('companyWorkDone')?.replaceChildren(
+        coText('span', '', number(periodTotals.qty)), document.createTextNode(' '), coText('small', '', 'dona · davrda'));
+    } else {
+      byId('companyPattaDone')?.replaceChildren(
+        coText('span', '', entered(topMetrics.enteredPatta)), document.createTextNode(' '),
+        coText('small', '', `/ ${number(topMetrics.totalPatta)}`));
+      byId('companyWorkDone')?.replaceChildren(
+        coText('span', '', entered(topMetrics.enteredWork)), document.createTextNode(' '),
+        coText('small', '', `/ ${number(topMetrics.totalWork)} dona`));
+    }
 
     if (host) {
       const groups = groupPartiesList(list).slice(0, 100);
@@ -724,6 +784,18 @@
     if (!model) return { piecesSewn: 0, enteredPattasCount: 0, totalAmount: 0, modelPrice: 0, tavofut: 0 };
     const modelId = model.modelId;
     const modelName = model.name;
+    const summaryRow = companyPanel.workSummary?.models?.find((row) => row.modelId === modelId);
+    if (companyPanel.workSummary) {
+      const operations = Array.isArray(model.operations) ? model.operations : [];
+      const modelPrice = operations.reduce((sum, op) => sum + (Number(op?.rate) || 0), 0);
+      const piecesSewn = Number(summaryRow?.qty || 0);
+      let totalAmount = 0;
+      for (const op of summaryRow?.operations || []) {
+        const currentRate = Number(operations.find((o) => o.name === op.name)?.rate || 0);
+        totalAmount += Number(op.amount || 0) + Number(op.unpricedQty || 0) * currentRate;
+      }
+      return { piecesSewn, enteredPattasCount: Number(summaryRow?.pattaCount || 0), totalAmount, modelPrice, tavofut: (modelPrice * piecesSewn) - totalAmount };
+    }
     const ticketsForModel = companyPanel.tickets.filter((t) =>
       ((modelId && t.modelId === modelId) || (modelName && t.modelName === modelName)) && isTicketInSelectedPeriod(t));
     const uniquePattas = new Map();
@@ -1485,6 +1557,7 @@
       throw new Error('ADMIN_COMPANY_SCOPE_REQUIRED');
     }
     await startCompanyAdminApp(companyId);
+    byId('authGate').hidden = true;
     byId('companyPicker').hidden = true;
     byId('companyAdminApp').hidden = false;
     document.body.classList.add('company-admin-session');
@@ -1516,6 +1589,7 @@
       });
       host.appendChild(button);
     }
+    byId('authGate').hidden = true;
     byId('companyAdminApp').hidden = true;
     document.body.classList.remove('company-admin-session');
     byId('companyPicker').hidden = false;
@@ -1525,12 +1599,43 @@
     void showCompanyPicker().catch(() => showAuthError('Kompaniyalarni yuklab bo‘lmadi.'));
   });
 
-  function scheduleExpiryWarning() {
+  // A session token lives 15 minutes from issue. Renew it 10 minutes after issue (measured on this
+  // device's clock, so server/phone clock skew does not matter) while the panel stays open.
+  const SESSION_RENEW_AFTER_MS = 10 * 60 * 1000;
+  const SESSION_RETRY_MS = 30 * 1000;
+
+  function scheduleExpiryWarning(delayMs = SESSION_RENEW_AFTER_MS) {
     window.clearTimeout(state.expiryTimer);
-    const msLeft = Number(state.expiresAt || 0) * 1000 - Date.now() - 60 * 1000;
-    // setTimeout overflows past ~24.8 days; real sessions last 15 minutes.
-    if (msLeft > 0 && msLeft < 2 ** 31 - 1) state.expiryTimer = window.setTimeout(() => coToast('Sessiya 1 daqiqadan so‘ng tugaydi. Ishni saqlab qo‘ying.'), msLeft);
+    state.renewAt = Date.now() + delayMs;
+    state.expiryTimer = window.setTimeout(() => { void renewSession().catch(() => {}); }, delayMs);
   }
+
+  function renewSession() {
+    if (state.renewing) return state.renewing;
+    state.renewing = (async () => {
+      try {
+        const result = await request(`${API}/session/refresh`, { method: 'POST', body: {}, skipRenew: true });
+        if (!result.session?.token) throw new Error('ADMIN_SESSION_INVALID');
+        state.sessionToken = result.session.token;
+        state.expiresAt = result.session.expiresAt;
+        if (result.access) state.access = result.access;
+        scheduleExpiryWarning();
+      } catch (error) {
+        // 401/403 already shows the "reopen" screen via request(); a network error retries shortly.
+        if (state.sessionToken) scheduleExpiryWarning(SESSION_RETRY_MS);
+        throw error;
+      } finally {
+        state.renewing = null;
+      }
+    })();
+    return state.renewing;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.sessionToken && Date.now() >= state.renewAt) {
+      void renewSession().catch(() => {});
+    }
+  });
 
   async function beginAuthentication() {
     enforceLightModeTheme();
@@ -1555,6 +1660,7 @@
       });
       state.sessionToken = result.session.token;
       state.expiresAt = result.session.expiresAt;
+      scheduleExpiryWarning();
       state.user = result.user;
       state.access = result.access;
       const session = await request(`${API}/session`);
@@ -1562,15 +1668,17 @@
       state.sessionActorId = String(state.user.id);
       state.access = session.access || state.access;
       if (!state.access) throw new Error('ADMIN_SESSION_INVALID');
-      byId('authGate').hidden = true;
+      // Keep the loader up until a real screen replaces it, so no blank page shows while data loads.
+      byId('authMessage').textContent = 'Maʼlumotlar yuklanmoqda…';
       if (!Array.isArray(state.access.companyIds) || !state.access.companyIds.length) {
         throw new Error('ADMIN_SESSION_INVALID');
       }
       if (state.access.companyIds.length === 1) await openAdminCompany(state.access.companyIds[0]);
       else await showCompanyPicker();
-      scheduleExpiryWarning();
       if (telegram.BackButton) telegram.BackButton.hide();
     } catch (error) {
+      window.clearTimeout(state.expiryTimer);
+      state.renewAt = Infinity;
       state.sessionToken = '';
       state.expiresAt = 0;
       state.user = null;

@@ -1,9 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createAdminDashboardService } = require('./adminDashboard.cjs');
-const { verifyAdminWebSession } = require('./adminWebAuth.cjs');
+const { createAdminWebSession, verifyAdminWebSession } = require('./adminWebAuth.cjs');
 const { assertCompanyAccess, resolveAdminAccess, scopeCompanyFilters } = require('./adminAccess.cjs');
 const { readSecret, serviceTokenGuard } = require('../activation/activationRoutes.cjs');
 
@@ -200,8 +201,12 @@ function registerAdminDashboardRoutes(app, options = {}) {
     if (!asset) return reply.code(404).header('Cache-Control', 'no-store').send({ success: false, error: { code: 'ADMIN_WEBAPP_ASSET_NOT_FOUND' } });
     try {
       const content = fs.readFileSync(path.join(asset.binary ? fontPath : adminWebAppPath, asset.file), asset.binary ? undefined : 'utf8');
+      // Fonts never change; code and styles revalidate by ETag so a deploy is picked up on the next open.
+      const etag = `"${crypto.createHash('sha256').update(content).digest('base64url').slice(0, 27)}"`;
+      reply.header('ETag', etag)
+        .header('Cache-Control', asset.binary ? 'public, max-age=2592000, immutable' : 'no-cache');
+      if (request.headers['if-none-match'] === etag) return reply.code(304).send();
       return reply.type(asset.type)
-        .header('Cache-Control', 'no-store')
         .header('Referrer-Policy', 'no-referrer')
         .header('X-Content-Type-Options', 'nosniff')
         .header('Content-Security-Policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
@@ -273,6 +278,12 @@ function registerAdminDashboardRoutes(app, options = {}) {
       session: request.adminSession,
        access: { companyIds: request.adminAccess.companyIds }
     })));
+  // Renews a still-valid session; the guard re-checks admin access, so a revoked admin cannot renew.
+  app.post('/api/admin/webapp/session/refresh', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => {
+      const session = createAdminWebSession(request.adminSession.telegramId, sessionSecret);
+      return { session, access: { companyIds: request.adminAccess.companyIds } };
+    }));
   app.get('/api/admin/webapp/overview', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => ({ overview: await dashboard.overview(scopeCompanyFilters(request.adminAccess, request.query || {})) })));
   app.get('/api/admin/webapp/companies', { preHandler: adminSessionGuard }, async (request, reply) =>
@@ -331,6 +342,8 @@ function registerAdminDashboardRoutes(app, options = {}) {
     invoke(request, reply, async () => dashboard.listModels(scopeCompanyFilters(request.adminAccess, request.query || {}))));
   app.get('/api/admin/webapp/parties', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => dashboard.listParties(scopeCompanyFilters(request.adminAccess, request.query || {}))));
+  app.get('/api/admin/webapp/work-summary', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => dashboard.workSummary(scopeCompanyFilters(request.adminAccess, request.query || {}))));
   app.get('/api/admin/webapp/tickets', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => dashboard.listTickets(scopeCompanyFilters(request.adminAccess, request.query || {}))));
   app.get('/api/admin/webapp/daily-report', { preHandler: adminSessionGuard }, async (request, reply) =>

@@ -15,9 +15,12 @@ function parseCount(value) {
   return Number.isSafeInteger(count) && count >= 0 ? count : 0;
 }
 
-function safeLimit(value, defaultValue = 100) {
+// Collections the admin WebApp loads in full use a larger page so a load is a few requests, not dozens.
+const COLLECTION_PAGE_MAX = 1000;
+
+function safeLimit(value, defaultValue = 100, maxLimit = 100) {
   const parsed = Number.parseInt(String(value ?? defaultValue), 10);
-  return Number.isSafeInteger(parsed) ? Math.max(1, Math.min(100, parsed)) : defaultValue;
+  return Number.isSafeInteger(parsed) ? Math.max(1, Math.min(maxLimit, parsed)) : defaultValue;
 }
 
 function safeOffset(value) {
@@ -255,7 +258,7 @@ function createAdminDashboardService(options = {}) {
   async function listModels(filters = {}) {
     const companyId = filters.companyId ? validateCompanyId(filters.companyId) : null;
     const search = String(filters.search || '').trim().slice(0, 100);
-    const limit = safeLimit(filters.limit);
+    const limit = safeLimit(filters.limit, 100, COLLECTION_PAGE_MAX);
     const offset = safeOffset(filters.offset);
     const result = await pool.query(`
       SELECT m.company_id, m.id, m.name, m.operations_json, m.created_at,
@@ -281,7 +284,7 @@ function createAdminDashboardService(options = {}) {
     const companyId = filters.companyId ? validateCompanyId(filters.companyId) : null;
     const status = String(filters.status || '').trim().toUpperCase();
     if (status && !['ACTIVE', 'CLOSE_PENDING', 'CLOSED'].includes(status)) throw activationError('INVALID_PARTY_STATUS', 400);
-    const limit = safeLimit(filters.limit);
+    const limit = safeLimit(filters.limit, 100, COLLECTION_PAGE_MAX);
     const offset = safeOffset(filters.offset);
     const result = await pool.query(`
       SELECT p.id, p.company_id, p.party_number, p.model_id, COALESCE(p.model_name, m.name) AS model_name,
@@ -299,10 +302,87 @@ function createAdminDashboardService(options = {}) {
     })), limit, offset };
   }
 
+  // Totals computed in SQL over every confirmed ticket, so the WebApp never has to
+  // download (and possibly truncate) tens of thousands of entry rows to count work.
+  async function workSummary(filters = {}) {
+    const companyId = validateCompanyId(filters.companyId);
+    const periodId = String(filters.periodId || '').trim();
+    if (!periodId || periodId.length > 128 || /[\u0000-\u001f\u007f]/.test(periodId)) {
+      throw activationError('INVALID_PERIOD_ID', 400);
+    }
+    // Same scope as the desktop journal: tickets attributed to the period, plus legacy
+    // tickets without a period whose business date falls inside it.
+    const inPeriod = `(t.period_id = $2 OR (t.period_id IS NULL AND EXISTS (
+        SELECT 1 FROM periods sp WHERE sp.company_id = t.company_id AND sp.id = $2
+          AND (t.submitted_at AT TIME ZONE 'Asia/Tashkent')::date >= sp.start_date::date
+          AND (sp.end_date IS NULL OR (t.submitted_at AT TIME ZONE 'Asia/Tashkent')::date <= sp.end_date::date))))`;
+    const [periodResult, partyResult, modelResult, operationResult] = await Promise.all([
+      pool.query(`
+        SELECT COUNT(*)::int AS patta_count, COALESCE(SUM(t.qty), 0)::numeric AS qty
+        FROM tickets t
+        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+      `, [companyId, periodId]),
+      // Party progress counts each patta once across all periods (parties carry over).
+      pool.query(`
+        SELECT party_record_id, COUNT(*)::int AS patta_count, COALESCE(SUM(qty), 0)::numeric AS qty
+        FROM (
+          SELECT DISTINCT ON (t.party_record_id, t.patta_number) t.party_record_id, t.qty
+          FROM tickets t
+          WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND t.party_record_id IS NOT NULL
+          ORDER BY t.party_record_id, t.patta_number, t.submitted_at DESC
+        ) pattas
+        GROUP BY party_record_id
+      `, [companyId]),
+      pool.query(`
+        SELECT t.model_id, COUNT(*)::int AS patta_count, COALESCE(SUM(t.qty), 0)::numeric AS qty
+        FROM tickets t
+        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+        GROUP BY t.model_id
+      `, [companyId, periodId]),
+      pool.query(`
+        SELECT t.model_id, e.op_name,
+               COALESCE(SUM(e.qty), 0)::numeric AS qty,
+               COALESCE(SUM(e.qty * e.rate_snapshot) FILTER (WHERE COALESCE(e.rate_snapshot, 0) <> 0), 0)::numeric AS amount,
+               COALESCE(SUM(e.qty) FILTER (WHERE COALESCE(e.rate_snapshot, 0) = 0), 0)::numeric AS unpriced_qty
+        FROM tickets t
+        JOIN ticket_entries e ON e.company_id = t.company_id AND e.ticket_id = t.id
+        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+        GROUP BY t.model_id, e.op_name
+      `, [companyId, periodId])
+    ]);
+    const models = new Map(modelResult.rows.map((row) => [row.model_id, {
+      modelId: row.model_id, pattaCount: parseCount(row.patta_count), qty: normalizeNumeric(row.qty), operations: []
+    }]));
+    for (const row of operationResult.rows) {
+      if (!models.has(row.model_id)) models.set(row.model_id, { modelId: row.model_id, pattaCount: 0, qty: 0, operations: [] });
+      models.get(row.model_id).operations.push({
+        name: row.op_name, qty: normalizeNumeric(row.qty), amount: normalizeNumeric(row.amount), unpricedQty: normalizeNumeric(row.unpriced_qty)
+      });
+    }
+    const period = periodResult.rows[0] || {};
+    return {
+      summary: {
+        companyId,
+        periodId,
+        period: { pattaCount: parseCount(period.patta_count), qty: normalizeNumeric(period.qty) },
+        parties: partyResult.rows.map((row) => ({
+          partyRecordId: row.party_record_id, pattaCount: parseCount(row.patta_count), qty: normalizeNumeric(row.qty)
+        })),
+        models: [...models.values()]
+      }
+    };
+  }
+
   async function listTickets(filters = {}) {
     const companyId = filters.companyId ? validateCompanyId(filters.companyId) : null;
-    const limit = safeLimit(filters.limit);
+    const limit = safeLimit(filters.limit, 100, COLLECTION_PAGE_MAX);
     const offset = safeOffset(filters.offset);
+    const periodId = filters.periodId === undefined || filters.periodId === null || filters.periodId === ''
+      ? null
+      : String(filters.periodId).trim();
+    if (periodId && (periodId.length > 128 || /[\u0000-\u001f\u007f]/.test(periodId))) {
+      throw activationError('INVALID_PERIOD_ID', 400);
+    }
     const result = await pool.query(`
       SELECT t.id, t.company_id, t.model_id, m.name AS model_name, t.party_record_id,
              t.party_number, t.patta_number, t.qty, t.status, t.submitted_at,
@@ -314,8 +394,14 @@ function createAdminDashboardService(options = {}) {
       LEFT JOIN ticket_entries e ON e.company_id = t.company_id AND e.ticket_id = t.id
       LEFT JOIN workers w ON w.company_id = e.company_id AND w.id = e.worker_id
       WHERE ($1::VARCHAR IS NULL OR t.company_id = $1)
+        AND t.status = 'CONFIRMED'
+        -- With a period, keep its tickets plus every ticket of a still-open party,
+        -- so party progress stays complete when parties carry over between periods.
+        AND ($4::VARCHAR IS NULL OR t.period_id = $4 OR t.period_id IS NULL
+          OR EXISTS (SELECT 1 FROM parties open_party WHERE open_party.company_id = t.company_id
+            AND open_party.id = t.party_record_id AND open_party.status <> 'CLOSED'))
       ORDER BY t.submitted_at DESC, t.id, e.worker_id LIMIT $2 OFFSET $3
-    `, [companyId, limit, offset]);
+    `, [companyId, limit, offset, periodId]);
     return { tickets: result.rows.map((row) => ({
       ticketId: row.id, companyId: row.company_id, modelId: row.model_id, modelName: row.model_name,
       partyRecordId: row.party_record_id, partyNumber: row.party_number, pattaNumber: row.patta_number,
@@ -727,6 +813,7 @@ function createAdminDashboardService(options = {}) {
     listParties,
     listTickets,
     dailyProductionReport,
+    workSummary,
     getBalances,
     unbindWorkerTelegram
   };

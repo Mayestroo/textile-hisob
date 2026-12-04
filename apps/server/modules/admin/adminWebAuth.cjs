@@ -62,8 +62,23 @@ function verifyAdminWebSession(token, sessionSecret, nowSeconds = Math.floor(Dat
   return { telegramId, expiresAt: claims.exp };
 }
 
+// Mints a token in exactly the format the admin bot issues (sorted compact JSON claims, HMAC-SHA256),
+// so a still-valid session can be renewed without a fresh Telegram initData (which is only valid 5 minutes).
+function createAdminWebSession(telegramId, sessionSecret, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const sub = String(telegramId || '').trim();
+  const secret = typeof sessionSecret === 'string' ? sessionSecret : '';
+  if (!TELEGRAM_ID_PATTERN.test(sub) || Buffer.byteLength(secret, 'utf8') < 32 || !Number.isSafeInteger(nowSeconds)) {
+    throw adminWebAuthError('ADMIN_SESSION_CONFIGURATION_BLOCKED', 503);
+  }
+  const claims = { exp: nowSeconds + SESSION_SECONDS, iat: nowSeconds, nonce: crypto.randomBytes(18).toString('base64url'), sub };
+  const encodedClaims = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+  const signature = crypto.createHmac('sha256', secret).update(encodedClaims, 'ascii').digest('base64url');
+  return { token: `${encodedClaims}.${signature}`, expiresAt: claims.exp };
+}
+
 module.exports = {
   SESSION_SECONDS,
   adminWebAuthError,
+  createAdminWebSession,
   verifyAdminWebSession
 };

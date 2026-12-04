@@ -283,4 +283,36 @@ describe(' admin dashboard PostgreSQL projections', () => {
     const dt = new Date('2026-11-09T20:00:00.000Z');
     expect(getTashkentDateString(dt)).toBe('2026-11-10');
   });
+
+  it('pages ticket facts in large bounded pages and scopes them to a period plus open parties', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const service = serviceFor(query);
+    await service.listTickets({ companyId: 'comp_novda', periodId: 'period-current', limit: '5000', offset: '0' });
+    expect(query.mock.calls[0][1]).toEqual(['comp_novda', 1000, 0, 'period-current']);
+    expect(query.mock.calls[0][0]).toContain("open_party.status <> 'CLOSED'");
+    await service.listTickets({ companyId: 'comp_novda' });
+    expect(query.mock.calls[1][1]).toEqual(['comp_novda', 100, 0, null]);
+    await expect(service.listTickets({ companyId: 'comp_novda', periodId: 'bad\u0000id' })).rejects.toMatchObject({ code: 'INVALID_PERIOD_ID' });
+    expect(query.mock.calls[0][0]).toContain("t.status = 'CONFIRMED'");
+  });
+
+  it('summarizes confirmed work for a period in SQL instead of paging entry rows', async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('DISTINCT ON')) return { rows: [{ party_record_id: 'p1', patta_count: 3, qty: '240' }] };
+      if (sql.includes('JOIN ticket_entries')) return { rows: [{ model_id: 'm1', op_name: 'Yoqa', qty: '200', amount: '10000', unpriced_qty: '40' }] };
+      if (sql.includes('GROUP BY t.model_id')) return { rows: [{ model_id: 'm1', patta_count: 5, qty: '400' }] };
+      return { rows: [{ patta_count: 1865, qty: '146808' }] };
+    });
+    const service = serviceFor(query);
+    const result = await service.workSummary({ companyId: 'comp_novda', periodId: 'period-current' });
+    expect(result.summary).toEqual({
+      companyId: 'comp_novda', periodId: 'period-current',
+      period: { pattaCount: 1865, qty: 146808 },
+      parties: [{ partyRecordId: 'p1', pattaCount: 3, qty: 240 }],
+      models: [{ modelId: 'm1', pattaCount: 5, qty: 400, operations: [{ name: 'Yoqa', qty: 200, amount: 10000, unpricedQty: 40 }] }]
+    });
+    for (const [sql] of query.mock.calls) expect(sql).toContain("t.status = 'CONFIRMED'");
+    expect(query.mock.calls.every(([, params]) => params[0] === 'comp_novda')).toBe(true);
+    await expect(service.workSummary({ companyId: 'comp_novda' })).rejects.toMatchObject({ code: 'INVALID_PERIOD_ID' });
+  });
 });

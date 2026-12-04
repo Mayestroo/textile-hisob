@@ -464,6 +464,51 @@ describe(' Admin WebApp routes', () => {
     }
     expect((await server.inject({ method: 'GET', url: '/admin-app/private.txt' })).statusCode).toBe(404);
   });
+
+  it('caches fonts long-term and revalidates code by ETag', async () => {
+    const { app: server } = startApp();
+    await server.ready();
+    const font = await server.inject({ method: 'GET', url: `/admin-app/${encodeURIComponent('Onest[wght].ttf')}` });
+    expect(font.headers['cache-control']).toBe('public, max-age=2592000, immutable');
+    const script = await server.inject({ method: 'GET', url: '/admin-app/admin.js' });
+    expect(script.headers['cache-control']).toBe('no-cache');
+    expect(script.headers.etag).toMatch(/^"[\w-]+"$/);
+    const revalidated = await server.inject({ method: 'GET', url: '/admin-app/admin.js', headers: { 'if-none-match': String(script.headers.etag) } });
+    expect(revalidated.statusCode).toBe(304);
+    expect(revalidated.body).toBe('');
+    const stale = await server.inject({ method: 'GET', url: '/admin-app/admin.js', headers: { 'if-none-match': '"old"' } });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.body).toBe('window.test = true;');
+  });
+
+  it('renews a valid admin session and refuses expired or revoked ones', async () => {
+    const pool = { query: vi.fn(async () => ({ rows: [{ company_id: 'comp_novda' }] })) };
+    const { app: server } = startApp({ pool });
+    const renewed = await server.inject({ method: 'POST', url: '/api/admin/webapp/session/refresh',
+      headers: { authorization: `Bearer ${createSession()}` }, payload: {} });
+    expect(renewed.statusCode).toBe(200);
+    const body = renewed.json();
+    expect(renewed.headers['cache-control']).toBe('no-store');
+    expect(body.access).toEqual({ companyIds: ['comp_novda'] });
+    expect(body.session.expiresAt).toBeGreaterThanOrEqual(NOW + 900);
+    const next = await server.inject({ method: 'GET', url: '/api/admin/webapp/session',
+      headers: { authorization: `Bearer ${body.session.token}` } });
+    expect(next.statusCode).toBe(200);
+    expect(next.json().session.telegramId).toBe(ADMIN_ID);
+
+    const claims = { exp: NOW - 1, iat: NOW - 901, nonce: '0123456789abcdefghijklmn', sub: ADMIN_ID };
+    const encoded = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+    const expired = `${encoded}.${createHmac('sha256', SECRET).update(encoded, 'ascii').digest('base64url')}`;
+    const late = await server.inject({ method: 'POST', url: '/api/admin/webapp/session/refresh',
+      headers: { authorization: `Bearer ${expired}` }, payload: {} });
+    expect(late.statusCode).toBe(401);
+    expect(late.json().error.code).toBe('ADMIN_SESSION_EXPIRED');
+
+    pool.query.mockResolvedValue({ rows: [] });
+    const revoked = await server.inject({ method: 'POST', url: '/api/admin/webapp/session/refresh',
+      headers: { authorization: `Bearer ${createSession()}` }, payload: {} });
+    expect(revoked.statusCode).toBe(403);
+  });
   it('serves daily production report to authorized service callers and rejects unauthenticated requests', async () => {
     const dashboard = createDashboard();
     const { app: server } = startApp({ dashboard });
