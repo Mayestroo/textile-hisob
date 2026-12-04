@@ -51,6 +51,8 @@ export interface TicketPartyStatus {
   partyOwner?: PrintedPartyRecord;
   isNonExistentParty: boolean;
   isWrongModelParty: boolean;
+  /** The entered number only matches a closed (finished) party, which takes no new work. */
+  isClosedParty?: boolean;
   minPattaForParty: number;
   maxPattaForParty: number;
   actualPattaNum: number;
@@ -78,6 +80,39 @@ function splitReviewTickets(tickets: SubmittedTicketRecord[] | undefined) {
 export function getIssuedPattaQuantity(party: PrintedPartyRecord | null | undefined): number | null {
   const issued = Number(party?.ishSoniPerPatta);
   return Number.isSafeInteger(issued) && issued > 0 ? issued : null;
+}
+
+/**
+ * Finds the open party a new ticket belongs to. A closed party (finished series,
+ * completed month or deleted) never takes new work: after «Partiyani yakunlash»
+ * numbering restarts from 1, so an old party with the same number is unrelated.
+ * The closed match is returned only so the operator can be told why entry is refused.
+ */
+export function findTicketPartyOwner(
+  printedPartyHistory: PrintedPartyRecord[] | null | undefined,
+  modelId: string,
+  partyStr: string
+): { partyOwner: PrintedPartyRecord | undefined; closedParty: PrintedPartyRecord | undefined } {
+  const history = printedPartyHistory || [];
+  const party = partyStr.trim();
+  const matches = (h: PrintedPartyRecord) => h.modelId === modelId && String(h.partyNumber).trim() === party;
+  const partyOwner = history.find((h) => !h.isClosed && matches(h));
+  const closedParty = partyOwner ? undefined : history.slice().reverse().find((h) => h.isClosed && matches(h));
+  return { partyOwner, closedParty };
+}
+
+function closedPartyMessage(partyStr: string, party: PrintedPartyRecord): string {
+  const date = party.closedAt ? new Date(party.closedAt) : null;
+  const when = date && !Number.isNaN(date.getTime())
+    ? ` ${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()} da`
+    : '';
+  const name = `Partiya ${partyStr} («${party.modelName}»)`;
+  // Unfinished parties of a closed month stay open and roll over, so a closed party is one of:
+  if (party.isArchived) return `${name}${when} o'chirilgan. O'chirilgan partiyaga ish kiritib bo'lmaydi.`;
+  if (party.monthClosedPeriodId && !party.endedAt) {
+    return `${name} barcha pattalari kiritilgani uchun oy yopilganda${when} yopilgan. Unda kiritilmagan patta qolmagan — partiya va patta raqamini tekshiring.`;
+  }
+  return `${name}${when} yakunlangan. Yakunlangan partiyaga ish kiritib bo'lmaydi — joriy turkumdagi partiya raqamini tekshiring.`;
 }
 
 export function isDuplicateTicketRecord(
@@ -153,9 +188,23 @@ export function getTicketPartyStatus(
     };
   }
 
-  const activeParties = (printedPartyHistory || []).filter((h) => !h.isClosed);
-  const partyOwner = activeParties.find((h) => h.modelId === model.id && String(h.partyNumber) === currentPartyStr)
-    || (printedPartyHistory || []).slice().reverse().find((h) => h.modelId === model.id && String(h.partyNumber) === currentPartyStr);
+  const { partyOwner, closedParty } = findTicketPartyOwner(printedPartyHistory, model.id, currentPartyStr);
+  if (closedParty) {
+    return {
+      partyOwner: undefined,
+      isNonExistentParty: false,
+      isWrongModelParty: false,
+      isClosedParty: true,
+      minPattaForParty: 1,
+      maxPattaForParty: 1,
+      actualPattaNum: currentPattaNum,
+      isExceededPattaNum: false,
+      alreadySubmittedTicket: undefined,
+      reviewTicket: undefined,
+      hasBlockingError: true,
+      errorBannerText: closedPartyMessage(currentPartyStr, closedParty)
+    };
+  }
 
   const isNonExistentParty = strictParty && !partyOwner;
   const isWrongModelParty = strictParty && !!partyOwner && partyOwner.modelId !== model.id;
@@ -402,9 +451,15 @@ export function validateTicketForSubmission(
     };
   }
 
-  const activeParties = (printedPartyHistory || []).filter((h) => !h.isClosed);
-  const partyOwner = activeParties.find((h) => h.modelId === model.id && String(h.partyNumber).trim() === currentPartyStr)
-    || (printedPartyHistory || []).slice().reverse().find((h) => h.modelId === model.id && String(h.partyNumber).trim() === currentPartyStr);
+  const { partyOwner, closedParty } = findTicketPartyOwner(printedPartyHistory, model.id, currentPartyStr);
+  if (closedParty) {
+    return {
+      isValid: false,
+      errorType: 'error',
+      title: 'Partiya yakunlangan!',
+      message: closedPartyMessage(currentPartyStr, closedParty)
+    };
+  }
 
   if (strictParty && !partyOwner) {
     return {

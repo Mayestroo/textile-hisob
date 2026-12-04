@@ -770,7 +770,7 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
 
   if (partyRecordId) {
     const partyRes = await client.query(
-      `SELECT p.id, p.party_number, p.model_id, p.patta_count, p.ish_soni_per_patta, p.patta_numbers_json,
+      `SELECT p.id, p.party_number, p.model_id, p.patta_count, p.ish_soni_per_patta, p.patta_numbers_json, p.status, p.closed_at,
         COALESCE(p.patta_start_number, r.patta_start_number) AS patta_start_number,
         COALESCE(p.patta_end_number, r.patta_end_number) AS patta_end_number
        FROM parties p
@@ -786,6 +786,16 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
     const canonicalPartyModelId = partyModelAlias.rows[0]?.canonical_model_id || party.model_id;
     if (party.party_number !== partyNumber || canonicalPartyModelId !== modelId) {
       throw createOpError('PARTY_IDENTITY_MISMATCH', 'Ticket party identity does not match its printed party record');
+    }
+    // A closed party (finished series, completed month, deleted) takes no new work:
+    // after a series is finished numbering restarts, so the old party is unrelated.
+    // Work entered offline before the closure is still accepted when it syncs.
+    if (party.status === 'CLOSED') {
+      const closedAtMs = party.closed_at ? new Date(party.closed_at).getTime() : NaN;
+      const enteredAtMs = submittedAt ? new Date(submittedAt).getTime() : NaN;
+      if (!(Number.isFinite(closedAtMs) && Number.isFinite(enteredAtMs) && enteredAtMs < closedAtMs)) {
+        throw createOpError('PARTY_CLOSED', 'This party is closed and cannot take new work');
+      }
     }
     // A linked printed ticket must still match authoritative issuance even if
     // a validation switch is off. Only unlinked free-mode work uses entered qty.

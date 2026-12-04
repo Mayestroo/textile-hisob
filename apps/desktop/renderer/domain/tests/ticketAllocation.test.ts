@@ -80,3 +80,51 @@ describe('exact patta number lists', () => {
     expect(validateTicketForSubmission(form('7'), model, workers, [party3], [], options)).toMatchObject({ isValid: true, actualPattaNum: 7 });
   });
 });
+
+describe('a closed party never takes new work', () => {
+  // After «Partiyani yakunlash» numbering restarts, so an old party 17 is unrelated to new work.
+  const oldParty: any = { id: 'old-17', partyNumber: '17', modelId: 'model-a', modelName: 'Model A', isClosed: true,
+    closedAt: '2026-10-06T06:15:04.272Z', pattaCount: 3, cumulativePattaCount: 165, pattaStartNumber: 163, pattaEndNumber: 165,
+    ishSoniPerPatta: 104, ishSoni: 312 };
+  const newParty: any = { ...oldParty, id: 'new-17', isClosed: false, closedAt: undefined,
+    pattaCount: 12, pattaStartNumber: 209, pattaEndNumber: 220, cumulativePattaCount: 220 };
+  const form = (patta: string): any => ({ date: '2026-11-23', party: '17', patta, color: '', size: 'M', qty: 104,
+    entries: { 'Yeng tikish': [{ workerId: 1, qty: 104 }] } });
+  const options = { strictParty: true, strictPatta: true };
+
+  it('refuses a patta that only matches a closed party, before it reaches the server', () => {
+    const result = validateTicketForSubmission(form('164'), model, workers, [oldParty], [], options);
+    expect(result).toMatchObject({ isValid: false, title: 'Partiya yakunlangan!' });
+    expect(result.message).toContain('06.10.2026');
+    expect(getTicketPartyStatus(form('164'), model, [oldParty], [], options))
+      .toMatchObject({ hasBlockingError: true, isClosedParty: true, partyOwner: undefined });
+  });
+
+  it('links to the open party of the current series when one has the same number', () => {
+    expect(validateTicketForSubmission({ ...form('210'), qty: 104 }, model, workers, [oldParty, newParty], [], options))
+      .toMatchObject({ isValid: true, partyOwner: { id: 'new-17' } });
+  });
+});
+
+describe('parties of a closed month versus finished parties', () => {
+  const base: any = { partyNumber: '30', modelId: 'model-a', modelName: 'Model A', pattaCount: 4, cumulativePattaCount: 99,
+    pattaStartNumber: 96, pattaEndNumber: 99, ishSoniPerPatta: 91, ishSoni: 364 };
+  const form = (patta: string): any => ({ date: '2026-11-28', party: '30', patta, color: '', size: 'M', qty: 91,
+    entries: { 'Yeng tikish': [{ workerId: 1, qty: 91 }] } });
+  const options = { strictParty: true, strictPatta: true };
+
+  it('still accepts a late patta of an unfinished party carried over from a closed month', () => {
+    const carried = { ...base, id: 'carried', isClosed: false, archivedPattaNumbers: [96, 97] };
+    expect(validateTicketForSubmission(form('98'), model, workers, [carried], [], options))
+      .toMatchObject({ isValid: true, partyOwner: { id: 'carried' } });
+  });
+
+  it('names why a closed party refuses work: completed at month close, finished series, deleted', () => {
+    const completed = { ...base, id: 'done', isClosed: true, closedAt: '2026-10-07T09:24:35Z', monthClosedPeriodId: 'p-sep' };
+    const finished = { ...base, id: 'ended', isClosed: true, closedAt: '2026-10-06T06:15:04Z', endedAt: '2026-10-06T06:15:04Z' };
+    const deleted = { ...base, id: 'gone', isClosed: true, isArchived: true, closedAt: '2026-10-06T06:15:04Z' };
+    expect(validateTicketForSubmission(form('98'), model, workers, [completed], [], options).message).toContain('oy yopilganda');
+    expect(validateTicketForSubmission(form('98'), model, workers, [finished], [], options).message).toContain('yakunlangan');
+    expect(validateTicketForSubmission(form('98'), model, workers, [deleted], [], options).message).toContain("o'chirilgan");
+  });
+});
