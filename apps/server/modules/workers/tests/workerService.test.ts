@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { claimWorkerBinding, getWorkerForEnrollment, getWorkerProfile, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
+const { claimWorkerBinding, getWorkerForEnrollment, getWorkerOperationDetails, getWorkerProfile, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
 
 describe('worker binding credential enforcement', () => {
   it('scopes ticket history to the bound worker and accounting period, not its original print date', async () => {
@@ -204,6 +204,82 @@ describe('worker binding credential enforcement', () => {
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("'UNBOUND'"), ['comp_novda', 180, '8363499557', '274466315']);
     expect(client.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
     expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('returns party, patta, size and color breakdown scoped to the bound worker and operation', async () => {
+    const client = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          expect(params).toEqual(['123', 'tenant-a', 27]);
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        if (sql.includes('FROM periods')) {
+          expect(params).toEqual(['tenant-a', 'P']);
+          return { rows: [{ id: 'P', name: 'Current', is_closed: false }] };
+        }
+        expect(sql).toContain('e.company_id = $1');
+        expect(sql).toContain('e.worker_id = $2');
+        expect(sql).toContain('t.model_id = $4');
+        expect(sql).toContain('e.op_name = $5');
+        expect(params).toEqual(['tenant-a', 27, 'P', 'kik-qaxva', 'Поис 22 да 1']);
+        return {
+          rows: [{
+            ticket_id: 't1',
+            model_id: 'kik-qaxva',
+            model_name: 'КИК-ФИРМА-ЛАСИНА-QAXVA',
+            party_number: '52',
+            patta_number: 14,
+            size: 'L',
+            color: 'QAXVA',
+            konveyer: '1',
+            ticket_qty: '30',
+            submitted_at: '2026-12-04T10:00:00Z',
+            qty: '30'
+          }]
+        };
+      }),
+      release: vi.fn()
+    };
+
+    const result = await getWorkerOperationDetails({ connect: async () => client }, {
+      companyId: 'tenant-a',
+      workerId: 27,
+      telegramId: '123',
+      modelId: 'kik-qaxva',
+      opName: 'Поис 22 да 1',
+      periodId: 'P'
+    });
+    expect(result).toEqual({
+      workerId: 27,
+      periodId: 'P',
+      modelId: 'kik-qaxva',
+      modelName: 'КИК-ФИРМА-ЛАСИНА-QAXVA',
+      opName: 'Поис 22 да 1',
+      totalQty: 30,
+      items: [{
+        ticketId: 't1',
+        partyNumber: '52',
+        pattaNumber: 14,
+        size: 'L',
+        color: 'QAXVA',
+        konveyer: '1',
+        ticketQty: 30,
+        qty: 30,
+        submittedAt: '2026-12-04T10:00:00Z'
+      }]
+    });
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('validates modelId and opName on operation details lookup', async () => {
+    const pool = { connect: vi.fn() };
+    await expect(getWorkerOperationDetails(pool, {
+      companyId: 'tenant-a', workerId: 27, telegramId: '123', modelId: '', opName: 'Sew'
+    })).rejects.toMatchObject({ code: 'INVALID_MODEL_ID', statusCode: 400 });
+    await expect(getWorkerOperationDetails(pool, {
+      companyId: 'tenant-a', workerId: 27, telegramId: '123', modelId: 'm1', opName: ''
+    })).rejects.toMatchObject({ code: 'INVALID_OP_NAME', statusCode: 400 });
+    expect(pool.connect).not.toHaveBeenCalled();
   });
 
   it('refuses to remove a different Telegram account bound to the worker', async () => {

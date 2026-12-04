@@ -19,8 +19,22 @@ async function boot() {
   const fetch = vi.fn(async (input: string, _init: any) => ({ ok: statusCode === 200, status: statusCode,
     json: async () => input.includes('/profile')
       ? { success: statusCode === 200, profile: currentProfile }
-      : { success: true, workerId: 27, tickets: [{ model_id: 'm', model_name: 'Server Model',
-        patta_number: 76, party_number: '45', qty: 100, my_qty: 8, my_operations: 'Server operation' }] }
+      : input.includes('/operation-details')
+        ? {
+          success: true,
+          workerId: 27,
+          periodId: 'P',
+          modelId: 'm',
+          modelName: 'Server Model',
+          opName: 'Server operation',
+          totalQty: 8,
+          items: [
+            { ticketId: 't1', partyNumber: '45', pattaNumber: 76, size: 'L', color: 'Qora', qty: 5, submittedAt: '2026-12-04T09:00:00Z' },
+            { ticketId: 't2', partyNumber: '52<img src=x>', pattaNumber: 19, size: 'XL', color: 'QAXVA', qty: 3, submittedAt: '2026-12-04T10:00:00Z' }
+          ]
+        }
+        : { success: true, workerId: 27, tickets: [{ model_id: 'm', model_name: 'Server Model',
+          patta_number: 76, party_number: '45', qty: 100, my_qty: 8, my_operations: 'Server operation' }] }
   }));
   const context: any = { document, localStorage, URL, URLSearchParams, fetch, console: { warn: vi.fn() },
     setInterval: vi.fn(), clearInterval: vi.fn(), window: {
@@ -90,5 +104,39 @@ describe('worker server data rendering', () => {
     await app.loadWorkerData();
     expect(document.getElementById('netPayAmount')!.textContent).toBe('—');
     expect(document.getElementById('netPaySubtitle')!.textContent).toContain('oylik hisoblanmagan');
+  });
+
+  it('opens party, patta, size and color breakdown when an operation is clicked', async () => {
+    const app = await boot();
+    const row = document.querySelector('#modelsBreakdownList .op-item-row') as HTMLElement;
+    expect(row).not.toBeNull();
+    row.click();
+
+    await vi.waitFor(() => expect(document.getElementById('opDetailBody')!.textContent).toContain('Patta #76'));
+    const modal = document.getElementById('opDetailModal') as HTMLElement;
+    expect(modal.hidden).toBe(false);
+    expect(document.getElementById('opDetailTitle')!.textContent).toBe('Server operation');
+    expect(document.getElementById('opDetailSubtitle')!.textContent).toBe('Server Model');
+    expect(document.getElementById('opDetailBody')!.textContent).toContain('Partiya: 45');
+    expect(document.getElementById('opDetailBody')!.textContent).toContain('Razmer: L');
+    expect(document.getElementById('opDetailBody')!.textContent).toContain('Rang: Qora');
+    expect(document.getElementById('opDetailBody')!.textContent).toContain('QAXVA');
+    expect(document.getElementById('opDetailBody')!.querySelector('img')).toBeNull();
+
+    const detailCall = app.fetch.mock.calls.find(([url]: [string]) => url.includes('/api/worker/operation-details'));
+    expect(detailCall).toBeTruthy();
+    const requestUrl = new URL(detailCall![0]);
+    expect(requestUrl.searchParams.get('modelId')).toBe('m');
+    expect(requestUrl.searchParams.get('opName')).toBe('Server operation');
+    expect(requestUrl.searchParams.get('periodId')).toBe('P');
+
+    const filterInput = document.getElementById('opDetailFilterInput') as HTMLInputElement;
+    filterInput.value = 'QAXVA';
+    filterInput.dispatchEvent(new Event('input'));
+    expect(document.getElementById('opDetailBody')!.textContent).not.toContain('Patta #76');
+    expect(document.getElementById('opDetailBody')!.textContent).toContain('Patta #19');
+
+    document.getElementById('opDetailCloseBtn')!.click();
+    expect(modal.hidden).toBe(true);
   });
 });
