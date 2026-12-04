@@ -145,7 +145,7 @@ function assertReadiness(input = {}) {
     deviceCredentialError,
     dependencies = loadDefaultDependencies(),
     verifySchemaVersionConsistency = migrationRunner.verifySchemaVersionConsistency,
-    runDatabaseIntegrityChecks = databaseManager.runDatabaseIntegrityChecks,
+    runDatabaseIntegrityChecks = databaseManager.runRecentDatabaseIntegrityChecks,
     expectedSchemaVersion = LATEST_SCHEMA_VERSION
   } = input;
 

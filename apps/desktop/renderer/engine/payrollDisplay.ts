@@ -5,6 +5,86 @@ import { formatMoney } from '../utils/formatters';
 export function displayedMoney(value: number, ready: boolean, incomplete: boolean): string {
   return !ready ? 'Noma’lum' : `${incomplete ? '≈ ' : ''}${formatMoney(value)}`;
 }
+type CellRow = { amounts: Array<number | null>; quantities: Array<number | null> };
+type ModelCells = { opIndex: Map<string, number>; byWorker: Map<number, CellRow> };
+
+/**
+ * Per-cell money and quantity, stored as one small array pair per model and
+ * worker. A workbook has ~100k model × worker × operation cells; keeping them
+ * in string-keyed records cost most of this function's time on every payroll
+ * change, while readers only ever ask for a handful of cells.
+ */
+function createCellStore(legacy: boolean, key: (modelId: string, workerId: number, opName: string) => string) {
+  const models = new Map<string, ModelCells>();
+  const lookup = (modelId: string, workerId: number, opName: string) => {
+    const entry = models.get(modelId);
+    const index = entry?.opIndex.get(opName);
+    const row = index === undefined ? undefined : entry!.byWorker.get(workerId);
+    return row ? { row, index: index! } : undefined;
+  };
+  let records: { cellAmounts: Record<string, number | null>; cellQuantities: Record<string, number | null>; unknown: Set<string> } | null = null;
+  return {
+    /** Starts a model's cells; a repeated operation name resolves to its last column, as a record key would. */
+    model(model: ModelConfig): ModelCells {
+      const entry: ModelCells = { opIndex: new Map(model.operations.map((op, index) => [op.name, index])), byWorker: new Map() };
+      models.set(model.id, entry);
+      return entry;
+    },
+    amount(modelId: string, workerId: number, opName: string): number | null | undefined {
+      const cell = lookup(modelId, workerId, opName);
+      return cell ? cell.row.amounts[cell.index] : undefined;
+    },
+    quantity(modelId: string, workerId: number, opName: string): number | null | undefined {
+      const cell = lookup(modelId, workerId, opName);
+      return cell ? cell.row.quantities[cell.index] : undefined;
+    },
+    /** A valued cell whose money is unknown (never in a legacy workbook). */
+    unknown(modelId: string, workerId: number, opName: string): boolean {
+      if (legacy) return false;
+      const cell = lookup(modelId, workerId, opName);
+      return cell ? cell.row.amounts[cell.index] === null : false;
+    },
+    /** The previous `key`-indexed shape, built only if something still reads it. */
+    records() {
+      if (records) return records;
+      const built = { cellAmounts: {} as Record<string, number | null>, cellQuantities: {} as Record<string, number | null>, unknown: new Set<string>() };
+      for (const [modelId, entry] of models) for (const [workerId, row] of entry.byWorker) for (const [opName, index] of entry.opIndex) {
+        const cell = key(modelId, workerId, opName);
+        built.cellAmounts[cell] = row.amounts[index];
+        built.cellQuantities[cell] = row.quantities[index];
+        if (!legacy && row.amounts[index] === null) built.unknown.add(cell);
+      }
+      return records = built;
+    }
+  };
+}
+
+type CellStore = ReturnType<typeof createCellStore>;
+
+/**
+ * Adds the cell readers. The former record fields stay readable for older
+ * callers, as non-enumerable getters so nothing builds them by accident.
+ */
+function withCells<T extends object>(result: T, cells: CellStore) {
+  const access = Object.assign(result, {
+    cellAmount: cells.amount,
+    cellQuantity: cells.quantity,
+    isUnknownCell: cells.unknown
+  });
+  return Object.defineProperties(access, {
+    unknown: { get: () => cells.records().unknown, enumerable: false },
+    cellAmounts: { get: () => cells.records().cellAmounts, enumerable: false },
+    cellQuantities: { get: () => cells.records().cellQuantities, enumerable: false }
+  }) as typeof access & {
+    /** @deprecated Use isUnknownCell; materializes every cell on first read. */
+    readonly unknown: Set<string>;
+    /** @deprecated Use cellAmount; materializes every cell on first read. */
+    readonly cellAmounts: Record<string, number | null>;
+    /** @deprecated Use cellQuantity; materializes every cell on first read. */
+    readonly cellQuantities: Record<string, number | null>;
+  };
+}
+
 const validRate = (value: unknown): value is number | string =>
   (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
 
@@ -21,10 +101,8 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
   const legacy = !companyId;
   const ready = legacy || (valuation.companyId === companyId && valuation.period?.periodId === periodId
     && valuation.accountingStatus !== 'UNAVAILABLE' && Array.isArray(valuation.workers));
-  const unknown = new Set<string>();
-  const cellAmounts: Record<string, number | null> = {};
-  const cellQuantities: Record<string, number | null> = {};
   const key = (modelId: string, workerId: number, opName: string) => JSON.stringify([modelId, workerId, opName]);
+  const cells = createCellStore(legacy, key);
   const workerValues = new Map(ready ? valuation.workers.map((w) => [Number(w.workerId), w]) : []);
   const displayModels = [...models];
   const listed = new Set(models.map((model) => model.id));
@@ -59,20 +137,26 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
       ? rates.reduce((sum, op) => sum + Number(op.rate), 0) : null;
   }
   if (legacy) {
-    for (const model of displayModels) for (const worker of workers) for (const op of model.operations) {
-      const qty = Number(model.hisobQuantities?.[worker.id]?.[op.name] || 0);
-      cellQuantities[key(model.id, worker.id, op.name)] = qty;
-      cellAmounts[key(model.id, worker.id, op.name)] = qty * Number(op.rate || 0);
+    for (const model of displayModels) {
+      const modelCells = cells.model(model);
+      for (const worker of workers) {
+        const quantities = model.operations.map((op) => Number(model.hisobQuantities?.[worker.id]?.[op.name] || 0));
+        const amounts = model.operations.map((op, opIndex) => quantities[opIndex] * Number(op.rate || 0));
+        modelCells.byWorker.set(worker.id, { amounts, quantities });
+      }
     }
     const workerMoneyReady = new Set(masterReport.workers.map((row) => row.workerId));
-    return { modelTotals, masterReport, displayModels, ready: true, reportReady: true, workerMoneyReady,
+    return withCells({ modelTotals, masterReport, displayModels, ready: true, reportReady: true, workerMoneyReady,
       manualMoneyReady: new Set<number>(),
-      legacy: true, unknown, key, cellAmounts, cellQuantities, modelPrices,
-      operationRates, closed: false, incomplete: true, label: 'Eski ish daftari: hisob taxminiy' };
+      legacy: true, key, modelPrices,
+      operationRates, closed: false, incomplete: true, label: 'Eski ish daftari: hisob taxminiy' }, cells);
   }
 
   const modelAmounts: Record<string, number> = {};
+  type ValuedLine = { name: string; amount: number | null; qty: number };
+  const NO_LINES: ValuedLine[] = [];
   for (const model of displayModels) {
+    const modelCells = cells.model(model);
     const totals = modelTotals[model.id];
     totals.grandTotalAmount = 0;
     totals.grandTotalQuantity = 0;
@@ -84,21 +168,34 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
       const byModel = workerValues.get(worker.id)?.models_breakdown?.[model.id];
       totals.workerTotals[worker.id] ||= { workerId: worker.id, totalPieces: 0, totalEarnings: 0 };
       totals.workerTotals[worker.id].totalEarnings = ready ? Number(byModel?.earnings || 0) : 0;
-      for (const op of model.operations) {
-        const lines: Array<{ amount: number | null; qty: number }> = byModel?.operations?.filter((line: { name: string }) => line.name === op.name) || [];
-        const cell = key(model.id, worker.id, op.name);
+      // This worker's valued lines for the model, by operation name, in their
+      // original order (what `operations.filter((line) => line.name === name)` gave).
+      const linesByName = new Map<string, ValuedLine[]>();
+      const valuedLines: ValuedLine[] | undefined = byModel?.operations;
+      if (valuedLines) for (const line of valuedLines) {
+        const group = linesByName.get(line.name);
+        if (group) group.push(line);
+        else linesByName.set(line.name, [line]);
+      }
+      const row: CellRow = { amounts: new Array(model.operations.length), quantities: new Array(model.operations.length) };
+      modelCells.byWorker.set(worker.id, row);
+      for (let opIndex = 0; opIndex < model.operations.length; opIndex += 1) {
+        const op = model.operations[opIndex];
+        const lines: ValuedLine[] = linesByName.get(op.name) || NO_LINES;
         if (!ready || !workerValues.has(worker.id)) {
-          unknown.add(cell); cellAmounts[cell] = null; cellQuantities[cell] = null;
+          row.amounts[opIndex] = null; row.quantities[opIndex] = null;
         } else {
-          cellQuantities[cell] = lines.reduce((sum, line: { qty: number }) => sum + Number(line.qty || 0), 0);
+          const quantity = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+          row.quantities[opIndex] = quantity;
           if (lines.some((line) => line.amount === null)) {
-            unknown.add(cell); cellAmounts[cell] = null;
+            row.amounts[opIndex] = null;
           } else {
-            cellAmounts[cell] = lines.reduce((sum, line) => sum + Number(line.amount), 0);
-            totals.operations[op.name].totalAmount += cellAmounts[cell];
+            const amount = lines.reduce((sum, line) => sum + Number(line.amount), 0);
+            row.amounts[opIndex] = amount;
+            totals.operations[op.name].totalAmount += amount;
           }
-          totals.operations[op.name].totalQuantity += cellQuantities[cell] || 0;
-          totals.grandTotalQuantity += cellQuantities[cell] || 0;
+          totals.operations[op.name].totalQuantity += quantity || 0;
+          totals.grandTotalQuantity += quantity || 0;
         }
       }
       totals.grandTotalAmount += totals.workerTotals[worker.id].totalEarnings;
@@ -161,7 +258,7 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
       ? 'Taxminiy hisob: sinxronlash / tarixiy ma’lumotlar to‘liq tasdiqlanmagan'
       : valuation.feedEvidence?.status === 'APPLIED_AS_OF'
         ? `Server holati (cursor ${valuation.feedEvidence.asOfCursor}) bo‘yicha` : '';
-  return { modelTotals, masterReport, displayModels, ready, reportReady, workerMoneyReady, manualMoneyReady,
-    legacy: false, unknown, key, cellAmounts, modelPrices,
-    cellQuantities, operationRates, closed: ready && valuation.period?.isClosed === true, incomplete, label };
+  return withCells({ modelTotals, masterReport, displayModels, ready, reportReady, workerMoneyReady, manualMoneyReady,
+    legacy: false, key, modelPrices,
+    operationRates, closed: ready && valuation.period?.isClosed === true, incomplete, label }, cells);
 }

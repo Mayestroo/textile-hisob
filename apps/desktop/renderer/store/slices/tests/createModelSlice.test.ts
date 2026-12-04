@@ -81,8 +81,9 @@ describe(' model mutation boundary', () => {
       commandType: 'UpsertModel', companyId: 'company-a', entityId: modelId,
       payload: expect.objectContaining({ id: modelId, name: 'Model-B', operations: [] })
     }));
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
-    expect(api.SyncReconnect).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
+    // The post-write sync starts after the coalescing quiet period.
+    await vi.waitFor(() => expect(api.SyncReconnect).toHaveBeenCalledWith('company-a'));
     expect(state.models).toEqual([expect.objectContaining({ id: modelId, name: 'Model-B' })]);
     expect(state.saveToDisk).not.toHaveBeenCalled();
   });
@@ -166,7 +167,7 @@ describe(' model mutation boundary', () => {
       reason: 'MANUAL_CORRECTION', status: 'APPROVED'
     }));
     expect('WorkbookCommand' in api).toBe(false);
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(state.saveToDisk).not.toHaveBeenCalled();
   });
 

@@ -3,6 +3,7 @@ import { hydrateWorkbookData } from './helpers/hydration';
 import { useAuthStore } from './authStore';
 import { captureSessionIdentity, isSessionCurrent } from './sessionGuard';
 import { getElectronApi, resolveElectronRuntimeMode } from './runtimeMode';
+import { readWorkbookProjectionData, replaceEqualDeep, resetProjectionDeltaBase } from './projectionDelta';
 
 export type WorkbookCommandType =
   | 'UpsertModel' | 'DeactivateModel'
@@ -114,15 +115,49 @@ export function hydratePayrollValuation(value: any, companyId: string, periodId:
   return value;
 }
 
+type HydratedProjection = ReturnType<typeof hydrateWorkbookProjection>;
+const lastHydratedProjections = new Map<string, { source: unknown; projection: HydratedProjection }>();
+
+/**
+ * Keeps every unchanged part of the previous projection by reference so a
+ * store `set` only re-renders what actually changed. Tickets are already
+ * reference-stable from the delta reader; deep-comparing them would only
+ * replace those shared objects with copies.
+ */
+export function shareUnchangedProjection(previous: HydratedProjection | undefined, next: HydratedProjection): HydratedProjection {
+  if (!previous) return next;
+  const shared: Record<string, unknown> = {};
+  let unchanged = true;
+  for (const key of Object.keys(next) as Array<keyof HydratedProjection>) {
+    const value = key === 'submittedTickets'
+      ? next.submittedTickets
+      : replaceEqualDeep(previous[key], next[key]);
+    shared[key] = value;
+    if (value !== previous[key]) unchanged = false;
+  }
+  return (unchanged && Object.keys(previous).length === Object.keys(next).length ? previous : shared) as HydratedProjection;
+}
+
+export function resetWorkbookProjectionCache(companyId?: string) {
+  resetProjectionDeltaBase(companyId);
+  if (companyId === undefined) lastHydratedProjections.clear();
+  else lastHydratedProjections.delete(companyId);
+}
+
 export async function reloadWorkbookProjection(eAPI: any, companyId: string) {
   if (typeof eAPI?.dbRead !== 'function') throw Object.assign(new Error('_PROJECTION_READ_FAILED: SQLite projection bridge is unavailable'), { code: '_PROJECTION_READ_FAILED' });
-  const result = await eAPI.dbRead(companyId);
+  const result = await readWorkbookProjectionData(eAPI, companyId);
   if (!result?.success || !result.data) {
     throw Object.assign(new Error(result?.error || '_PROJECTION_READ_FAILED: SQLite projection could not be loaded'), {
       code: result?.code || '_PROJECTION_READ_FAILED'
     });
   }
-  return hydrateWorkbookProjection(result.data, companyId);
+  const previous = lastHydratedProjections.get(companyId);
+  // An unchanged delta hands back the very same source object: nothing to hydrate.
+  if (previous && previous.source === result.data) return previous.projection;
+  const projection = shareUnchangedProjection(previous?.projection, hydrateWorkbookProjection(result.data, companyId));
+  lastHydratedProjections.set(companyId, { source: result.data, projection });
+  return projection;
 }
 
 export function reconnectRequiresProjectionReload(result: any): boolean {
@@ -145,10 +180,93 @@ export function reconnectRequiresProjectionReload(result: any): boolean {
   return changedCounts.some((count) => Number(count) > 0);
 }
 
+/**
+ * Requests the post-write sync for a write that needs no projection refresh
+ * afterwards. It joins the burst of writes around it (see schedulePostWriteSync).
+ */
 export function requestReconnect(eAPI: any, companyId: string) {
-  void runReconnect(eAPI, companyId).catch(() => {
+  schedulePostWriteSync(eAPI, companyId);
+}
+
+/*
+ * Post-write sync coalescing.
+ *
+ * Every save used to start (or join) a full reconnect at once: pull, push,
+ * final pull, plus one projection reload per save once it finished. An operator
+ * entering pattas back to back produced a sync per patta. A write now only
+ * schedules the sync; it starts after a short quiet period with no further
+ * writes, or at the latest MAX_WAIT after the first write of the burst, so a
+ * steady stream of saves still reaches the VPS within a couple of seconds.
+ * Whichever reconnect starts first (this timer, the print flow, a manual or
+ * background sync) takes over every write scheduled so far: it pushes all of
+ * them, and the burst gets exactly one projection refresh afterwards.
+ */
+export const POST_WRITE_SYNC_QUIET_MS = 400;
+export const POST_WRITE_SYNC_MAX_WAIT_MS = 2_000;
+
+type PostWriteRefresh = {
+  get: () => WorkbookStore;
+  set: SetWorkbook;
+  session: NonNullable<ReturnType<typeof captureSessionIdentity>>;
+  initialLicenseStatus: WorkbookStore['licenseStatus'];
+  preserveBatchDraft: boolean;
+};
+
+type PendingWriteSync = {
+  eAPI: any;
+  firstRequestedAt: number;
+  timer: ReturnType<typeof setTimeout>;
+  refresh?: PostWriteRefresh;
+};
+
+const pendingWriteSyncs = new Map<string, PendingWriteSync>();
+
+function mergePostWriteRefresh(previous: PostWriteRefresh | undefined, next: PostWriteRefresh | undefined) {
+  if (!next) return previous;
+  // The newest write's session decides; a batch-settings draft anywhere in the
+  // burst must survive the single refresh.
+  return previous && previous.initialLicenseStatus === next.initialLicenseStatus
+    ? { ...next, preserveBatchDraft: next.preserveBatchDraft || previous.preserveBatchDraft }
+    : next;
+}
+
+export function schedulePostWriteSync(eAPI: any, companyId: string, refresh?: PostWriteRefresh) {
+  if (typeof eAPI?.SyncReconnect !== 'function') return;
+  const now = Date.now();
+  const pending = pendingWriteSyncs.get(companyId);
+  if (pending) clearTimeout(pending.timer);
+  const firstRequestedAt = pending?.firstRequestedAt ?? now;
+  const delay = Math.max(0, Math.min(POST_WRITE_SYNC_QUIET_MS, firstRequestedAt + POST_WRITE_SYNC_MAX_WAIT_MS - now));
+  pendingWriteSyncs.set(companyId, {
+    eAPI,
+    firstRequestedAt,
+    refresh: mergePostWriteRefresh(pending?.refresh, refresh),
+    timer: setTimeout(() => flushPostWriteSync(companyId), delay)
+  });
+}
+
+/** Starts the scheduled post-write sync now instead of after the quiet period. */
+export function flushPostWriteSync(companyId: string): Promise<any> | undefined {
+  const pending = pendingWriteSyncs.get(companyId);
+  if (!pending) return undefined;
+  const run = runReconnect(pending.eAPI, companyId);
+  void run.catch(() => {
     // Offline  writes remain durable in SQLite/outbox; never fall back to legacy storage.
   });
+  return run;
+}
+
+export function cancelPostWriteSyncs() {
+  for (const pending of pendingWriteSyncs.values()) clearTimeout(pending.timer);
+  pendingWriteSyncs.clear();
+}
+
+function takePendingWriteSync(companyId: string): PendingWriteSync | undefined {
+  const pending = pendingWriteSyncs.get(companyId);
+  if (!pending) return undefined;
+  clearTimeout(pending.timer);
+  pendingWriteSyncs.delete(companyId);
+  return pending;
 }
 
 function enqueueCompanySync(companyId: string, operation: () => Promise<any>): Promise<any> {
@@ -164,19 +282,40 @@ function enqueueCompanySync(companyId: string, operation: () => Promise<any>): P
 // A reconnect that is queued but not started yet will push everything written
 // before it starts, so later callers share it instead of queueing one each.
 // Without this, every batch-form save stacked another full push/pull.
-const waitingReconnects = new Map<string, Promise<any>>();
+const waitingReconnects = new Map<string, { run: Promise<any>; options: ReconnectOptions }>();
 
-export function runReconnect(eAPI: any, companyId: string): Promise<any> {
+export type ReconnectOptions = {
+  /**
+   * Re-inspect CONFLICT/DEAD_LETTER rows with the server now. Without it the
+   * main process inspects them only when the failed set changed or its
+   * interval elapsed (see electron/sync/failedOperationInspection.cjs).
+   */
+  inspectFailed?: boolean;
+};
+
+export function runReconnect(eAPI: any, companyId: string, options: ReconnectOptions = {}): Promise<any> {
   if (typeof eAPI?.SyncReconnect !== 'function') return Promise.resolve({ success: false, code: '_SYNC_UNAVAILABLE' });
   const waiting = waitingReconnects.get(companyId);
-  if (waiting) return waiting;
-  const run = enqueueCompanySync(companyId, () => {
-    if (waitingReconnects.get(companyId) === run) waitingReconnects.delete(companyId);
-    return eAPI.SyncReconnect(companyId);
+  if (waiting) {
+    // A run that has not started yet still reads its options when it starts.
+    if (options.inspectFailed) waiting.options.inspectFailed = true;
+    return waiting.run;
+  }
+  const runOptions: ReconnectOptions = { ...options };
+  const run = enqueueCompanySync(companyId, async () => {
+    if (waitingReconnects.get(companyId)?.run === run) waitingReconnects.delete(companyId);
+    // Everything written before this point is pushed by this run, so it takes
+    // over the scheduled post-write sync and its single refresh.
+    const absorbed = takePendingWriteSync(companyId);
+    const result = await (runOptions.inspectFailed
+      ? eAPI.SyncReconnect(companyId, { inspectFailed: true })
+      : eAPI.SyncReconnect(companyId));
+    if (absorbed?.refresh) void applyPostWriteRefresh(eAPI, companyId, absorbed.refresh, result);
+    return result;
   });
-  waitingReconnects.set(companyId, run);
+  waitingReconnects.set(companyId, { run, options: runOptions });
   void run.finally(() => {
-    if (waitingReconnects.get(companyId) === run) waitingReconnects.delete(companyId);
+    if (waitingReconnects.get(companyId)?.run === run) waitingReconnects.delete(companyId);
   }).catch(() => {});
   return run;
 }
@@ -236,20 +375,12 @@ export function hasFocusedEditableControl(): boolean {
   return ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) || active.isContentEditable === true;
 }
 
-function refreshAfterReconnect(
-  eAPI: any,
-  companyId: string,
-  get: () => WorkbookStore,
-  set: SetWorkbook,
-  session: ReturnType<typeof captureSessionIdentity>,
-  initialLicenseStatus: WorkbookStore['licenseStatus'],
-  preserveBatchDraft = false
-) {
-  if (typeof eAPI?.SyncReconnect !== 'function') return;
-  void runReconnect(eAPI, companyId).then(async (syncResult: any) => {
+async function applyPostWriteRefresh(eAPI: any, companyId: string, refresh: PostWriteRefresh, syncResult: any) {
+  const { get, set, session, initialLicenseStatus, preserveBatchDraft } = refresh;
+  try {
     if (!syncResult?.success || !isCompanySessionCurrent(get, session, companyId, initialLicenseStatus)) return;
     // The write already reloaded the projection; a reconnect that changed
-    // nothing needs no second 6 MB read and redraw.
+    // nothing needs no second read and redraw.
     if (!reconnectRequiresProjectionReload(syncResult) && !syncResult.result?.proofChanged) {
       if (!get().isServerConnected) set({ isServerConnected: true } as Partial<WorkbookStore>);
       return;
@@ -262,8 +393,26 @@ function refreshAfterReconnect(
       preserveBatchDraft || hasFocusedEditableControl()
     );
     set({ ...safeProjection, isServerConnected: true } as Partial<WorkbookStore>);
-  }).catch(() => {
+  } catch {
     // Offline  writes remain durable in SQLite/outbox; never fall back to legacy storage.
+  }
+}
+
+/** Schedules the coalesced post-write sync with a projection refresh for this session. */
+export function schedulePostWriteRefresh(
+  eAPI: any,
+  companyId: string,
+  get: () => WorkbookStore,
+  set: SetWorkbook,
+  preserveBatchDraft = false
+) {
+  const session = captureSessionIdentity(companyId);
+  if (!session) {
+    schedulePostWriteSync(eAPI, companyId);
+    return;
+  }
+  schedulePostWriteSync(eAPI, companyId, {
+    get, set, session, initialLicenseStatus: get().licenseStatus, preserveBatchDraft
   });
 }
 
@@ -330,15 +479,13 @@ export async function submitWorkbookCommand(
     }
     return false;
   };
-  const scheduleReconnect = () => refreshAfterReconnect(
-    eAPI,
-    command.companyId,
+  const scheduleReconnect = () => schedulePostWriteSync(eAPI, command.companyId, {
     get,
     set,
     session,
     initialLicenseStatus,
-    command.commandType === 'UpdateBatchSettings'
-  );
+    preserveBatchDraft: command.commandType === 'UpdateBatchSettings'
+  });
   if (command.commandType === 'CompletePattaBatch') {
     // The issued numbers are committed in SQLite and already on the sheets
     // being printed, so the print dialog must not wait for a full workbook

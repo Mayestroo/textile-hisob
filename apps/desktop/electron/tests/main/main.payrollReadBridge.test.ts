@@ -8,8 +8,11 @@ describe('payroll valuation on the existing workbook read bridge', () => {
     const end = source.indexOf("ipcMain.handle('adjustment-sources'", start);
     const handler = source.slice(start, end);
 
-    expect(handler).toContain("require('./database/readers/workbookPayrollRead.cjs')");
-    expect(handler).toContain('readWorkbookPayrollProjection(ready.db, ready.companyId)');
+    // db-read reads through the change-stamped cache, whose reader is the payroll-attaching projection.
+    expect(handler).toContain('workbookProjectionCache.read(ready.db, ready.companyId)');
     expect(handler).toContain('data\n');
+    const cacheSource = readFileSync(new URL('../../database/readers/workbookProjectionCache.cjs', import.meta.url), 'utf8');
+    expect(cacheSource).toContain("require('./workbookPayrollRead.cjs')");
+    expect(cacheSource).toContain('read = readWorkbookPayrollProjection');
   });
 });

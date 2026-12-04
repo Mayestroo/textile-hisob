@@ -657,7 +657,6 @@ export const PattaBatchView: React.FC = () => {
                   value={config.totalIshSoni || ''}
                   onChange={(e) => guardedUpdateBatchConfig(model.id, { totalIshSoni: e.target.value })}
                   onKeyDown={(e) => handleInputKeyDown(e, model, `ish_soni_${model.id}`)}
-                  onWheel={(e) => e.currentTarget.blur()}
                   className={`patta-field-input-full ${isFilled && config.totalIshSoni ? 'input-filled' : ''} ${isIshSoniMissing ? 'input-error' : ''}`}
                   placeholder=""
                 />
@@ -684,7 +683,6 @@ export const PattaBatchView: React.FC = () => {
                         value={sizeVal}
                         onChange={(e) => guardedUpdateBatchSize(model.id, sizeName, e.target.value)}
                         onKeyDown={(e) => handleInputKeyDown(e, model, key)}
-                        onWheel={(e) => e.currentTarget.blur()}
                         className={`patta-size-input ${hasVal ? 'size-input-filled' : ''}`}
                         placeholder=""
                       />

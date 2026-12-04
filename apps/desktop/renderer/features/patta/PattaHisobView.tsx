@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import {
   Layers,
   Tag,
   FileText,
   ChevronDown,
   ChevronRight,
-  ChevronLeft,
   Trash2,
   Check,
   Search,
@@ -15,8 +14,8 @@ import {
 } from 'lucide-react';
 import { useWorkbookStore, DEFAULT_BATCH_SIZES } from '../../store/workbookStore';
 import { PrintedPartyRecord, SubmittedTicketRecord } from '../../types/workbook';
-import { buildPartyTicketsList, getPartyHealth } from '../../domain/partyAnalytics';
-import { selectLifecycleItems, groupLifecycleCohorts, countPendingActualUncertainty, summarizeActualWorkUncertainty, PattaLifecycle } from '../../domain/pattaLifecycle';
+import { buildPartyTicketsList } from '../../domain/partyAnalytics';
+import { selectLifecycleItems, groupLifecycleCohorts, summarizeActualWorkUncertainty, PattaLifecycle } from '../../domain/pattaLifecycle';
 import { selectPartyHistoryForView } from '../../domain/partyHistoryVisibility';
 import { confirmAndArchivePartyHistoryRecord } from './pattaHistoryActions';
 import { formatTicketDateTime, formatUzbekDate } from '../../utils/formatters';
@@ -24,6 +23,14 @@ import { getElectronApi, resolveElectronRuntimeMode } from '../../store/runtimeM
 import { useAuthStore } from '../../store/authStore';
 import { useAllocationReviewCount } from '../review/useAllocationReviewCount';
 import { SYSTEM_SHEETS } from '../../constants/sheetConstants';
+import { replaceEqualDeep } from '../../store/projectionDelta';
+import {
+  buildPartyCohortStats, buildPartyCohortStatsMap, filterLifecycleItems, groupBy, indexTicketsById,
+  indexTicketsByModelParty, type JournalPartyRow
+} from './pattaJournalModel';
+
+const EMPTY_PARTIES: PrintedPartyRecord[] = [];
+const EMPTY_TICKETS: SubmittedTicketRecord[] = [];
 
 export const PattaHisobView: React.FC = () => {
   const availableSizes = useWorkbookStore((s) => s.availableSizes);
@@ -84,9 +91,6 @@ export const PattaHisobView: React.FC = () => {
   }, [filterScope, filterStorageKey, savedJournalFilters]);
 
   // Pagination for large party history
-  const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 50;
-  const [, setTotalItems] = useState(0);
 
   const [expandedPartyIds, setExpandedPartyIds] = useState<Set<string>>(() => new Set(['p-las-9']));
   const [expandedModelIds, setExpandedModelIds] = useState<Set<string>>(() => new Set(['m-lasina']));
@@ -158,33 +162,40 @@ export const PattaHisobView: React.FC = () => {
   void allTimeData;
   const [isLoadingAllTime, setIsLoadingAllTime] = useState(false);
   const isArchiveMode = !!selectedArchiveData && !isAllTimeMode;
-  const [journalRead, setJournalRead] = useState<{ facts: any; error: string | null; loading: boolean }>({ facts: null, error: null, loading: true });
+  const [journalRead, setJournalRead] = useState<{ scope: string; facts: any; error: string | null; loading: boolean }>({ scope: '', facts: null, error: null, loading: true });
   const journalRequest = useRef(0);
+  const journalMode = isAllTimeMode ? 'all-time' : isArchiveMode ? 'archive' : 'current';
+  const journalArchivePeriodId = selectedArchiveData?.period?.id || selectedArchiveFilename || null;
+  const journalScope = JSON.stringify([companyId, authUserId, authRole, currentPeriod?.id || null, journalMode, journalArchivePeriodId]);
 
   // Journal is an independent, authorized read model. Workbook notifications are
   // its invalidation signal; search/filter edits do not participate in this effect.
   useEffect(() => {
     const api = getElectronApi();
     if (!api?.PattaJournalRead) {
-      setJournalRead({ facts: null, error: 'Patta journal IPC is unavailable', loading: false });
+      setJournalRead({ scope: journalScope, facts: null, error: 'Patta journal IPC is unavailable', loading: false });
       return;
     }
     const requestId = ++journalRequest.current;
     let disposed = false;
-    setJournalRead({ facts: null, loading: true, error: null });
-    const mode = isAllTimeMode ? 'all-time' : isArchiveMode ? 'archive' : 'current';
-    const archivePeriodId = selectedArchiveData?.period?.id || selectedArchiveFilename || null;
-    api.PattaJournalRead({ companyId, actorId: authUserId, periodId: isArchiveMode ? archivePeriodId : currentPeriod?.id || null,
-      archivePeriodId, scope: mode, mode }).then((result: any) => {
+    // A refresh of the same scope keeps the rows on screen: clearing them made
+    // the whole journal unmount and redraw on every ticket change.
+    setJournalRead((previous) => previous.scope === journalScope
+      ? (previous.loading && !previous.error ? previous : { ...previous, loading: true, error: null })
+      : { scope: journalScope, facts: null, loading: true, error: null });
+    api.PattaJournalRead({ companyId, actorId: authUserId, periodId: isArchiveMode ? journalArchivePeriodId : currentPeriod?.id || null,
+      archivePeriodId: journalArchivePeriodId, scope: journalMode, mode: journalMode }).then((result: any) => {
       if (disposed || journalRequest.current !== requestId) return;
       if (!result?.success || !result.facts) throw new Error(result?.code || result?.error || 'PATTA_JOURNAL_READ_FAILED');
-      setJournalRead({ facts: result.facts, error: null, loading: false });
+      // Unchanged parties and tickets keep their references, so the derived
+      // journal below is recomputed only for what actually changed.
+      setJournalRead((previous) => ({ scope: journalScope, error: null, loading: false,
+        facts: previous.scope === journalScope ? replaceEqualDeep(previous.facts, result.facts) : result.facts }));
     }).catch((error: any) => {
-      if (!disposed && journalRequest.current === requestId) setJournalRead({ facts: null, error: error?.message || 'PATTA_JOURNAL_READ_FAILED', loading: false });
+      if (!disposed && journalRequest.current === requestId) setJournalRead({ scope: journalScope, facts: null, error: error?.message || 'PATTA_JOURNAL_READ_FAILED', loading: false });
     });
     return () => { disposed = true; };
-  }, [companyId, authUserId, authRole, currentPeriod?.id, livePrintedPartyHistory, liveSubmittedTickets, periods,
-    isAllTimeMode, isArchiveMode, selectedArchiveData?.period?.id, selectedArchiveFilename]);
+  }, [journalScope, livePrintedPartyHistory, liveSubmittedTickets, periods]);
 
   const handleSelectAllTime = async () => {
     const runtime = await resolveElectronRuntimeMode(getElectronApi());
@@ -291,11 +302,16 @@ export const PattaHisobView: React.FC = () => {
   };
 
   // Determine active data source (live vs archived vs all-time)
-  const sourcePrintedPartyHistory: PrintedPartyRecord[] = journalRead.facts?.parties || [];
+  // Stable references matter: every derived value below is memoized on them.
+  const sourcePrintedPartyHistory: PrintedPartyRecord[] = journalRead.facts?.parties || EMPTY_PARTIES;
   const partyHistoryViewMode = isAllTimeMode ? 'all-time' : isArchiveMode ? 'archive' : 'live';
-  const printedPartyHistory = selectPartyHistoryForView(sourcePrintedPartyHistory, partyHistoryViewMode);
+  const printedPartyHistory = useMemo(
+    () => selectPartyHistoryForView(sourcePrintedPartyHistory, partyHistoryViewMode),
+    [sourcePrintedPartyHistory, partyHistoryViewMode]
+  );
 
-  const submittedTickets: SubmittedTicketRecord[] = journalRead.facts?.tickets || [];
+  const submittedTickets: SubmittedTicketRecord[] = journalRead.facts?.tickets || EMPTY_TICKETS;
+  const ticketById = useMemo(() => indexTicketsById(submittedTickets), [submittedTickets]);
 
   const activePeriodName = isAllTimeMode
     ? "Butun davr bo'yicha (Barcha oylar)"
@@ -303,7 +319,10 @@ export const PattaHisobView: React.FC = () => {
     ? selectedArchiveData?.period?.name
     : currentPeriod?.name;
 
-  const activeSizes = availableSizes && availableSizes.length > 0 ? availableSizes : DEFAULT_BATCH_SIZES;
+  const activeSizes = useMemo(
+    () => availableSizes && availableSizes.length > 0 ? availableSizes : DEFAULT_BATCH_SIZES,
+    [availableSizes]
+  );
 
   // Compute item-level lifecycle facts
   const { lifecycleItems, lifecycleDiagnostics, excludedAttempts } = useMemo(() => {
@@ -321,14 +340,15 @@ export const PattaHisobView: React.FC = () => {
   // Expected slot metadata may come from the print template; submission identity,
   // accepted state and actual quantity always come from the journal selector.
   const journalPartyRows = useMemo(() => {
-    const rows = new Map<string, Array<ReturnType<typeof buildPartyTicketsList>[number] & { inReview?: boolean }>>();
+    const rows = new Map<string, JournalPartyRow[]>();
     // Never-accepted submissions held for allocation review, by party/patta.
     const reviewKeys = new Set((submittedTickets || []).filter((ticket) => ticket.allocationReview && ticket.partyRecordId)
       .map((ticket) => `${ticket.partyRecordId}:${ticket.pattaNumber}`));
+    const itemsByParty = groupBy(lifecycleItems, (item) => item.partyId);
     for (const party of printedPartyHistory) {
       const template = buildPartyTicketsList(party, [], activeSizes, true, false);
       const byNumber = new Map(template.map((row) => [row.pattaNumber, row]));
-      rows.set(party.id, lifecycleItems.filter((item) => item.partyId === party.id).map((item) => {
+      rows.set(party.id, (itemsByParty.get(party.id) || []).map((item) => {
         const expected = byNumber.get(item.pattaNumber);
         return { ...expected, pattaNumber: item.pattaNumber, id: item.ticketId || undefined,
           isSubmitted: item.accepted, enteredQty: item.accepted ? item.actualQuantity ?? 0 : 0,
@@ -341,37 +361,36 @@ export const PattaHisobView: React.FC = () => {
 
   // Search and health filtering happen on canonical cohort items before tabs,
   // badges, aggregates, pagination, or expanded rows consume the result.
-  const filteredLifecycleItems = useMemo(() => {
-    const partyById = new Map(printedPartyHistory.map((party) => [party.id, party]));
-    const q = searchQuery.trim().toLocaleLowerCase();
-    return lifecycleItems.filter((item) => {
-      const party = item.partyId ? partyById.get(item.partyId) : undefined;
-      const ticket = submittedTickets.find((candidate) => candidate.id === item.ticketId);
-      if (q && ![party?.modelName, party?.partyNumber, party?.color, item.pattaNumber, ticket?.id, ticket?.konveyer]
-        .some((value) => String(value ?? '').toLocaleLowerCase().includes(q))) return false;
-      if (!item.partyId) {
-        if (statusFilter === 'mismatch') return false;
-        if (statusFilter === 'complete') return item.accepted;
-        if (statusFilter === 'in_progress') return !item.accepted;
-        return true;
-      }
-      const slot = item.partyId ? lifecycleItems.filter((candidate) => candidate.partyId === item.partyId && candidate.lifecycle === item.lifecycle) : [item];
-      const cohortNumbers = new Set(slot.map((entry) => entry.pattaNumber));
-      const tickets = party ? (journalPartyRows.get(party.id) || [])
-        .filter((candidate) => cohortNumbers.has(candidate.pattaNumber)) : [];
-      const health = getPartyHealth(tickets);
-      if (statusFilter === 'mismatch') return health.hasMismatch || health.isError;
-      if (statusFilter === 'complete') return health.status === 'complete' && !health.hasMismatch;
-      if (statusFilter === 'in_progress') return health.status !== 'complete' && !health.hasMismatch;
-      return true;
-    });
-  }, [lifecycleItems, printedPartyHistory, searchQuery, statusFilter, submittedTickets, journalPartyRows]);
+  // Typing in search must not recompute the journal synchronously on every key.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const filteredLifecycleItems = useMemo(() => filterLifecycleItems({
+    lifecycleItems, printedPartyHistory, ticketById, journalPartyRows, searchQuery: deferredSearchQuery, statusFilter
+  }), [lifecycleItems, printedPartyHistory, deferredSearchQuery, statusFilter, ticketById, journalPartyRows]);
   const selectedCohortItems = useMemo(() => filteredLifecycleItems.filter((item) => item.lifecycle === seriesTab), [filteredLifecycleItems, seriesTab]);
-  const freeTicketItems = selectedCohortItems.filter((item) => item.partyId === null && item.ticketId);
+  const freeTicketItems = useMemo(() => selectedCohortItems.filter((item) => item.partyId === null && item.ticketId), [selectedCohortItems]);
+  const freeTicketStats = useMemo(() => {
+    let accepted = 0;
+    let actualIsh = 0;
+    for (const item of freeTicketItems) {
+      if (!item.accepted) continue;
+      accepted += 1;
+      actualIsh += item.actualQuantity || 0;
+    }
+    return { accepted, actualIsh };
+  }, [freeTicketItems]);
+  const [freeTicketsExpanded, setFreeTicketsExpanded] = useState(false);
   const visiblePartyHistory = useMemo(() => {
     const ids = new Set(selectedCohortItems.map((item) => item.partyId).filter(Boolean));
     return printedPartyHistory.filter((party) => ids.has(party.id));
   }, [printedPartyHistory, selectedCohortItems]);
+  // Per-party totals, health and uncertainty for the selected tab, computed once
+  // and shared by the model groups, the KPIs and every party row.
+  const partyCohortStats = useMemo(
+    () => buildPartyCohortStatsMap(visiblePartyHistory, selectedCohortItems, journalPartyRows),
+    [visiblePartyHistory, selectedCohortItems, journalPartyRows]
+  );
+  const statsFor = (party: PrintedPartyRecord) => partyCohortStats.get(party.id)
+    || buildPartyCohortStats(party, [], journalPartyRows);
 
   // Tab badges: distinct cohorts and pattas for each lifecycle state
   const lifecycleTabBadges = useMemo(() => {
@@ -471,13 +490,10 @@ export const PattaHisobView: React.FC = () => {
         };
       }
 
-      const partySlotsInTab = selectedCohortItems.filter((item) => item.partyId === record.id);
-      if (partySlotsInTab.length === 0) continue;
-      grouped[mId].unknownActualCount += partySlotsInTab.filter((item) => item.lifecycle === 'legacy' && !item.accepted && item.actualQuantity === null).length
-        + countPendingActualUncertainty(partySlotsInTab);
-      const validPattaNumbersInTab = new Set(partySlotsInTab.map((s) => s.pattaNumber));
-      const allTickets = journalPartyRows.get(record.id) || [];
-      const tickets = allTickets.filter((t) => validPattaNumbersInTab.has(t.pattaNumber));
+      const stats = statsFor(record);
+      if (stats.slots.length === 0) continue;
+      grouped[mId].unknownActualCount += stats.unknownActualCount;
+      const tickets = stats.tickets;
       if (isArchiveMode && tickets.length === 0) {
         continue;
       }
@@ -487,23 +503,13 @@ export const PattaHisobView: React.FC = () => {
 
       const pCount = tickets.length;
       grouped[mId].totalPattas += pCount;
+      grouped[mId].totalIshSoni += stats.expectedIsh;
+      grouped[mId].submittedPattas += stats.submittedCount;
+      grouped[mId].unsubmittedPattas += Math.max(0, pCount - stats.submittedCount);
+      grouped[mId].submittedIshSoni += stats.actualIsh;
+      grouped[mId].unsubmittedIshSoni += stats.unsubmittedIsh;
 
-      const ishCount = tickets.reduce((sum, t) => sum + t.expectedQty, 0);
-      grouped[mId].totalIshSoni += ishCount;
-
-      const partySubmittedCount = tickets.filter((t) => t.isSubmitted).length;
-      const partyUnsubmittedCount = Math.max(0, pCount - partySubmittedCount);
-
-      grouped[mId].submittedPattas += partySubmittedCount;
-      grouped[mId].unsubmittedPattas += partyUnsubmittedCount;
-
-      const partySubmittedIsh = tickets.filter((t) => t.isSubmitted).reduce((sum, t) => sum + t.enteredQty, 0);
-      grouped[mId].submittedIshSoni += partySubmittedIsh;
-
-      const partyUnsubmittedIsh = tickets.filter((t) => !t.isSubmitted).reduce((sum, t) => sum + t.expectedQty, 0);
-      grouped[mId].unsubmittedIshSoni += partyUnsubmittedIsh;
-
-      const health = getPartyHealth(tickets);
+      const health = stats.health;
       if (health.hasMismatch || health.isError) {
         grouped[mId].hasMismatch = true;
       }
@@ -526,12 +532,13 @@ export const PattaHisobView: React.FC = () => {
     let groups = Object.values(grouped).filter((g) => g.parties.length > 0);
 
     // Apply Search Filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
+    if (deferredSearchQuery.trim()) {
+      const q = deferredSearchQuery.toLowerCase().trim();
+      const ticketsOf = indexTicketsByModelParty(submittedTickets);
       groups = groups.filter((g) =>
         g.modelName.toLowerCase().includes(q) ||
         g.parties.some((p) => String(p.partyNumber).toLowerCase().includes(q) || (p.color && p.color.toLowerCase().includes(q)) ||
-          submittedTickets.some((ticket) => ticket.modelId === p.modelId && ticket.partyNumber === p.partyNumber &&
+          ticketsOf(p.modelId, p.partyNumber).some((ticket) =>
             (String(ticket.pattaNumber).includes(q) || ticket.konveyer?.toLowerCase().includes(q) || ticket.id.toLowerCase().includes(q))))
       );
     }
@@ -546,54 +553,33 @@ export const PattaHisobView: React.FC = () => {
     }
 
     return groups;
-  }, [visiblePartyHistory, selectedCohortItems, journalPartyRows, searchQuery, statusFilter]);
+  }, [visiblePartyHistory, partyCohortStats, journalPartyRows, deferredSearchQuery, statusFilter, submittedTickets, isArchiveMode]);
 
-  // Flatten all parties for pagination
-  const allPartiesFlat = useMemo(() => {
-    const flat: Array<{ party: PrintedPartyRecord; group: typeof modelHistoryGroups[0] }> = [];
-    for (const group of modelHistoryGroups) {
-      for (const party of group.parties) {
-        flat.push({ party, group });
-      }
-    }
-    return flat;
-  }, [modelHistoryGroups]);
-
-  const totalPages = Math.ceil(allPartiesFlat.length / ITEMS_PER_PAGE) || 1;
-  const paginatedParties = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return allPartiesFlat.slice(start, start + ITEMS_PER_PAGE);
-  }, [allPartiesFlat, currentPage]);
-
-  const paginatedGroups = useMemo(() => {
-    const groupsMap = new Map<string, { group: typeof modelHistoryGroups[0]; parties: Array<{ party: PrintedPartyRecord; group: typeof modelHistoryGroups[0] }> }>();
-    for (const item of paginatedParties) {
-      const key = item.group.modelId;
-      if (!groupsMap.has(key)) {
-        groupsMap.set(key, { group: item.group, parties: [] });
-      }
-      groupsMap.get(key)!.parties.push(item);
-    }
-    return Array.from(groupsMap.values());
-  }, [paginatedParties]);
-
-  useEffect(() => {
-    setTotalItems(allPartiesFlat.length);
-  }, [allPartiesFlat.length]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, statusFilter, seriesTab, isArchiveMode, isAllTimeMode, selectedArchiveFilename, companyId]);
+  // Every model and party on one page. A model with no party in the tab is
+  // left out, as it was when parties were paged.
+  const visibleGroups = useMemo(() => modelHistoryGroups
+    .filter((group) => group.parties.length > 0)
+    .map((group) => ({ group, parties: group.parties.map((party) => ({ party, group })) })), [modelHistoryGroups]);
 
   // Overall KPIs
-  const totalActualSubmittedIshCount = selectedCohortItems
-    .reduce((acc, item) => acc + (item.accepted ? (item.actualQuantity || 0) : 0), 0);
-  const totalPartyActualSubmittedIshCount = selectedCohortItems
-    .reduce((acc, item) => acc + (item.partyId && item.accepted ? (item.actualQuantity || 0) : 0), 0);
-  const totalFreeActualSubmittedIshCount = selectedCohortItems
-    .reduce((acc, item) => acc + (!item.partyId && item.accepted ? (item.actualQuantity || 0) : 0), 0);
+  const { totalActualSubmittedIshCount, totalPartyActualSubmittedIshCount, totalFreeActualSubmittedIshCount } = useMemo(() => {
+    let total = 0;
+    let party = 0;
+    let free = 0;
+    for (const item of selectedCohortItems) {
+      if (!item.accepted) continue;
+      const quantity = item.actualQuantity || 0;
+      total += quantity;
+      if (item.partyId) party += quantity;
+      else free += quantity;
+    }
+    return { totalActualSubmittedIshCount: total, totalPartyActualSubmittedIshCount: party, totalFreeActualSubmittedIshCount: free };
+  }, [selectedCohortItems]);
   const unknownExpectedWorkCount = freeTicketItems.length;
-  const workActualUncertainty = summarizeActualWorkUncertainty(selectedCohortItems, unknownExpectedWorkCount);
+  const workActualUncertainty = useMemo(
+    () => summarizeActualWorkUncertainty(selectedCohortItems, unknownExpectedWorkCount),
+    [selectedCohortItems, unknownExpectedWorkCount]
+  );
   const { unknownLegacyActualCount, pendingUnknownActualCount, unknownPartyActualCount } = workActualUncertainty;
   const unknownActualDescription = [
     unknownLegacyActualCount > 0 ? `${unknownLegacyActualCount} ta tarixiy patta haqiqiy soni noma'lum` : '',
@@ -609,22 +595,16 @@ export const PattaHisobView: React.FC = () => {
     let unsubIsh = 0;
 
     for (const p of visiblePartyHistory || []) {
-      const cohortNumbers = new Set(selectedCohortItems.filter((item) => item.partyId === p.id).map((item) => item.pattaNumber));
-      const tickets = (journalPartyRows.get(p.id) || [])
-        .filter((ticket) => cohortNumbers.has(ticket.pattaNumber));
-      if (tickets.length === 0) continue;
+      const stats = statsFor(p);
+      const count = stats.tickets.length;
+      if (count === 0) continue;
 
       partyCount += 1;
-      const count = tickets.length;
       totalP += count;
-      expectedIsh += tickets.reduce((s, t) => s + t.expectedQty, 0);
-
-      const s = tickets.filter((t) => t.isSubmitted).length;
-      sub += s;
-      unsub += Math.max(0, count - s);
-
-      const partyUnsubIsh = tickets.filter((t) => !t.isSubmitted).reduce((s, t) => s + t.expectedQty, 0);
-      unsubIsh += partyUnsubIsh;
+      expectedIsh += stats.expectedIsh;
+      sub += stats.submittedCount;
+      unsub += Math.max(0, count - stats.submittedCount);
+      unsubIsh += stats.unsubmittedIsh;
     }
     return {
       totalPartiesCount: partyCount,
@@ -634,7 +614,7 @@ export const PattaHisobView: React.FC = () => {
       totalUnsubmittedPattasCount: unsub + freeTicketItems.filter((item) => !item.accepted).length,
       totalUnsubmittedIshCount: unsubIsh
     };
-  }, [visiblePartyHistory, selectedCohortItems, freeTicketItems, journalPartyRows]);
+  }, [visiblePartyHistory, partyCohortStats, freeTicketItems, journalPartyRows]);
 
   const ticketProgress = totalPattasCount > 0 ? Math.min(100, (totalSubmittedPattasCount / totalPattasCount) * 100) : 0;
   const workProgress = workActualUncertainty.hasUnknownActual
@@ -999,7 +979,7 @@ export const PattaHisobView: React.FC = () => {
             )}
           </div>
 
-          {journalRead.loading && !isAllTimeMode && !isArchiveMode && <div role="status">Patta jurnali yuklanmoqda…</div>}
+          {journalRead.loading && !journalRead.facts && !isAllTimeMode && !isArchiveMode && <div role="status">Patta jurnali yuklanmoqda…</div>}
           {journalRead.error && !isAllTimeMode && !isArchiveMode && <div role="alert">Patta jurnali o‘qilmadi: {journalRead.error}</div>}
           {journalRead.facts?.incomplete && !isAllTimeMode && !isArchiveMode && <div role="status">Tarix to‘liq emas — arxiv yaxlitligini tekshiring.</div>}
           {journalRead.facts?.pendingEffects && (journalRead.facts.pendingEffects.hasPendingClose || journalRead.facts.pendingEffects.hasPendingFinish) && !isAllTimeMode && !isArchiveMode && <div role="status">Mahalliy lifecycle o‘zgarishlari sinxronlash kutilmoqda.</div>}
@@ -1057,19 +1037,6 @@ export const PattaHisobView: React.FC = () => {
           </div>
         ) : (
           <>
-          {freeTicketItems.length > 0 && (
-            <div className="patta-hisob-table-card journal-model-list" aria-label="Partiyaga biriktirilmagan pattalar">
-              <strong style={{ display: 'block', padding: '12px 16px' }}>Erkin pattalar · partiyaga biriktirilmagan</strong>
-              {freeTicketItems.map((item) => {
-                const ticket = submittedTickets.find((candidate) => candidate.id === item.ticketId);
-                return <div key={item.key} className="patta-hisob-model-row journal-model-row" data-ticket-id={item.ticketId}>
-                  <span>Erkin patta № {item.pattaNumber}</span><span>{ticket?.modelId || item.modelId}</span>
-                  <span>{item.accepted ? `${item.actualQuantity ?? '—'} dona kiritilgan` : 'Kutilmoqda'}</span>
-                  <span>Partiya biriktirilmagan</span>
-                </div>;
-              })}
-            </div>
-          )}
           <div className="patta-hisob-table-card journal-model-list">
             {/* Level 1: Model Header Columns */}
             <div className="patta-hisob-model-cols journal-model-columns" aria-hidden="true">
@@ -1080,8 +1047,74 @@ export const PattaHisobView: React.FC = () => {
               <div className="col-holat">HOLAT</div>
             </div>
 
+            {/* Free pattas: an accordion like a model, collapsed by default */}
+            {freeTicketItems.length > 0 && (() => {
+              const pattaPct = (freeTicketStats.accepted / freeTicketItems.length) * 100;
+              const remaining = freeTicketItems.length - freeTicketStats.accepted;
+              return (
+                <div className="patta-hisob-model-group journal-model-card journal-free-group">
+                  <button
+                    type="button"
+                    className={`patta-hisob-model-row journal-model-row ${freeTicketsExpanded ? 'expanded' : ''}`}
+                    aria-expanded={freeTicketsExpanded}
+                    aria-controls="patta-hisob-free-tickets"
+                    onClick={() => setFreeTicketsExpanded((expanded) => !expanded)}
+                  >
+                    <div className="col-model journal-model-name">
+                      <span className="chevron-icon">
+                        {freeTicketsExpanded ? <ChevronDown size={16} color="#059669" /> : <ChevronRight size={16} color="#64748b" />}
+                      </span>
+                      <span className="model-name journal-model-title">Erkin pattalar</span>
+                    </div>
+
+                    <div className="col-partiya journal-model-count">Partiyasiz</div>
+
+                    <div className="col-patta journal-model-metric">
+                      <div className="progress-num">
+                        <span className="metric-submitted">{freeTicketStats.accepted}</span>
+                        <span className="metric-total"> / {freeTicketItems.length}</span>
+                      </div>
+                      <div className="mini-progress-track journal-progress">
+                        <div className="mini-progress-fill purple" style={{ width: `${pattaPct}%` }} />
+                      </div>
+                      <div className="metric-remaining">{remaining} ta qoldi</div>
+                    </div>
+
+                    <div className="col-ish journal-model-metric">
+                      <div className="progress-num">
+                        <span className="metric-submitted">{freeTicketStats.actualIsh.toLocaleString('ru-RU')}</span>
+                        <span className="metric-total"> dona</span>
+                      </div>
+                      <div className="metric-remaining">Kutilgan ish soni noma'lum</div>
+                    </div>
+
+                    <div className="col-holat">
+                      {remaining === 0 ? (
+                        <span className="status-badge complete journal-status complete">To'liq</span>
+                      ) : (
+                        <span className="status-badge in-progress journal-status">Jarayonda</span>
+                      )}
+                    </div>
+                  </button>
+
+                  {freeTicketsExpanded && (
+                    <div id="patta-hisob-free-tickets" aria-label="Partiyaga biriktirilmagan pattalar">
+                      {freeTicketItems.map((item) => {
+                        const ticket = item.ticketId ? ticketById.get(item.ticketId) : undefined;
+                        return <div key={item.key} className="patta-hisob-model-row journal-model-row" data-ticket-id={item.ticketId}>
+                          <span>Erkin patta № {item.pattaNumber}</span><span>{ticket?.modelId || item.modelId}</span>
+                          <span>{item.accepted ? `${item.actualQuantity ?? '—'} dona kiritilgan` : 'Kutilmoqda'}</span>
+                          <span>Partiya biriktirilmagan</span>
+                        </div>;
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Level 1: Model Rows */}
-            {paginatedGroups.map(({ group, parties }) => {
+            {visibleGroups.map(({ group, parties }) => {
               const isModelExpanded = expandedModelIds.has(group.modelId);
               const pattaPct = group.totalPattas > 0 ? (group.submittedPattas / group.totalPattas) * 100 : 0;
               const ishPct = group.totalIshSoni > 0 ? (group.submittedIshSoni / group.totalIshSoni) * 100 : 0;
@@ -1167,17 +1200,16 @@ export const PattaHisobView: React.FC = () => {
                           {parties.map((item) => {
                             const row = item.party;
                             const isPartyExpanded = expandedPartyIds.has(row.id);
-                            const eligibleNumbers = new Set(selectedCohortItems.filter((entry) => entry.partyId === row.id).map((entry) => entry.pattaNumber));
-                            const partyTickets = (journalPartyRows.get(row.id) || [])
-                              .filter((ticket) => eligibleNumbers.has(ticket.pattaNumber));
-                            const partyHealth = getPartyHealth(partyTickets);
+                            const rowStats = statsFor(row);
+                            const partyTickets = rowStats.tickets;
+                            const partyHealth = rowStats.health;
 
                             const partyPattaCount = partyTickets.length;
-                            const partySubmitted = partyTickets.filter((t) => t.isSubmitted).length;
-                            const totalIsh = partyTickets.reduce((sum, t) => sum + t.expectedQty, 0);
-                            const partyActualIsh = partyTickets.filter((t) => t.isSubmitted).reduce((sum, t) => sum + t.enteredQty, 0);
+                            const partySubmitted = rowStats.submittedCount;
+                            const totalIsh = rowStats.expectedIsh;
+                            const partyActualIsh = rowStats.actualIsh;
                             const remainingIsh = Math.max(0, totalIsh - partyActualIsh);
-                            const hasUnknownActual = partyTickets.some((ticket) => selectedCohortItems.some((entry) => entry.partyId === row.id && entry.pattaNumber === ticket.pattaNumber && !entry.accepted && entry.actualQuantity === null && (entry.lifecycle === 'legacy' || entry.pendingAttempt)));
+                            const hasUnknownActual = rowStats.hasUnknownActual;
 
                             return (
                               <React.Fragment key={row.id}>
@@ -1350,7 +1382,7 @@ export const PattaHisobView: React.FC = () => {
                                                         type="button"
                                                         onClick={() => {
                                                           if (t.isSubmitted && t.id) {
-                                                            const rawTicket = submittedTickets.find((item) => item.id === t.id);
+                                                            const rawTicket = ticketById.get(t.id);
                                                             useWorkbookStore.getState().openModal({
                                                               type: 'edit_ticket',
                                                               data: rawTicket || t
@@ -1416,57 +1448,6 @@ export const PattaHisobView: React.FC = () => {
           </>
         )}
 
-        {/* Pagination Controls */}
-        {totalPages > 1 && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              padding: '16px',
-              marginTop: '12px'
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              style={{
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px',
-                padding: '6px 12px',
-                cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
-                opacity: currentPage === 1 ? 0.5 : 1
-              }}
-              title="Oldingi sahifa"
-            >
-              <ChevronLeft size={16} />
-            </button>
-
-            <span style={{ fontSize: '15px', fontWeight: 600, color: '#475569', minWidth: '120px', textAlign: 'center' }}>
-              Sahifa {currentPage} / {totalPages}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage >= totalPages}
-              style={{
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px',
-                padding: '6px 12px',
-                cursor: currentPage >= totalPages ? 'not-allowed' : 'pointer',
-                opacity: currentPage >= totalPages ? 0.5 : 1
-              }}
-              title="Keyingi sahifa"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

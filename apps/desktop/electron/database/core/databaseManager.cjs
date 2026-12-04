@@ -78,10 +78,37 @@ function runForeignKeyCheck(db) {
  * @returns {{ integrityCheck: 'ok', foreignKeyCheck: Array<object> }}
  */
 function runDatabaseIntegrityChecks(db) {
-  return {
+  const result = {
     integrityCheck: runIntegrityCheck(db),
     foreignKeyCheck: runForeignKeyCheck(db)
   };
+  lastHealthyCheckAt.set(db, Date.now());
+  return result;
+}
+
+// When each open connection last passed both checks (failures throw and record nothing).
+const lastHealthyCheckAt = new WeakMap();
+
+/**
+ * Same checks, reusing a pass from the last interval on this connection.
+ *
+ * Runtime readiness is asserted on nearly every IPC call (db-read, the 2 s
+ * pull poll, outbox diagnostics, every context check inside a sync). Running
+ * the full integrity_check + foreign_key_check each time scanned the whole
+ * file (~145 ms on a 28 MB profile, ~650 ms cold) on the main process several
+ * times a second, which froze the app. This applies the policy connection
+ * reuse already follows: opening and migrating always check in full, and a
+ * reused connection is re-checked at most once per interval.
+ *
+ * @param {Database} db
+ * @returns {{ integrityCheck: 'ok', foreignKeyCheck: Array<object> }}
+ */
+function runRecentDatabaseIntegrityChecks(db, intervalMs = REUSE_HEALTH_CHECK_INTERVAL_MS, now = Date.now) {
+  const checkedAt = lastHealthyCheckAt.get(db);
+  if (checkedAt !== undefined && now() - checkedAt < intervalMs) {
+    return { integrityCheck: 'ok', foreignKeyCheck: [] };
+  }
+  return runDatabaseIntegrityChecks(db);
 }
 
 /**
@@ -251,6 +278,7 @@ module.exports = {
   runIntegrityCheck,
   runForeignKeyCheck,
   runDatabaseIntegrityChecks,
+  runRecentDatabaseIntegrityChecks,
   configurePragmas,
   closeCompanyDatabase,
   closeAllCompanyDatabases,

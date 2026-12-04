@@ -57,7 +57,7 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
 
     for (const m of models) {
       const earn = wSummary.earningsByModel[m.id] || 0;
-      const unknownModelAmount = m.operations.some((op) => display.unknown.has(display.key(m.id, wSummary.workerId, op.name)));
+      const unknownModelAmount = m.operations.some((op) => display.isUnknownCell(m.id, wSummary.workerId, op.name));
       row.push(workerReady && !unknownModelAmount ? (earn > 0 ? earn : '') : 'Noma’lum');
     }
 
@@ -79,7 +79,7 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
 
   for (const m of models) {
     const unknownModelAmount = workers.some((worker) => m.operations.some((op) =>
-      display.unknown.has(display.key(m.id, worker.id, op.name))));
+      display.isUnknownCell(m.id, worker.id, op.name)));
     uTotalRow.push(display.reportReady && !unknownModelAmount ? (payroll.modelTotals[m.id] || 0) : 'Noma’lum');
   }
   umumiyData.push(uTotalRow);
@@ -135,11 +135,11 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
       const workerQtyMap = (model.hisobQuantities && model.hisobQuantities[worker.id]) || {};
 
       for (const op of model.operations) {
-        const valuedQty = display.cellQuantities[display.key(model.id, worker.id, op.name)];
+        const valuedQty = display.cellQuantity(model.id, worker.id, op.name);
         const qty = valuedQty === null || valuedQty === undefined
           ? (display.ready ? 0 : (workerQtyMap[op.name] || 0))
           : valuedQty;
-        const amount = display.cellAmounts[display.key(model.id, worker.id, op.name)];
+        const amount = display.cellAmount(model.id, worker.id, op.name);
         row.push(amount === null || amount === undefined ? (qty > 0 ? 'Noma’lum' : '') : (amount > 0 ? amount : ''), qty > 0 ? qty : '');
       }
 
@@ -153,7 +153,7 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
     for (const op of model.operations) {
       const opTot = modelTotals.operations[op.name];
       const amount = opTot?.totalAmount || 0;
-      const hasUnknown = workers.some((worker) => display.unknown.has(display.key(model.id, worker.id, op.name)));
+      const hasUnknown = workers.some((worker) => display.isUnknownCell(model.id, worker.id, op.name));
       totalRow.push(!display.ready || hasUnknown ? 'Noma’lum' : amount, opTot?.totalQuantity || 0);
     }
     totalRow.push(display.ready ? modelTotals.grandTotalAmount : 'Noma’lum');

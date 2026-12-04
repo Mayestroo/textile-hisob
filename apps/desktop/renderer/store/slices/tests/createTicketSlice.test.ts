@@ -148,7 +148,7 @@ describe(' ticket command routing', () => {
     expect(command.operationId).toMatch(/^[0-9a-f-]{36}$/i);
     expect(command.ticketId).toMatch(/^[0-9a-f-]{36}$/i);
     expect(new Set([command.commandId, command.operationId, command.ticketId]).size).toBe(3);
-    expect(dbRead).toHaveBeenCalledWith('company-a');
+    expect(dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(state().submittedTickets[0].id).toBe('44444444-4444-4444-8444-444444444444');
     expect(state().models[0].hisobQuantities).toEqual({ '1': { Sew: 5 } });
     expect(state().addNotification).toHaveBeenCalledWith('info', 'Sinxronlash navbatda', expect.stringContaining('VPS tasdig‘i kutilmoqda'));
@@ -294,7 +294,7 @@ describe(' ticket command routing', () => {
       payload: { ticketId: 'ticket-a', entries: [expect.objectContaining({ opName: 'Sew', workerId: 2 })] },
       localArchive: { entries: [expect.objectContaining({ opName: 'Sew', workerId: 1 })] }
     }));
-    expect(dbRead).toHaveBeenCalledWith('company-a');
+    expect(dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(WorkbookCommand.mock.calls[0][0].payload.entries[0]).toMatchObject({ entryId: 'original-sew', rateSnapshot: 5 });
   });
 

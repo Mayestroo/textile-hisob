@@ -5,7 +5,7 @@ import { STANDARD_OPERATIONS } from '../../constants/operationConstants';
 import { DEFAULT_BATCH_SIZES } from '../../constants/batchConstants';
 import { triggerDebouncedSave } from '../helpers/debounceSave';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
-import { createWorkbookCommand, hasFocusedEditableControl, localCommitSyncNotice, preserveWorkbookProjectionDrafts, requestReconnect, reloadWorkbookProjection, submitWorkbookCommand } from '../businessMutations';
+import { createWorkbookCommand, hasFocusedEditableControl, localCommitSyncNotice, preserveWorkbookProjectionDrafts, reloadWorkbookProjection, schedulePostWriteRefresh, submitWorkbookCommand } from '../businessMutations';
 import { formatDateIso } from '../../utils/formatters';
 
 async function tryModelMutation(
@@ -133,7 +133,7 @@ async function tryHisobAdjustment(
       workers: [], accountingStatus: 'UNAVAILABLE', accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN' } });
     state.addNotification('warning', '_PROJECTION_RELOAD_PENDING', 'The quantity change is saved locally and will appear after the next reload.');
   }
-  requestReconnect(eAPI, companyId);
+  schedulePostWriteRefresh(eAPI, companyId, get, set);
   return { handled: true, success: true };
 }
 

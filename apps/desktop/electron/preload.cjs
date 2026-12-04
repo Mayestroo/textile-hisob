@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getRuntimeMode: () => ipcRenderer.invoke('get-runtime-mode'),
-  dbRead: (companyId) => ipcRenderer.invoke('db-read', companyId),
+  dbRead: (companyId, options) => ipcRenderer.invoke('db-read', companyId, options),
   PayrollRead: (companyId, periodId) => ipcRenderer.invoke('payroll-read', companyId, periodId),
   AdjustmentSources: (companyId, modelId, workerId, opName) => ipcRenderer.invoke('adjustment-sources', companyId, modelId, workerId, opName),
   dbWrite: (data, options) => ipcRenderer.invoke('db-write', data, options),
@@ -55,7 +55,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   SyncBootstrap: (companyId) => ipcRenderer.invoke('sync-bootstrap', companyId),
   SyncDispatch: (companyId) => ipcRenderer.invoke('sync-dispatch', companyId),
   SyncPull: (companyId) => ipcRenderer.invoke('sync-pull', companyId),
-  SyncReconnect: (companyId) => ipcRenderer.invoke('sync-reconnect', companyId),
+  SyncReconnect: (companyId, options) => ipcRenderer.invoke('sync-reconnect', companyId, options),
   PeriodArchiveRead: (args) => ipcRenderer.invoke('period-archive-read', args),
   PattaJournalRead: (args) => ipcRenderer.invoke('patta-journal-read', args),
   OperatorLogin: (companyId, operatorId, password) => ipcRenderer.invoke('operator-login', { companyId, operatorId, password }),
