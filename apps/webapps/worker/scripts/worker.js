@@ -85,7 +85,10 @@
 
     function fetchWorkerApi(path) {
       return fetch(workerApiUrl(path), {
-        headers: { 'x-worker-auth-token': workerAuthToken || '' },
+        headers: {
+          'x-worker-auth-token': workerAuthToken || '',
+          'x-telegram-init-data': tg?.initData || ''
+        },
         cache: 'no-store',
         referrerPolicy: 'no-referrer'
       });
@@ -190,8 +193,9 @@
 
         hideWorkerBindScreen();
 
+        const hasTokenOrInitData = /^[a-f0-9]{64}$/.test(workerAuthToken || '') || Boolean(tg?.initData);
         if (!currentTgId || !companyId || !/^\d+$/.test(targetWorkerId || '') || !/^\d{1,24}$/.test(currentTgId)
-          || !/^\d+$/.test(expiresAt || '') || !/^[a-f0-9]{64}$/.test(workerAuthToken || '')) {
+          || (!hasTokenOrInitData) || (workerAuthToken && !/^\d+$/.test(expiresAt || ''))) {
           renderError("Xavfsizlik cheklovi: Ushbu sahifaga faqat rasmiy Telegram botdagi tugma orqali kirish mumkin.");
           return;
         }
@@ -204,6 +208,10 @@
         const profileResponse = await fetchWorkerApi('/api/worker/profile');
         const profileResult = await profileResponse.json();
         if (!profileResponse.ok || !profileResult?.success || !profileResult.profile) {
+          if (profileResponse.status === 401 || profileResponse.status === 403) {
+            state.authExpired = true;
+            stopWorkerAutoRefresh();
+          }
           renderError("Shaxsiy ma'lumotlarni yuklab bo'lmadi. Bot orqali qayta kiring.");
           return;
         }
@@ -219,6 +227,8 @@
           return;
         }
 
+        state.authExpired = false;
+        if (!workerAutoRefreshTimer) startWorkerAutoRefresh();
         state.workerId = Number(profile.worker_id);
         state.companyId = profile.company_id;
         state.worker = { id: profile.worker_id, name: profile.worker_name };
@@ -923,23 +933,29 @@
 
     // Auto-refresh: Automatically update worked amounts in real-time
     let workerAutoRefreshTimer = null;
+    function stopWorkerAutoRefresh() {
+      if (workerAutoRefreshTimer) {
+        clearInterval(workerAutoRefreshTimer);
+        workerAutoRefreshTimer = null;
+      }
+    }
     function startWorkerAutoRefresh() {
       if (workerAutoRefreshTimer) clearInterval(workerAutoRefreshTimer);
       workerAutoRefreshTimer = setInterval(() => {
-        if (document.visibilityState !== 'hidden' && !state.isLoading && state.workerId) {
+        if (document.visibilityState !== 'hidden' && !state.isLoading && state.workerId && !state.authExpired) {
           loadWorkerData({ silent: true });
         }
       }, 10000);
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && !state.isLoading && state.workerId) {
+      if (document.visibilityState === 'visible' && !state.isLoading && state.workerId && !state.authExpired) {
         loadWorkerData({ silent: true });
       }
     });
 
     window.addEventListener('focus', () => {
-      if (!state.isLoading && state.workerId) {
+      if (!state.isLoading && state.workerId && !state.authExpired) {
         loadWorkerData({ silent: true });
       }
     });

@@ -113,6 +113,7 @@ services:
       NOVDA_WORKER_BOT_HEALTH_URL: http://novda-worker-bot:8081/health
       NOVDA_WORKER_API_TOKEN_FILE: /run/secrets/worker-api-token
       WORKER_AUTH_HMAC_SECRET_FILE: /run/secrets/worker-auth-hmac-secret
+      WORKER_BOT_TOKEN_FILE: /run/secrets/worker-bot-token
       LOG_LEVEL: info
     depends_on:
       novda-postgres:
@@ -151,6 +152,7 @@ services:
       - admin-webapp-session-secret
       - worker-api-token
       - worker-auth-hmac-secret
+      - worker-bot-token
 
   novda-admin-bot:
     build:

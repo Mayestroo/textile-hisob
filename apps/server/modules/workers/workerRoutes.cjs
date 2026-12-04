@@ -38,6 +38,41 @@ function verifyWorkerWebToken(params, suppliedToken, secret, nowSeconds = Math.f
   return constantTimeEquals(expected, suppliedToken);
 }
 
+function verifyTelegramWebAppInitData(initData, botToken, expectedTelegramId, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!botToken || typeof initData !== 'string' || !initData.trim()) return false;
+  if (!/^\d{1,24}$/.test(String(expectedTelegramId || ''))) return false;
+  let params;
+  try {
+    params = new URLSearchParams(initData);
+  } catch {
+    return false;
+  }
+  const suppliedHash = params.get('hash');
+  if (typeof suppliedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(suppliedHash)) return false;
+  const authDate = Number(params.get('auth_date'));
+  if (!Number.isSafeInteger(authDate) || authDate > nowSeconds + 60 || nowSeconds - authDate > 24 * 60 * 60) {
+    return false;
+  }
+  const userRaw = params.get('user');
+  if (!userRaw) return false;
+  let userObj;
+  try {
+    userObj = JSON.parse(userRaw);
+  } catch {
+    return false;
+  }
+  if (!userObj || String(userObj.id ?? '') !== String(expectedTelegramId)) return false;
+  const pairs = [];
+  for (const [key, value] of params.entries()) {
+    if (key !== 'hash') pairs.push([key, value]);
+  }
+  pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const dataCheckString = pairs.map(([key, value]) => `${key}=${value}`).join('\n');
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken, 'utf8').digest();
+  const expectedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString, 'utf8').digest('hex');
+  return constantTimeEquals(expectedHash, suppliedHash.toLowerCase());
+}
+
 function queryWorkerInput(query) {
   return {
     companyId: String(query?.companyId || ''),
@@ -51,6 +86,7 @@ function registerWorkerRoutes(app, options = {}) {
   const env = options.env || process.env;
   const workerApiToken = options.workerApiToken ?? readSecret(env, 'NOVDA_WORKER_API_TOKEN');
   const workerHmacSecret = options.workerAuthHmacSecret ?? readSecret(env, 'WORKER_AUTH_HMAC_SECRET');
+  const workerBotToken = options.workerBotToken ?? readSecret(env, 'WORKER_BOT_TOKEN');
   const workerPinRequired = String(env.NOVDA_WORKER_PIN_REQUIRED ?? 'true').toLowerCase() !== 'false';
   const workerWebAppPath = options.workerWebAppPath || path.join(__dirname, '..', '..', '..', 'webapps', 'worker', 'index.html');
   const fontPath = path.join(__dirname, '..', '..', '..', '..', 'packages', 'assets', 'fonts');
@@ -205,13 +241,20 @@ function registerWorkerRoutes(app, options = {}) {
     const suppliedWebToken = typeof request.headers['x-worker-auth-token'] === 'string'
       ? request.headers['x-worker-auth-token']
       : '';
-    if (!workerHmacSecret) {
+    const suppliedInitData = typeof request.headers['x-telegram-init-data'] === 'string'
+      ? request.headers['x-telegram-init-data']
+      : '';
+    if (!workerHmacSecret && !workerBotToken) {
       const error = new Error('WORKER_WEB_AUTH_NOT_CONFIGURED');
       error.code = 'WORKER_WEB_AUTH_NOT_CONFIGURED';
       error.statusCode = 503;
       throw error;
     }
-    if (!verifyWorkerWebToken({ ...request.query, ...input }, suppliedWebToken, workerHmacSecret)) {
+    const validWebToken = workerHmacSecret
+      && verifyWorkerWebToken({ ...request.query, ...input }, suppliedWebToken, workerHmacSecret);
+    const validInitData = workerBotToken
+      && verifyTelegramWebAppInitData(suppliedInitData, workerBotToken, input.telegramId);
+    if (!validWebToken && !validInitData) {
       const error = new Error('WORKER_AUTH_REQUIRED');
       error.code = 'WORKER_AUTH_REQUIRED';
       error.statusCode = 401;
@@ -268,4 +311,4 @@ function registerWorkerRoutes(app, options = {}) {
   });
 }
 
-module.exports = { signableWorkerRequest, verifyWorkerWebToken, registerWorkerRoutes };
+module.exports = { signableWorkerRequest, verifyWorkerWebToken, verifyTelegramWebAppInitData, registerWorkerRoutes };

@@ -188,6 +188,45 @@ class WorkerPrivacyTests(unittest.TestCase):
         self.assertIn("authToken=", webapp_button["web_app"]["url"])
 
 
+class WorkerPollingResilienceTests(unittest.TestCase):
+    def test_single_update_failure_does_not_abort_batch_or_drop_health(self):
+        bot.TELEGRAM_CONNECTED = False
+        bot.CONSECUTIVE_POLL_FAILURES = 0
+        processed = []
+
+        class StopLoop(BaseException):
+            pass
+
+        def fake_telegram_api(method, payload):
+            if method == "getMe":
+                return {"ok": True}
+            if method == "getUpdates":
+                if payload["offset"] == 0:
+                    return {"ok": True, "result": [{"update_id": 10}, {"update_id": 11}]}
+                raise StopLoop()
+            raise AssertionError(method)
+
+        def fake_process_update(upd):
+            processed.append(upd["update_id"])
+            if upd["update_id"] == 10:
+                raise RuntimeError("TELEGRAM_API_REJECTED")
+
+        with patch.object(bot, "telegram_api", side_effect=fake_telegram_api), \
+             patch.object(bot, "process_update", side_effect=fake_process_update):
+            with self.assertRaises(StopLoop):
+                bot.run_polling()
+
+        self.assertEqual(processed, [10, 11])
+        self.assertTrue(bot.TELEGRAM_CONNECTED)
+        self.assertEqual(bot.CONSECUTIVE_POLL_FAILURES, 0)
+
+    def test_safe_error_summary_redacts_bot_token(self):
+        with patch.object(bot, "BOT_TOKEN", "999999:SECRET_TOKEN_ABC"):
+            msg = bot.safe_error_summary("GET https://api.telegram.org/bot999999:SECRET_TOKEN_ABC/getUpdates failed")
+        self.assertNotIn("SECRET_TOKEN_ABC", msg)
+        self.assertIn("<redacted>", msg)
+
+
 def consume_binding_contract():
     """Consume actual Fastify POST responses supplied by the JS regression test."""
     responses = json.load(sys.stdin)
