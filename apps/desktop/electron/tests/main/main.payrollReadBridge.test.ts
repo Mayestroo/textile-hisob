@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 describe('payroll valuation on the existing workbook read bridge', () => {
   it('reads the explicit company and projection period inside db-read and attaches the optional result', () => {
-    const source = readFileSync(new URL('../../main.cjs', import.meta.url), 'utf8');
+    // Normalized so the check holds on a CRLF checkout (e.g. Windows with core.autocrlf).
+    const source = readFileSync(new URL('../../main.cjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const start = source.indexOf("ipcMain.handle('db-read'");
     const end = source.indexOf("ipcMain.handle('adjustment-sources'", start);
     const handler = source.slice(start, end);
