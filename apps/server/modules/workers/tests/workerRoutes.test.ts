@@ -83,3 +83,58 @@ it('requires an explicit company scope for worker enrollment checks', async () =
     await app.close();
   }
 });
+
+it('authenticates and returns party/patta/size/color details for a clicked operation', async () => {
+  const client = {
+    query: async (sql: string) => {
+      if (sql.includes('FROM worker_telegram_bindings b')) return { rows: [{ worker_id: 7, company_id: 'tenant', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+      if (sql.includes('FROM periods')) return { rows: [{ id: 'P', name: 'Open', is_closed: 0 }] };
+      if (sql.includes('FROM ticket_entries e')) {
+        return {
+          rows: [{
+            ticket_id: 't-77',
+            model_id: 'lasina',
+            model_name: 'КИК-QAXVA',
+            party_number: '52',
+            patta_number: 8,
+            size: 'XL',
+            color: 'QAXVA',
+            konveyer: '',
+            ticket_qty: '24',
+            submitted_at: '2026-12-04T09:00:00Z',
+            qty: '24'
+          }]
+        };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const app = Fastify();
+  registerWorkerRoutes(app, { pool: { connect: async () => client }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
+  try {
+    const base = '/api/worker/operation-details?companyId=tenant&workerId=7&telegramId=123&modelId=lasina&opName=Rashma&periodId=P';
+    expect((await app.inject({ method: 'GET', url: base })).statusCode).toBe(401);
+    const headers = { 'x-novda-worker-token': 'fixture-token' };
+    const ok = await app.inject({ method: 'GET', url: base, headers });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({
+      success: true,
+      workerId: 7,
+      periodId: 'P',
+      modelId: 'lasina',
+      opName: 'Rashma',
+      totalQty: 24,
+      items: [{ partyNumber: '52', pattaNumber: 8, size: 'XL', color: 'QAXVA', qty: 24 }]
+    });
+    const bad = await app.inject({
+      method: 'GET',
+      url: '/api/worker/operation-details?companyId=tenant&workerId=7&telegramId=123&modelId=&opName=Rashma',
+      headers
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('INVALID_MODEL_ID');
+  } finally {
+    await app.close();
+  }
+});

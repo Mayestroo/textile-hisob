@@ -281,5 +281,22 @@
       <span class="nav-label">Profil</span>
     </a>
   </nav>
+  <div id="opDetailModal" class="op-detail-backdrop" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="opDetailTitle">
+    <div class="op-detail-sheet">
+      <div class="op-detail-handle" aria-hidden="true"></div>
+      <div class="op-detail-header">
+        <div class="op-detail-heading">
+          <div class="op-detail-title" id="opDetailTitle">Operatsiya tafsiloti</div>
+          <div class="op-detail-subtitle" id="opDetailSubtitle">—</div>
+        </div>
+        <button type="button" class="op-detail-close" id="opDetailCloseBtn" aria-label="Yopish">&times;</button>
+      </div>
+      <div class="op-detail-summary" id="opDetailSummary"></div>
+      <div class="op-detail-filter-wrap" id="opDetailFilterWrap" hidden>
+        <input type="search" id="opDetailFilterInput" class="op-detail-filter-input" placeholder="Partiya, patta, razmer yoki rang..." aria-label="Partiya, patta, razmer yoki rang bo'yicha qidirish" />
+      </div>
+      <div class="op-detail-body" id="opDetailBody"></div>
+    </div>
+  </div>
 </body>
 </html>

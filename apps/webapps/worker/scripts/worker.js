@@ -97,6 +97,9 @@
       worker: null,
       models: [],
       currentPeriod: null,
+      opDetailsCache: {},
+      activeOpDetailKey: null,
+      selectedOpDetail: null,
       submittedTickets: [],
       ticketQuery: readWorkerTicketSearch(),
       calculations: {
@@ -221,6 +224,7 @@
         state.worker = { id: profile.worker_id, name: profile.worker_name };
         state.models = Object.values(profile.models_breakdown || {});
         state.currentPeriod = profile.period ? {
+          id: profile.period.periodId || profile.periodId || null,
           name: profile.period_name,
           isClosed: Boolean(profile.period.isClosed)
         } : { name: profile.period_name, isClosed: false };
@@ -243,6 +247,7 @@
         // Render UI
         renderHeader();
         renderHero();
+        state.opDetailsCache = {};
         renderOperations();
         const status = document.getElementById('workerDataStatus');
         if (status) status.textContent = `Serverdan yangilandi: ${new Date().toLocaleTimeString('uz-UZ')}`;
@@ -380,14 +385,17 @@
           const amountStr = op.amount == null ? 'Summa noma’lum' : `${formatNumber(op.amount)} so'm`;
           const subStr = `${escapeHtml(m.name)}${isUnknownRate ? ' · Narx noma’lum' : (op.rate != null ? ` · ${formatNumber(op.rate)} so'm / dona` : '')}`;
           html += `
-            <div class="op-item-row">
+            <div class="op-item-row op-item-btn" role="button" tabindex="0" data-model-id="${escapeHtml(mId)}" data-op-name="${escapeHtml(op.name)}">
               <div class="op-item-info">
                 <div class="op-item-title">${escapeHtml(op.name)}</div>
                 <div class="op-item-sub">${subStr}</div>
               </div>
+              <div class="op-item-right">
               <div class="op-item-meta">
                 <div class="op-item-amount">${amountStr}</div>
                 <div class="op-item-qty">${formatNumber(op.qty)} dona</div>
+              </div>
+              <span class="op-item-chevron" aria-hidden="true">›</span>
               </div>
             </div>
           `;
@@ -465,6 +473,10 @@
       function renderError(msg) {
         state.worker = null;
         state.currentPeriod = null;
+        state.opDetailsCache = {};
+        state.activeOpDetailKey = null;
+        state.selectedOpDetail = null;
+        closeOperationDetails();
         state.submittedTickets = [];
         state.calculations = { modelsBreakdown: {} };
         for (const id of ['workerNameHeader', 'periodNameText', 'aboutWorkerId', 'aboutWorkerName', 'aboutCompanyId',
@@ -488,6 +500,172 @@
       }
 
     // Event Listeners
+    function formatOpDetailDate(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return String(value);
+      return d.toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function closeOperationDetails() {
+      state.activeOpDetailKey = null;
+      const modal = document.getElementById('opDetailModal');
+      if (modal) {
+        modal.hidden = true;
+        modal.setAttribute('aria-hidden', 'true');
+      }
+    }
+
+    function renderOperationDetailItems() {
+      const bodyEl = document.getElementById('opDetailBody');
+      const filterInput = document.getElementById('opDetailFilterInput');
+      const detail = state.selectedOpDetail;
+      if (!bodyEl || !detail) return;
+      const query = (filterInput?.value || '').trim().toLowerCase();
+      const items = Array.isArray(detail.items) ? detail.items : [];
+      const filtered = items.filter((item) => !query || [
+        item.partyNumber, item.pattaNumber, item.size, item.color, item.konveyer, formatOpDetailDate(item.submittedAt)
+      ].some((v) => String(v ?? '').toLowerCase().includes(query)));
+
+      let html = '';
+      const diffQty = detail.expectedQty != null && Number.isFinite(detail.expectedQty)
+        ? detail.expectedQty - (Number(detail.totalQty) || 0)
+        : 0;
+      if (Math.abs(diffQty) > 0.0001) {
+        html += `<div class="op-detail-note">Qo‘shimcha tuzatish hisobiga farq: ${diffQty > 0 ? '+' : ''}${formatNumber(diffQty)} dona</div>`;
+      }
+      if (!filtered.length) {
+        html += `<div class="empty-state">${items.length ? 'Qidiruv bo‘yicha natija topilmadi.' : 'Ushbu operatsiya bo‘yicha patta topilmadi.'}</div>`;
+        bodyEl.innerHTML = html;
+        return;
+      }
+      for (const item of filtered) {
+        const pattaLabel = item.pattaNumber != null && item.pattaNumber !== '' ? `#${escapeHtml(item.pattaNumber)}` : '—';
+        const dateStr = formatOpDetailDate(item.submittedAt);
+        html += `
+          <div class="op-detail-item">
+            <div class="op-detail-item-top">
+              <div class="op-detail-party">Partiya: ${escapeHtml(item.partyNumber || '-')} &bull; Patta ${pattaLabel}</div>
+              <div class="op-detail-qty">${formatNumber(item.qty)} dona</div>
+            </div>
+            <div class="op-detail-tags">
+              <span class="op-detail-tag">Razmer: <strong>${escapeHtml(item.size || '-')}</strong></span>
+              <span class="op-detail-tag">Rang: <strong>${escapeHtml(item.color || '-')}</strong></span>
+              ${item.konveyer ? `<span class="op-detail-tag">Konveyer: <strong>${escapeHtml(item.konveyer)}</strong></span>` : ''}
+            </div>
+            ${dateStr ? `<div class="op-detail-date">Topshirilgan: ${escapeHtml(dateStr)}</div>` : ''}
+          </div>
+        `;
+      }
+      bodyEl.innerHTML = html;
+    }
+
+    function populateOperationDetailView(detail, opInfo, modelInfo) {
+      const summaryEl = document.getElementById('opDetailSummary');
+      const filterWrapEl = document.getElementById('opDetailFilterWrap');
+      const qtyTotal = opInfo?.qty ?? detail.totalQty ?? 0;
+      const itemsCount = Array.isArray(detail.items) ? detail.items.length : 0;
+      if (summaryEl) {
+        const stats = [
+          `<span class="op-detail-stat op-detail-stat--accent">Jami: ${formatNumber(qtyTotal)} dona</span>`,
+          `<span class="op-detail-stat">Pattalar: ${formatNumber(itemsCount)} ta</span>`
+        ];
+        if (opInfo?.rate != null) stats.push(`<span class="op-detail-stat">Narx: ${formatNumber(opInfo.rate)} so'm</span>`);
+        if (opInfo?.amount != null) stats.push(`<span class="op-detail-stat">Summa: ${formatNumber(opInfo.amount)} so'm</span>`);
+        summaryEl.innerHTML = stats.join('');
+      }
+      if (filterWrapEl) filterWrapEl.hidden = itemsCount < 2;
+      state.selectedOpDetail = { ...detail, expectedQty: opInfo?.qty ?? null, modelName: modelInfo?.name || detail.modelName };
+      renderOperationDetailItems();
+    }
+
+    async function openOperationDetails(modelId, opName) {
+      if (!modelId || !opName || !state.workerId) return;
+      triggerHaptic('light');
+      const modal = document.getElementById('opDetailModal');
+      const titleEl = document.getElementById('opDetailTitle');
+      const subtitleEl = document.getElementById('opDetailSubtitle');
+      const summaryEl = document.getElementById('opDetailSummary');
+      const filterWrapEl = document.getElementById('opDetailFilterWrap');
+      const filterInput = document.getElementById('opDetailFilterInput');
+      const bodyEl = document.getElementById('opDetailBody');
+
+      const modelInfo = state.calculations.modelsBreakdown?.[modelId];
+      const opInfo = modelInfo?.operations?.find((o) => o.name === opName) || null;
+      const periodId = state.currentPeriod?.id || null;
+      const cacheKey = `${periodId || 'active'}::${modelId}::${opName}`;
+      state.activeOpDetailKey = cacheKey;
+
+      if (titleEl) titleEl.textContent = opName;
+      if (subtitleEl) subtitleEl.textContent = modelInfo?.name || modelId;
+      if (filterInput) filterInput.value = '';
+      if (modal) {
+        modal.hidden = false;
+        modal.setAttribute('aria-hidden', 'false');
+      }
+
+      if (state.opDetailsCache[cacheKey]) {
+        populateOperationDetailView(state.opDetailsCache[cacheKey], opInfo, modelInfo);
+        return;
+      }
+
+      if (summaryEl) {
+        summaryEl.innerHTML = opInfo
+          ? `<span class="op-detail-stat op-detail-stat--accent">Jami: ${formatNumber(opInfo.qty)} dona</span>`
+          : '';
+      }
+      if (filterWrapEl) filterWrapEl.hidden = true;
+      if (bodyEl) {
+        bodyEl.innerHTML = '<div class="loading-wrap" style="padding: 28px 16px;"><div class="spinner"></div><div style="font-size:13px;color:var(--text-secondary);">Partiya va pattalar yuklanmoqda...</div></div>';
+      }
+
+      try {
+        const query = new URLSearchParams({ modelId, opName });
+        if (periodId) query.set('periodId', periodId);
+        const res = await fetchWorkerApi(`/api/worker/operation-details?${query.toString()}`);
+        const data = await res.json();
+        if (state.activeOpDetailKey !== cacheKey) return;
+        if (!res.ok || !data?.success || !Array.isArray(data.items)
+          || (data.workerId != null && Number(data.workerId) !== state.workerId)) {
+          throw new Error('OPERATION_DETAILS_UNAVAILABLE');
+        }
+        state.opDetailsCache[cacheKey] = data;
+        populateOperationDetailView(data, opInfo, modelInfo);
+      } catch (err) {
+        if (state.activeOpDetailKey !== cacheKey) return;
+        if (bodyEl) {
+          bodyEl.innerHTML = '<div class="empty-state">Operatsiya tafsilotlarini yuklashda xatolik yuz berdi.</div>';
+        }
+      }
+    }
+
+    function bindOperationRowClicks(container) {
+      const triggerFromEvent = (event) => {
+        const row = event.target?.closest?.('.op-item-row[data-model-id][data-op-name]');
+        if (!row) return;
+        openOperationDetails(row.getAttribute('data-model-id'), row.getAttribute('data-op-name'));
+      };
+      container?.addEventListener('click', triggerFromEvent);
+      container?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          const row = event.target?.closest?.('.op-item-row[data-model-id][data-op-name]');
+          if (!row) return;
+          event.preventDefault();
+          openOperationDetails(row.getAttribute('data-model-id'), row.getAttribute('data-op-name'));
+        }
+      });
+    }
+
+    bindOperationRowClicks(document.getElementById('modelsBreakdownList'));
+    bindOperationRowClicks(document.getElementById('opsFullList'));
+    document.getElementById('opDetailCloseBtn')?.addEventListener('click', closeOperationDetails);
+    document.getElementById('opDetailFilterInput')?.addEventListener('input', renderOperationDetailItems);
+    document.getElementById('opDetailModal')?.addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeOperationDetails();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeOperationDetails();
+    });
     document.getElementById('refreshBtn')?.addEventListener('click', () => {
       triggerHaptic('medium');
       loadWorkerData();

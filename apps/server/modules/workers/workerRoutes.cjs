@@ -246,6 +246,19 @@ function registerWorkerRoutes(app, options = {}) {
     } catch (error) { return sendWorkerError(reply, error); }
   });
 
+  app.get('/api/worker/operation-details', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const details = await workerService.getWorkerOperationDetails(pool, {
+        ...input,
+        modelId: request.query?.modelId,
+        opName: request.query?.opName,
+        periodId: request.query?.periodId
+      });
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...details });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
   app.get('/api/worker/tickets', async (request, reply) => {
     try {
       const input = await authorizeWorkerRead(request);

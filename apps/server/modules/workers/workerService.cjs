@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const { assertCompanyAccess, resolveAdminAccess } = require('../admin/adminAccess.cjs');
-const { loadPayroll } = require('./payrollValuation.cjs');
+const { loadPayroll, validatePeriodId } = require('./payrollValuation.cjs');
 
 const PIN_WINDOW_MS = 10 * 60 * 1000;
 const PIN_ATTEMPT_LIMIT = 5;
@@ -313,6 +313,91 @@ async function getWorkerTickets(pool, input, limit = 8) {
   }
 }
 
+async function getWorkerOperationDetails(pool, input) {
+  const params = normalizeWorkerParams(input);
+  const modelId = String(input?.modelId || '').trim();
+  const opName = String(input?.opName || '').trim();
+  if (!modelId || modelId.length > 128) throw workerError('INVALID_MODEL_ID', 400);
+  if (!opName || opName.length > 256) throw workerError('INVALID_OP_NAME', 400);
+  const periodId = validatePeriodId(input?.periodId);
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    const periodResult = await client.query(
+      `SELECT id, name, is_closed FROM periods
+       WHERE company_id = $1 AND (($2::VARCHAR IS NOT NULL AND id = $2) OR ($2::VARCHAR IS NULL AND is_closed = 0))
+       ORDER BY start_date DESC NULLS LAST, id DESC LIMIT 1`,
+      [params.companyId, periodId]
+    );
+    const period = periodResult.rows[0] || null;
+    if (periodId && !period) throw workerError('PERIOD_NOT_FOUND', 404);
+    if (!period) {
+      return {
+        workerId: worker.worker_id,
+        periodId: null,
+        modelId,
+        modelName: null,
+        opName,
+        totalQty: 0,
+        items: []
+      };
+    }
+    const result = await client.query(
+      `SELECT t.id AS ticket_id,
+              t.model_id,
+              m.name AS model_name,
+              COALESCE(NULLIF(BTRIM(t.party_number), ''), NULLIF(BTRIM(p.party_number), ''), '') AS party_number,
+              t.patta_number,
+              COALESCE(NULLIF(BTRIM(t.size), ''), '') AS size,
+              COALESCE(NULLIF(BTRIM(t.color), ''), NULLIF(BTRIM(p.color), ''), '') AS color,
+              COALESCE(NULLIF(BTRIM(t.konveyer), ''), '') AS konveyer,
+              t.qty::TEXT AS ticket_qty,
+              t.submitted_at,
+              SUM(e.qty)::TEXT AS qty
+       FROM ticket_entries e
+       JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
+       LEFT JOIN parties p ON p.company_id = t.company_id AND p.id = t.party_record_id
+       LEFT JOIN models m ON m.company_id = t.company_id AND m.id = t.model_id
+       WHERE e.company_id = $1
+         AND e.worker_id = $2
+         AND t.status = 'CONFIRMED'
+         AND (t.period_id = $3 OR t.period_id IS NULL)
+         AND t.model_id = $4
+         AND e.op_name = $5
+       GROUP BY t.id, t.model_id, m.name, t.party_number, p.party_number, t.patta_number, t.size, t.color, p.color, t.konveyer, t.qty, t.submitted_at
+       ORDER BY t.submitted_at DESC, t.patta_number DESC, t.id DESC`,
+      [params.companyId, worker.worker_id, period.id, modelId, opName]
+    );
+    let totalQty = 0;
+    const items = result.rows.map((row) => {
+      const qtyNum = Number(row.qty) || 0;
+      totalQty += qtyNum;
+      return {
+        ticketId: row.ticket_id,
+        partyNumber: row.party_number || '-',
+        pattaNumber: row.patta_number,
+        size: row.size || '-',
+        color: row.color || '-',
+        konveyer: row.konveyer || '',
+        ticketQty: row.ticket_qty != null ? Number(row.ticket_qty) : null,
+        qty: qtyNum,
+        submittedAt: row.submitted_at
+      };
+    });
+    return {
+      workerId: worker.worker_id,
+      periodId: period.id,
+      modelId,
+      modelName: result.rows[0]?.model_name || modelId,
+      opName,
+      totalQty,
+      items
+    };
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   PIN_ATTEMPT_LIMIT,
   PIN_WINDOW_MS,
@@ -326,5 +411,6 @@ module.exports = {
   verifyWorkerPin,
   hashWorkerPin,
   getWorkerProfile,
+  getWorkerOperationDetails,
   getWorkerTickets
 };
