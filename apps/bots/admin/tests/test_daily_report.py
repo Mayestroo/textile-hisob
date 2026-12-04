@@ -304,3 +304,41 @@ def test_handle_admin_command_hisobot(mock_api):
     response_bugun = admin_bot.handle_admin_command("274466315", "/bugun", access=access)
     assert response_bugun is not None
     assert "Kunlik ishlab chiqarish hisoboti" in response_bugun
+
+
+def test_parse_report_date_accepts_keywords_and_formats():
+    today = datetime(2026, 12, 4, 10, 0, tzinfo=TASHKENT_TZ)
+    assert admin_bot.parse_report_date("/hisobot", [], today) == "2026-12-04"
+    assert admin_bot.parse_report_date("/kecha", [], today) == "2026-12-03"
+    assert admin_bot.parse_report_date("/hisobot", ["kecha"], today) == "2026-12-03"
+    assert admin_bot.parse_report_date("/hisobot", ["01.12"], today) == "2026-12-01"
+    assert admin_bot.parse_report_date("/hisobot", ["30.11.2026"], today) == "2026-11-30"
+    assert admin_bot.parse_report_date("/hisobot", ["2026-11-15"], today) == "2026-11-15"
+    assert admin_bot.parse_report_date("/hisobot", ["2026-12-05"], today) is None
+    assert admin_bot.parse_report_date("/hisobot", ["ertaga"], today) is None
+
+
+@patch("admin_bot.api_request")
+def test_hisobot_covers_every_assigned_company(mock_api):
+    def fake(method, route, payload=None):
+        company = route.split("companyId=")[1]
+        return {"reports": [{"companyId": company, "companyName": company.upper(),
+                             "cutProduction": {"totalQty": 1}, "enteredProduction": {"totalQty": 2}}]}
+    mock_api.side_effect = fake
+    response = admin_bot.handle_admin_command("274466315", "/hisobot", access={"companyIds": ["a", "b"]})
+    assert "🏢 <b>Kompaniya:</b> A" in response
+    assert "🏢 <b>Kompaniya:</b> B" in response
+    assert len(mock_api.call_args_list) == 2
+
+
+@patch("admin_bot.api_request")
+def test_hisobot_rejects_invalid_date_without_api_call(mock_api):
+    response = admin_bot.handle_admin_command("274466315", "/hisobot ertaga", access={"companyIds": ["a"]})
+    assert "Sana noto'g'ri" in response
+    mock_api.assert_not_called()
+
+
+def test_start_message_is_latin_uzbek():
+    response = admin_bot.handle_admin_command("274466315", "/start", access={"companyIds": ["a"]})
+    assert "WebApp" in response
+    assert not any("Ѐ" <= char <= "ӿ" for char in response)

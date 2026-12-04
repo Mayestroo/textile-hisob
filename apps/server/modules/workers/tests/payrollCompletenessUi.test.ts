@@ -60,8 +60,9 @@ describe('offline payroll consumers', () => {
       selectedPeriod: () => null, getCompanyModelsSummary: () => ({ totalPieces: 0 }),
       setText: (id: string, text: string) => { byId(id).textContent = text; }, number: String, coMoney: String };
     vm.runInNewContext(`${helpers}\n${render}\nrenderCompanyHome({accountingStatus:${JSON.stringify(status || 'UNAVAILABLE')},period:{name:'September'}})`, context);
-    expect(byId('companyWorkerCount').textContent.includes('Hisob to‘liq emas')).toBe(Boolean(expected));
-    if (expected) expect(byId('companyWorkerCount').textContent).toContain('yakuniy oylik emas');
+    expect(byId('companyAccountingNotice').textContent.includes('Hisob to‘liq emas')).toBe(Boolean(expected));
+    expect(byId('companyAccountingNotice').hidden).toBe(!expected);
+    if (expected) expect(byId('companyAccountingNotice').textContent).toContain('yakuniy oylik emas');
     expect(byId('companyNet').textContent).toContain('-2');
   });
 });

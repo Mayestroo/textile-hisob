@@ -32,6 +32,7 @@ LAST_TELEGRAM_SUCCESS = 0.0
 CONFIGURATION_READY = False
 TELEGRAM_CONNECTED = False
 ADMIN_WEBAPP_READY = False
+ADMIN_COMMANDS_READY = False
 ADMIN_WEBAPP_AUTH_MAX_AGE_SECONDS = 5 * 60
 ADMIN_WEBAPP_FUTURE_SKEW_SECONDS = 60
 ADMIN_WEBAPP_SESSION_SECONDS = 15 * 60
@@ -312,7 +313,6 @@ def send_daily_production_reports(target_date=None, target_company_id=None, targ
         reports = [response.get("report")]
 
     sent_count = 0
-    date_display = datetime.now(TASHKENT_TZ).strftime("%d.%m.%Y") if not target_date else target_date
     keyboard = admin_webapp_keyboard()
 
     for report in reports:
@@ -322,7 +322,7 @@ def send_daily_production_reports(target_date=None, target_company_id=None, targ
         else:
             target_ids = set(admin_ids)
 
-        msg_text = format_daily_report_message(report, date_display)
+        msg_text = format_daily_report_message(report, date_query)
         for admin_id in target_ids:
             try:
                 send_message(admin_id, msg_text, keyboard)
@@ -353,43 +353,84 @@ def check_and_send_daily_reports(now=None):
     return 0
 
 
+ADMIN_COMMANDS = ("/start", "/help", "/hisobot", "/bugun", "/kecha")
+ADMIN_BOT_COMMAND_MENU = [
+    {"command": "hisobot", "description": "Bugungi ishlab chiqarish hisoboti"},
+    {"command": "kecha", "description": "Kechagi ishlab chiqarish hisoboti"},
+    {"command": "start", "description": "Boshqaruv panelini ochish"},
+]
+
+
+def parse_report_date(command, args, today=None):
+    """Resolve the report date for /hisobot, /bugun and /kecha; None when the argument is invalid."""
+    today_dt = today or datetime.now(TASHKENT_TZ)
+    if command == "/kecha":
+        return (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+    if not args:
+        return today_dt.strftime("%Y-%m-%d")
+    raw = args[0].strip().lower()
+    if raw == "kecha":
+        return (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+    if raw == "bugun":
+        return today_dt.strftime("%Y-%m-%d")
+    if re.fullmatch(r"\d{1,2}\.\d{1,2}", raw):
+        raw = f"{raw}.{today_dt.year}"
+    for pattern in ("%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            parsed = datetime.strptime(raw, pattern)
+        except ValueError:
+            continue
+        if parsed.date() > today_dt.date():
+            return None
+        return parsed.strftime("%Y-%m-%d")
+    return None
+
+
 def handle_admin_command(telegram_id, text, access=None):
     parts = str(text or "").strip().split()
     if not parts:
         return None
     command = parts[0].split("@", 1)[0].lower()
-    if command not in ("/start", "/help", "/hisobot", "/bugun"):
+    if command not in ADMIN_COMMANDS:
         return None
     if access is None:
         access = get_admin_access(telegram_id)
     if not isinstance(access, dict) or not isinstance(access.get("companyIds"), list) or not access["companyIds"]:
         return None
 
-    if command in ("/hisobot", "/bugun"):
-        company_ids = access.get("companyIds") or []
-        today_tashkent = datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")
-        company_id = company_ids[0]
-        route = f"/internal/admin/daily-report?date={today_tashkent}"
-        if company_id:
-            route += f"&companyId={urllib.parse.quote(company_id)}"
+    if command in ("/hisobot", "/bugun", "/kecha"):
+        report_date = parse_report_date(command, parts[1:])
+        if not report_date:
+            return (
+                "Sana noto'g'ri. Masalan:\n"
+                "/hisobot — bugun\n"
+                "/kecha — kecha\n"
+                "/hisobot 01.12 yoki /hisobot 2026-12-01"
+            )
+        reports = []
         try:
-            data = api_request("GET", route)
-            reports = data.get("reports") or []
-            if not reports and data.get("report"):
-                reports = [data.get("report")]
-            if not reports:
-                return "Bugun uchun ishlab chiqarish ma'lumotlari topilmadi."
-            msgs = [format_daily_report_message(r) for r in reports]
-            return "\n\n───────────────\n\n".join(msgs)
+            for company_id in access.get("companyIds") or []:
+                route = f"/internal/admin/daily-report?date={report_date}&companyId={urllib.parse.quote(str(company_id))}"
+                data = api_request("GET", route)
+                company_reports = data.get("reports") or []
+                if not company_reports and data.get("report"):
+                    company_reports = [data.get("report")]
+                reports.extend(company_reports)
         except Exception as error:
             return f"Hisobotni yuklab bo'lmadi: <code>{html.escape(str(error))}</code>"
+        if not reports:
+            return "Bu sana uchun ishlab chiqarish ma'lumotlari topilmadi."
+        return "\n\n───────────────\n\n".join(format_daily_report_message(r, report_date) for r in reports)
 
     return (
-        "✨ <b>Novda Admin WebApp</b>\n\n"
-        "Админ амаллари WebApp панелида бажарилади.\n"
-        "Рухсат доираси: бириктирилган компаниянгиз.\n"
-        "Пастдаги <b>Boshqaruv panelini ochish</b> тугмасини босинг.\n\n"
-        "📊 Kunlik hisobotni ko'rish: /hisobot yoki /bugun"
+        "👋 <b>Novda boshqaruv paneli</b>\n\n"
+        "Ishchilar, avans va jarimalar, model narxlari va davrni yopish — barchasi "
+        "WebApp panelida. Pastdagi <b>📊 Boshqaruv panelini ochish</b> tugmasini bosing.\n\n"
+        "<b>Buyruqlar:</b>\n"
+        "/hisobot — bugungi ishlab chiqarish\n"
+        "/kecha — kechagi ishlab chiqarish\n"
+        "/hisobot 01.12 — tanlangan sana\n\n"
+        "🕟 Kunlik hisobot har kuni 16:30 da avtomatik yuboriladi."
     )
 
 
@@ -442,7 +483,7 @@ def process_update(update):
             or str(chat_id) != str(telegram_id)):
         return
     command = str(text).strip().split(maxsplit=1)[0].split("@", 1)[0].lower()
-    if command not in ("/start", "/help", "/hisobot", "/bugun"):
+    if command not in ADMIN_COMMANDS:
         return
     try:
         access = get_admin_access(telegram_id)
@@ -455,8 +496,7 @@ def process_update(update):
     try:
         response = handle_admin_command(telegram_id, text, access)
         if response:
-            reply_markup = admin_webapp_keyboard() if command in ("/start", "/help") else None
-            send_message(chat_id, response, reply_markup)
+            send_message(chat_id, response, admin_webapp_keyboard())
     except ValueError as error:
         send_message(chat_id, html.escape(str(error)))
     except RuntimeError as error:
@@ -634,6 +674,19 @@ def configure_admin_webapp_menu():
         return False
 
 
+def configure_admin_commands():
+    global ADMIN_COMMANDS_READY
+    try:
+        telegram_request("setMyCommands", {
+            "commands": ADMIN_BOT_COMMAND_MENU,
+            "scope": {"type": "all_private_chats"},
+        })
+        ADMIN_COMMANDS_READY = True
+    except Exception:
+        ADMIN_COMMANDS_READY = False
+    return ADMIN_COMMANDS_READY
+
+
 def run_polling():
     global LAST_TELEGRAM_SUCCESS, TELEGRAM_CONNECTED
     offset = 0
@@ -643,6 +696,8 @@ def run_polling():
             if not TELEGRAM_CONNECTED:
                 telegram_request("getMe", {})
                 TELEGRAM_CONNECTED = True
+            if not ADMIN_COMMANDS_READY:
+                configure_admin_commands()
             if not ADMIN_WEBAPP_READY:
                 configure_admin_webapp_menu()
             result = telegram_request("getUpdates", {"offset": offset, "timeout": 20, "allowed_updates": ["message"]})
