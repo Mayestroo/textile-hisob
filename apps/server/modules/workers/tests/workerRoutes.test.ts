@@ -2,8 +2,19 @@ import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const crypto = require('node:crypto');
 const Fastify = require('fastify');
 const { registerWorkerRoutes } = require('../workerRoutes.cjs');
+
+function signTelegramInitData(botToken: string, telegramId: string, authDate: number) {
+  const userJson = JSON.stringify({ id: Number(telegramId), first_name: 'Worker' });
+  const pairs: [string, string][] = [['auth_date', String(authDate)], ['user', userJson]];
+  pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const dataCheckString = pairs.map(([k, v]) => `${k}=${v}`).join('\n');
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken, 'utf8').digest();
+  const hash = crypto.createHmac('sha256', secretKey).update(dataCheckString, 'utf8').digest('hex');
+  return new URLSearchParams([...pairs, ['hash', hash]]).toString();
+}
 
 it('serves the packaged worker Telegram WebApp from the repository-root asset path', async () => {
   const app = Fastify();
@@ -134,6 +145,46 @@ it('authenticates and returns party/patta/size/color details for a clicked opera
     });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe('INVALID_MODEL_ID');
+  } finally {
+    await app.close();
+  }
+});
+
+it('authenticates via valid Telegram WebApp initData when the URL authToken has expired, rejecting tampered or cross-user initData', async () => {
+  const client = {
+    query: async (sql: string) => {
+      if (sql.includes('FROM worker_telegram_bindings b')) return { rows: [{ worker_id: 7, company_id: 'tenant', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+      if (sql.includes('FROM periods')) return { rows: [{ id: 'P', name: 'Open', start_date: '2026-10-01', is_closed: false }] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const botToken = '123456:TEST_BOT_TOKEN';
+  const app = Fastify();
+  registerWorkerRoutes(app, {
+    pool: { connect: async () => client },
+    workerApiToken: 'fixture-token',
+    workerAuthHmacSecret: 'fixture-hmac',
+    workerBotToken: botToken
+  });
+  try {
+    const expiredUrl = '/api/worker/profile?companyId=tenant&workerId=7&telegramId=123&expiresAt=1&authToken=' + 'a'.repeat(64);
+    expect((await app.inject({ method: 'GET', url: expiredUrl })).statusCode).toBe(401);
+
+    const now = Math.floor(Date.now() / 1000);
+    const validInitData = signTelegramInitData(botToken, '123', now);
+    const ok = await app.inject({ method: 'GET', url: expiredUrl, headers: { 'x-telegram-init-data': validInitData } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().profile.worker_id).toBe(7);
+
+    const wrongUserInitData = signTelegramInitData(botToken, '999', now);
+    expect((await app.inject({ method: 'GET', url: expiredUrl, headers: { 'x-telegram-init-data': wrongUserInitData } })).statusCode).toBe(401);
+
+    const staleInitData = signTelegramInitData(botToken, '123', now - 25 * 3600);
+    expect((await app.inject({ method: 'GET', url: expiredUrl, headers: { 'x-telegram-init-data': staleInitData } })).statusCode).toBe(401);
+
+    const tampered = validInitData.replace(/auth_date=\d+/, 'auth_date=1');
+    expect((await app.inject({ method: 'GET', url: expiredUrl, headers: { 'x-telegram-init-data': tampered } })).statusCode).toBe(401);
   } finally {
     await app.close();
   }

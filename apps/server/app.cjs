@@ -65,6 +65,7 @@ function buildFastifyServer(options = {}) {
     env,
     workerApiToken: options.workerApiToken,
     workerAuthHmacSecret: options.workerAuthHmacSecret,
+    workerBotToken: options.workerBotToken,
     workerWebAppPath: options.workerWebAppPath
   });
   registerAdminDashboardRoutes(app, {

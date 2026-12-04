@@ -4,9 +4,11 @@
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -24,7 +26,29 @@ WORKER_API_TOKEN = ""
 WORKER_AUTH_HMAC_SECRET = ""
 CONFIGURATION_READY = False
 TELEGRAM_CONNECTED = False
+CONSECUTIVE_POLL_FAILURES = 0
 USER_STATES = {}
+
+
+def safe_error_summary(error):
+    text = str(error if error is not None else "")
+    if BOT_TOKEN:
+        text = text.replace(BOT_TOKEN, "<redacted>")
+    return text[:200] or type(error).__name__
+
+
+def install_ipv4_preference():
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        results = orig_getaddrinfo(host, port, family, type, proto, flags)
+        if family in (0, socket.AF_UNSPEC):
+            ipv4 = [entry for entry in results if entry[0] == socket.AF_INET]
+            if ipv4:
+                return ipv4
+        return results
+
+    socket.getaddrinfo = ipv4_first_getaddrinfo
 
 
 def read_secret(name, file_name=None):
@@ -75,19 +99,31 @@ def api_request(method, route, payload=None, query=None):
     headers = {"Accept": "application/json", "x-novda-worker-token": WORKER_API_TOKEN}
     if body is not None:
         headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            result = json.loads(response.read(128 * 1024).decode("utf-8"))
-    except urllib.error.HTTPError as error:
+    max_attempts = 2 if method == "GET" else 1
+    for attempt in range(max_attempts):
+        request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            parsed = json.loads(error.read(64 * 1024).decode("utf-8"))
-            code = parsed.get("error", {}).get("code", "WORKER_API_REJECTED")
+            with urllib.request.urlopen(request, timeout=12) as response:
+                result = json.loads(response.read(128 * 1024).decode("utf-8"))
+            break
+        except urllib.error.HTTPError as error:
+            if error.code in (502, 503, 504) and attempt + 1 < max_attempts:
+                time.sleep(0.35)
+                continue
+            try:
+                parsed = json.loads(error.read(64 * 1024).decode("utf-8"))
+                code = parsed.get("error", {}).get("code", "WORKER_API_REJECTED")
+            except Exception:
+                code = "WORKER_API_REJECTED"
+            raise RuntimeError(code) from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+            if attempt + 1 < max_attempts:
+                time.sleep(0.35)
+                continue
+            print(f"WORKER_API_RETRY route={route} err={type(error).__name__}", flush=True)
+            raise RuntimeError("WORKER_API_UNAVAILABLE") from None
         except Exception:
-            code = "WORKER_API_REJECTED"
-        raise RuntimeError(code) from None
-    except Exception:
-        raise RuntimeError("WORKER_API_UNAVAILABLE") from None
+            raise RuntimeError("WORKER_API_UNAVAILABLE") from None
     if not isinstance(result, dict) or result.get("success") is not True:
         code = result.get("error", {}).get("code", "WORKER_API_RESPONSE_INVALID") if isinstance(result, dict) else "WORKER_API_RESPONSE_INVALID"
         raise RuntimeError(code)
@@ -156,17 +192,45 @@ def telegram_api(method, payload):
     if not BOT_TOKEN:
         raise RuntimeError("WORKER_BOT_TOKEN_BLOCKED")
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            result = json.loads(response.read(256 * 1024).decode("utf-8"))
-    except Exception:
-        raise RuntimeError("TELEGRAM_API_UNAVAILABLE") from None
+    raw_body = json.dumps(payload).encode("utf-8")
+    is_long_poll = method == "getUpdates"
+    req_timeout = 25 if is_long_poll else 12
+    max_attempts = 1 if is_long_poll else 2
+    for attempt in range(max_attempts):
+        request = urllib.request.Request(
+            url,
+            data=raw_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=req_timeout) as response:
+                result = json.loads(response.read(256 * 1024).decode("utf-8"))
+            break
+        except urllib.error.HTTPError as error:
+            desc = ""
+            retry_after = 0
+            try:
+                parsed = json.loads(error.read(64 * 1024).decode("utf-8"))
+                desc = str(parsed.get("description", ""))[:160]
+                retry_after = int(parsed.get("parameters", {}).get("retry_after", 0) or 0)
+            except Exception:
+                pass
+            if error.code in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
+                time.sleep(min(max(retry_after, 0.4), 5))
+                continue
+            print(f"TELEGRAM_HTTP_ERROR method={method} status={error.code} desc={safe_error_summary(desc)}", flush=True)
+            if 400 <= error.code < 500 and error.code != 429:
+                raise RuntimeError("TELEGRAM_API_REJECTED") from None
+            raise RuntimeError("TELEGRAM_API_UNAVAILABLE") from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+            if attempt + 1 < max_attempts:
+                time.sleep(0.4)
+                continue
+            print(f"TELEGRAM_NET_ERROR method={method} err={type(error).__name__}:{safe_error_summary(error)}", flush=True)
+            raise RuntimeError("TELEGRAM_API_UNAVAILABLE") from None
+        except Exception:
+            raise RuntimeError("TELEGRAM_API_UNAVAILABLE") from None
     if not result.get("ok"):
         raise RuntimeError("TELEGRAM_API_REJECTED")
     return result
@@ -496,7 +560,10 @@ def process_update(update):
         try:
             handle_text(chat_id, user, text, message.get("message_id"))
         except RuntimeError as error:
-            send_message(chat_id, f"Xizmat vaqtincha mavjud emas: <code>{escape(error)}</code>")
+            try:
+                send_message(chat_id, f"Xizmat vaqtincha mavjud emas: <code>{escape(error)}</code>")
+            except Exception as send_err:
+                print(f"WORKER_BOT_NOTIFY_FAILED err={escape(safe_error_summary(send_err))}", flush=True)
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -507,11 +574,14 @@ class HealthHandler(BaseHTTPRequestHandler):
             return
         healthy = CONFIGURATION_READY and TELEGRAM_CONNECTED
         body = json.dumps({"status": "ok" if healthy else "blocked", "service": "novda-worker-bot"}).encode("utf-8")
-        self.send_response(200 if healthy else 503)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(200 if healthy else 503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def log_message(self, _format, *_args):
         return
@@ -537,24 +607,35 @@ def configure():
 
 
 def run_polling():
-    global TELEGRAM_CONNECTED
+    global TELEGRAM_CONNECTED, CONSECUTIVE_POLL_FAILURES
     offset = 0
+    bot_verified = False
     while True:
         try:
-            if not TELEGRAM_CONNECTED:
+            if not bot_verified:
                 telegram_api("getMe", {})
+                bot_verified = True
                 TELEGRAM_CONNECTED = True
+                CONSECUTIVE_POLL_FAILURES = 0
             result = telegram_api("getUpdates", {"offset": offset, "timeout": 20, "allowed_updates": ["message"]})
+            TELEGRAM_CONNECTED = True
+            CONSECUTIVE_POLL_FAILURES = 0
             for update in result.get("result", []):
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
-                process_update(update)
+                try:
+                    process_update(update)
+                except Exception as update_error:
+                    print(f"WORKER_BOT_UPDATE_ERROR code={escape(safe_error_summary(update_error))}", flush=True)
         except Exception as error:
-            TELEGRAM_CONNECTED = False
-            print(f"WORKER_BOT_POLL_RETRY code={escape(error)}", flush=True)
-            time.sleep(5)
+            CONSECUTIVE_POLL_FAILURES += 1
+            if CONSECUTIVE_POLL_FAILURES >= 3:
+                TELEGRAM_CONNECTED = False
+            print(f"WORKER_BOT_POLL_RETRY attempt={CONSECUTIVE_POLL_FAILURES} code={escape(safe_error_summary(error))}", flush=True)
+            time.sleep(min(2 * CONSECUTIVE_POLL_FAILURES, 5))
 
 
 def main():
+    install_ipv4_preference()
     configure()
     threading.Thread(target=run_health_server, daemon=True).start()
     if not CONFIGURATION_READY:
