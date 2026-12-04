@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import { hydratePayrollValuation, hydrateWorkbookProjection, preserveWorkbookProjectionDrafts, runReconnect, runSyncPull, stalePayrollValuation } from '../businessMutations';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  cancelPostWriteSyncs, hydratePayrollValuation, hydrateWorkbookProjection, POST_WRITE_SYNC_MAX_WAIT_MS,
+  POST_WRITE_SYNC_QUIET_MS, preserveWorkbookProjectionDrafts, runReconnect, runSyncPull, schedulePostWriteSync,
+  shareUnchangedProjection, stalePayrollValuation
+} from '../businessMutations';
+import { captureSessionIdentity } from '../sessionGuard';
 
 describe('payroll valuation workbook hydration', () => {
   const payroll = {
@@ -127,5 +132,99 @@ describe('reconnect coalescing', () => {
     release({ success: true });
     await second;
     expect(SyncReconnect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('post-write sync coalescing', () => {
+  afterEach(() => {
+    cancelPostWriteSyncs();
+    vi.useRealTimers();
+  });
+
+  const flushMicrotasks = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+
+  it('turns a burst of saves into one reconnect after the quiet period', async () => {
+    vi.useFakeTimers();
+    const SyncReconnect = vi.fn(async () => ({ success: true }));
+    const eAPI = { SyncReconnect };
+    for (let i = 0; i < 5; i += 1) {
+      schedulePostWriteSync(eAPI, 'company_burst');
+      vi.advanceTimersByTime(POST_WRITE_SYNC_QUIET_MS - 50);
+    }
+    expect(SyncReconnect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(POST_WRITE_SYNC_QUIET_MS);
+    await flushMicrotasks();
+    expect(SyncReconnect).toHaveBeenCalledTimes(1);
+    expect(SyncReconnect).toHaveBeenCalledWith('company_burst');
+  });
+
+  it('does not let a steady stream of saves postpone the sync past the max wait', async () => {
+    vi.useFakeTimers();
+    const SyncReconnect = vi.fn(async () => ({ success: true }));
+    const eAPI = { SyncReconnect };
+    const step = POST_WRITE_SYNC_QUIET_MS / 2;
+    for (let elapsed = 0; elapsed < POST_WRITE_SYNC_MAX_WAIT_MS; elapsed += step) {
+      schedulePostWriteSync(eAPI, 'company_stream');
+      vi.advanceTimersByTime(step);
+    }
+    await flushMicrotasks();
+    expect(SyncReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an explicit reconnect take over the scheduled one and refresh the burst once', async () => {
+    vi.useFakeTimers();
+    const SyncReconnect = vi.fn(async () => ({ success: true, result: { pushed: { synced: 3 } } }));
+    const dbRead = vi.fn(async () => ({ success: true, data: { companyId: 'company_takeover', submittedTickets: [] } }));
+    const eAPI = { SyncReconnect, dbRead };
+    const session = captureSessionIdentity('company_takeover')!;
+    const licenseStatus = { companyId: 'company_takeover' } as any;
+    const state: any = { licenseStatus, ticketForms: {}, availableSizes: [], pattaBatchConfigs: {}, isServerConnected: false };
+    const set = vi.fn((partial: any) => Object.assign(state, partial));
+    const refresh = { get: () => state, set, session, initialLicenseStatus: licenseStatus, preserveBatchDraft: false };
+    schedulePostWriteSync(eAPI, 'company_takeover', refresh);
+    schedulePostWriteSync(eAPI, 'company_takeover', refresh);
+    schedulePostWriteSync(eAPI, 'company_takeover', refresh);
+
+    await runReconnect(eAPI, 'company_takeover');
+    vi.advanceTimersByTime(POST_WRITE_SYNC_MAX_WAIT_MS * 2);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(set).toHaveBeenCalled());
+
+    expect(SyncReconnect).toHaveBeenCalledTimes(1);
+    expect(dbRead).toHaveBeenCalledTimes(1);
+    expect(state.isServerConnected).toBe(true);
+  });
+
+  it('passes a forced failed-row inspection to a reconnect that has not started yet', async () => {
+    let release: (value: any) => void = () => {};
+    const SyncReconnect = vi.fn((..._args: any[]) => new Promise((resolve) => { release = resolve; }));
+    const eAPI = { SyncReconnect };
+    const running = runReconnect(eAPI, 'company_inspect');
+    await vi.waitFor(() => expect(SyncReconnect).toHaveBeenCalledTimes(1));
+    const queued = runReconnect(eAPI, 'company_inspect');
+    expect(runReconnect(eAPI, 'company_inspect', { inspectFailed: true })).toBe(queued);
+    release({ success: true });
+    await running;
+    await vi.waitFor(() => expect(SyncReconnect).toHaveBeenCalledTimes(2));
+    expect(SyncReconnect.mock.calls[0]).toEqual(['company_inspect']);
+    expect(SyncReconnect.mock.calls[1]).toEqual(['company_inspect', { inspectFailed: true }]);
+    release({ success: true });
+    await queued;
+  });
+});
+
+describe('projection structural sharing', () => {
+  it('keeps unchanged sections by reference and returns the previous projection when equal', () => {
+    const previous = hydrateWorkbookProjection({ companyId: 'company-a', workers: [{ id: 1, name: 'A' }],
+      submittedTickets: [], periods: [] }, 'company-a');
+    const same = hydrateWorkbookProjection({ companyId: 'company-a', workers: [{ id: 1, name: 'A' }],
+      submittedTickets: previous.submittedTickets, periods: [] }, 'company-a');
+    expect(shareUnchangedProjection(previous, same)).toBe(previous);
+
+    const changed = shareUnchangedProjection(previous, hydrateWorkbookProjection({ companyId: 'company-a',
+      workers: [{ id: 1, name: 'A' }], submittedTickets: previous.submittedTickets, periods: [], nextPattaNumber: 99 }, 'company-a'));
+    expect(changed).not.toBe(previous);
+    expect(changed.workers).toBe(previous.workers);
+    expect(changed.nextPattaNumber).toBe(99);
   });
 });

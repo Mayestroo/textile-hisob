@@ -1,9 +1,13 @@
+// Intl formatters are expensive to construct and these helpers run for every
+// table cell, so each is built once and reused.
+const GROUPED_NUMBER_FORMAT = new Intl.NumberFormat('ru-RU');
+
 /**
  * Format numbers as formatted currency string (e.g. 1 500 000)
  */
 export function formatMoney(val: number | undefined | null): string {
   if (val === undefined || val === null || isNaN(val) || val === 0) return '0';
-  return new Intl.NumberFormat('ru-RU').format(Math.round(val));
+  return GROUPED_NUMBER_FORMAT.format(Math.round(val));
 }
 
 /**
@@ -11,7 +15,7 @@ export function formatMoney(val: number | undefined | null): string {
  */
 export function formatNumber(val: number | undefined | null): string {
   if (val === undefined || val === null || isNaN(val) || val === 0) return '';
-  return new Intl.NumberFormat('ru-RU').format(val);
+  return GROUPED_NUMBER_FORMAT.format(val);
 }
 
 /**
@@ -23,17 +27,19 @@ export function padZero(n: number): string {
 
 const DISPLAY_TIME_ZONE = 'Asia/Tashkent';
 
+const TASHKENT_PARTS_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: DISPLAY_TIME_ZONE,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23'
+});
+
 function datePartsInTashkent(date: Date) {
-  const values = new Intl.DateTimeFormat('en-GB', {
-    timeZone: DISPLAY_TIME_ZONE,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23'
-  }).formatToParts(date);
+  const values = TASHKENT_PARTS_FORMAT.formatToParts(date);
   return Object.fromEntries(values.map((part) => [part.type, part.value]));
 }
 

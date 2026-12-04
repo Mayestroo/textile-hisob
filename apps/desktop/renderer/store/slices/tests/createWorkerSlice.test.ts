@@ -62,8 +62,9 @@ describe(' worker mutation boundary', () => {
         balanceAdjustments: [expect.objectContaining({ type: 'AVANS', amountDelta: 10, periodId: 'period-current' })]
       })
     }));
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
-    expect(api.SyncReconnect).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
+    // The post-write sync starts after the coalescing quiet period.
+    await vi.waitFor(() => expect(api.SyncReconnect).toHaveBeenCalledWith('company-a'));
     expect(state.saveToDisk).not.toHaveBeenCalled();
   });
 
@@ -97,7 +98,7 @@ describe(' worker mutation boundary', () => {
       expect.objectContaining({ type: 'OKLAD', amountDelta: 1500000, periodId: 'period-current' }),
       expect.objectContaining({ type: 'MAGAZIN', amountDelta: 60000, periodId: 'period-current' })
     ]));
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(state.saveToDisk).not.toHaveBeenCalled();
 
     useAuthStore.setState({ permissions: [] as any });

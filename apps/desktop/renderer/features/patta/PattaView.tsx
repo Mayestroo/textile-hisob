@@ -638,7 +638,6 @@ export const PattaView: React.FC<PattaViewProps> = ({ model }) => {
                   readOnly={isSubmitting}
                   onChange={(e) => updateNumberField('qty', e.target.value)}
                   onKeyDown={handleQtyKeyDown}
-                  onWheel={(e) => e.currentTarget.blur()}
                   onFocus={() => handleCellFocus('C5', String(form.qty || ''))}
                   className="patta-input patta-input-short"
                   placeholder="Dona"
@@ -755,7 +754,6 @@ export const PattaView: React.FC<PattaViewProps> = ({ model }) => {
                         readOnly={isSubmitting}
                         onChange={(e) => updateTicketField(model.id, 'entries', { ...(form.entries || {}), [opName]: e.target.value })}
                         onKeyDown={(e) => handleWorkerIdKeyDown(e, idx)}
-                        onWheel={(e) => e.currentTarget.blur()}
                         onFocus={() => handleCellFocus(`C${idx + 6}`, workerIdVal)}
                         className={isComplete ? 'patta-worker-pill' : 'patta-worker-input'}
                         placeholder="Raqam"
@@ -832,7 +830,6 @@ export const PattaView: React.FC<PattaViewProps> = ({ model }) => {
                       value={newOpRate}
                       onChange={(e) => setNewOpRate(e.target.value)}
                       onKeyDown={handleInlineKeyDown}
-                      onWheel={(e) => e.currentTarget.blur()}
                       className="patta-input"
                       style={{ height: '32px', width: '100%', textAlign: 'center' }}
                     />

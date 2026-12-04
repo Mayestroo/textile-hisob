@@ -245,9 +245,8 @@ export const WorkerDetailModal: React.FC = () => {
       || (payrollValuation.period?.periodId && payrollValuation.period.periodId !== periodId)
       || (payrollValuation.companyId && companyId && payrollValuation.companyId !== companyId)) return [];
     return display.displayModels.flatMap((model: any) => model.operations.flatMap((op: any) => {
-      const cell = display.key(model.id, workerId, op.name);
-      const amount = display.cellAmounts[cell] ?? null;
-      const qty = display.cellQuantities[cell] ?? null;
+      const amount = display.cellAmount(model.id, workerId, op.name) ?? null;
+      const qty = display.cellQuantity(model.id, workerId, op.name) ?? null;
       if (amount === 0 && qty === 0) return [];
       return [{
         kind: 'PAYROLL' as const, id: `payroll_${model.id}_${workerId}_${op.name}`, ticketId: 'PAYROLL',

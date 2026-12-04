@@ -91,7 +91,7 @@ describe(' workbook batch command routing', () => {
     }));
     // The print dialog does not wait for the workbook reload; it follows.
     await vi.waitFor(() => {
-      expect(api.dbRead).toHaveBeenCalledWith('company-a');
+      expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
       expect(api.SyncReconnect).toHaveBeenCalledWith('company-a');
       expect(useWorkbookStore.getState().printedPartyHistory).toMatchObject([expect.objectContaining({ id: 'party-new', partyNumber: '1' })]);
     });
@@ -112,7 +112,7 @@ describe(' workbook batch command routing', () => {
       modelId: 'model-a', partyNumber: '1', pattaCount: 9,
       ...buildPartyWorkSummary(972, 9), sizes: { M: '9' }, color: 'Qora'
     }]);
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(api.WorkbookCommand).toHaveBeenCalledWith(expect.objectContaining({
       commandType: 'CompletePattaBatch',
       payload: expect.objectContaining({ batchSettingsBaseRevision: 7 })
@@ -148,7 +148,7 @@ describe(' workbook batch command routing', () => {
       entityId: 'company-a',
       payload: expect.objectContaining({ partyRecordIds: ['party-50'] })
     }));
-    expect(api.dbRead).toHaveBeenCalledWith('company-a');
+    expect(api.dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(useWorkbookStore.getState().saveToDisk).not.toHaveBeenCalled();
   });
 

@@ -39,7 +39,7 @@ describe('VPS-authoritative persistence', () => {
     await slice.initStore();
 
     expect(SyncBootstrap).toHaveBeenCalledWith('company-a');
-    expect(dbRead).toHaveBeenCalledWith('company-a');
+    expect(dbRead).toHaveBeenCalledWith('company-a', expect.objectContaining({ delta: true }));
     expect(SyncBootstrap.mock.invocationCallOrder[0]).toBeLessThan(dbRead.mock.invocationCallOrder[0]);
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ isServerConnected: false }));
   });

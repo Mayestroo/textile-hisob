@@ -200,11 +200,19 @@ function listPendingOperations(db, companyId, limit = 100) {
   `).all(companyId, limit);
 }
 
-function listOutboxReconciliationCandidates(db, companyId, limit = 100, afterRowId = 0) {
+/**
+ * @param {{ includeFailed?: boolean }} [options] includeFailed (default true)
+ *   also lists CONFLICT/DEAD_LETTER rows; without it only PENDING/SENDING rows,
+ *   whose lost acknowledgements matter before the next push.
+ */
+function listOutboxReconciliationCandidates(db, companyId, limit = 100, afterRowId = 0, options = {}) {
+  const statuses = options.includeFailed === false
+    ? "('PENDING', 'SENDING')"
+    : "('PENDING', 'SENDING', 'CONFLICT', 'DEAD_LETTER')";
   return db.prepare(`
     SELECT rowid AS reconciliation_cursor, operation_id, payload_hash, status
     FROM local_outbox
-    WHERE company_id = ? AND rowid > ? AND status IN ('PENDING', 'SENDING', 'CONFLICT', 'DEAD_LETTER')
+    WHERE company_id = ? AND rowid > ? AND status IN ${statuses}
     ORDER BY rowid ASC
     LIMIT ?
   `).all(companyId, afterRowId, limit);

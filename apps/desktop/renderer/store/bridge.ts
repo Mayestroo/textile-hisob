@@ -5,6 +5,7 @@ import { useAuthStore, applyRolePermissions } from './authStore';
 import { ACTIVE_SHEET_STORAGE_KEY } from '../constants/sheetConstants';
 import { invalidateSessionIdentity } from './sessionGuard';
 import { cancelDebouncedSave } from './helpers/debounceSave';
+import { resetWorkbookProjectionCache } from './businessMutations';
 
 export const syncLicenseAuth = (lic: any) => {
   if (!lic) {
@@ -69,6 +70,7 @@ export function startStoreBridge() {
   useWorkbookStore.subscribe((state, previous) => {
     if (licenseSessionKey(state.licenseStatus) !== licenseSessionKey(previous.licenseStatus)) {
       cancelDebouncedSave();
+      resetWorkbookProjectionCache();
       invalidateSessionIdentity(state.licenseStatus?.companyId);
       const companyId = state.licenseStatus?.companyId || '';
       useWorkbookStore.setState({

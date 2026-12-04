@@ -323,12 +323,38 @@ ipcMain.handle('get-runtime-mode', () => {
   }
 });
 
-ipcMain.handle('db-read', (event, targetCompanyId) => {
+const projectionDeltaEncoder = require('./database/readers/projectionDelta.cjs').createProjectionDeltaEncoder();
+// Unchanged database => the previous projection is returned without rebuilding it.
+const workbookProjectionCache = require('./database/readers/workbookProjectionCache.cjs').createWorkbookProjectionCache();
+const pattaJournalCache = require('./database/readers/workbookProjectionCache.cjs').createChangeStampedCache();
+const projectionDeltaSenders = new Set();
+
+function projectionDeltaViewKey(sender, companyId) {
+  const senderId = sender.id;
+  if (!projectionDeltaSenders.has(senderId)) {
+    projectionDeltaSenders.add(senderId);
+    sender.once('destroyed', () => {
+      projectionDeltaSenders.delete(senderId);
+      projectionDeltaEncoder.forgetMatching((key) => key.startsWith(`${senderId}:`));
+    });
+  }
+  return `${senderId}:${companyId}`;
+}
+
+ipcMain.handle('db-read', (event, targetCompanyId, options) => {
   if (selectedRuntimeMode === 'sync') {
     try {
       const ready = assertRuntimeReady(targetCompanyId);
-      const data = require('./database/readers/workbookPayrollRead.cjs')
-        .readWorkbookPayrollProjection(ready.db, ready.companyId);
+      const { data } = workbookProjectionCache.read(ready.db, ready.companyId);
+      // Opt-in: only the renderer's projection reader keeps the base snapshot
+      // a delta applies to. Every other caller still gets the full projection.
+      if (options?.delta === true) {
+        const encoded = projectionDeltaEncoder.encode(
+          projectionDeltaViewKey(event.sender, ready.companyId), data, options.baseToken);
+        return encoded.kind === 'full'
+          ? { success: true, data: encoded.data, projectionToken: encoded.token }
+          : { success: true, delta: encoded, projectionToken: encoded.token };
+      }
       return {
         success: true,
         data
@@ -808,7 +834,7 @@ if (isSyncEnabled) {
     }
   });
 
-  ipcMain.handle('sync-reconnect', async (event, targetCompanyId) => {
+  ipcMain.handle('sync-reconnect', async (event, targetCompanyId, reconnectOptions) => {
     try {
       const ready = assertRuntimeReady(targetCompanyId);
       const compId = ready.companyId;
@@ -817,6 +843,7 @@ if (isSyncEnabled) {
       const syncClient = createSyncClient(compId);
       await deliverAllocationCancellations(db, compId, syncClient);
       const result = await executeReconnectProtocol(db, compId, syncClient, { baseUserDataPath: userData,
+        inspectFailed: reconnectOptions?.inspectFailed === true,
         isContextCurrent: () => { try { return assertRuntimeReady(compId).db === db; } catch { return false; } } });
       return { success: true, result };
     } catch (err) {
@@ -917,7 +944,11 @@ if (isSyncEnabled) {
         throw Object.assign(new Error('INVALID_JOURNAL_SCOPE'), { code: 'INVALID_JOURNAL_SCOPE' });
       }
       const { readPattaJournalFacts } = require('./database/readers/pattaJournalReader.cjs');
-      const facts = readPattaJournalFacts(ready.db, ready.companyId, args);
+      // The reader uses only mode and archivePeriodId; an unchanged database
+      // answers from the change-stamped cache instead of a ~130 ms rebuild.
+      const journalOptions = { mode: args?.mode || 'current', archivePeriodId: args?.archivePeriodId || null };
+      const { data: facts } = pattaJournalCache.read(ready.db, JSON.stringify([ready.companyId, journalOptions]),
+        () => readPattaJournalFacts(ready.db, ready.companyId, journalOptions));
       const current = assertRuntimeReady();
       if (current.db !== ready.db || current.companyId !== ready.companyId) {
         throw Object.assign(new Error('JOURNAL_CONTEXT_CHANGED'), { code: 'JOURNAL_CONTEXT_CHANGED' });

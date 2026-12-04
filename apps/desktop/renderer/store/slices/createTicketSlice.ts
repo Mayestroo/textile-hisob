@@ -4,12 +4,10 @@ import { TicketFormState, SubmittedTicketRecord } from '../../types/workbook';
 import { validateTicketForSubmission } from '../../domain/ticketValidation';
 import { cancelDebouncedSave, triggerDebouncedSave } from '../helpers/debounceSave';
 import { formatDateIso, formatTicketTimestamp } from '../../utils/formatters';
-import { hydrateWorkbookData } from '../helpers/hydration';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
-import { requestReconnect } from '../businessMutations';
 import { useAuthStore } from '../authStore';
 import { captureSessionIdentity, isSessionCurrent } from '../sessionGuard';
-import { createWorkbookCommand, localCommitSyncNotice, submitWorkbookCommand } from '../businessMutations';
+import { createWorkbookCommand, localCommitSyncNotice, reloadWorkbookProjection, schedulePostWriteSync, submitWorkbookCommand } from '../businessMutations';
 import { isTicketDateWithinPeriod } from '../../domain/ticketPeriodScope';
 
 type MutationResult = {
@@ -28,46 +26,6 @@ function createCanonicalUuid(): string {
     throw new Error('_COMMAND_REQUIRED: UUID generation is unavailable');
   }
   return randomUUID.call(globalThis.crypto);
-}
-
-async function reloadProjection(eAPI: any, companyId: string) {
-  if (typeof eAPI?.dbRead !== 'function') {
-    throw Object.assign(new Error('_PROJECTION_READ_FAILED: SQLite projection bridge is unavailable'), {
-      code: '_PROJECTION_READ_FAILED'
-    });
-  }
-  const result = await eAPI.dbRead(companyId);
-  if (!result?.success || !result.data) {
-    throw Object.assign(new Error(result?.error || '_PROJECTION_READ_FAILED: SQLite projection could not be loaded'), {
-      code: result?.code || '_PROJECTION_READ_FAILED'
-    });
-  }
-
-  const hydrated = hydrateWorkbookData(result.data);
-  const sourceModels = new Map<string, any>(
-    (Array.isArray(result.data.models) ? result.data.models : []).map((model: any) => [model.id, model])
-  );
-  return {
-    workers: hydrated.workers,
-    models: hydrated.models.map((model) => ({
-      ...model,
-      hisobQuantities: sourceModels.get(model.id)?.hisobQuantities || model.hisobQuantities
-    })),
-    availableSizes: hydrated.availableSizes,
-    nextPartyNumber: hydrated.nextPartyNumber,
-    nextPattaNumber: hydrated.nextPattaNumber,
-    reusablePattaRanges: hydrated.reusablePattaRanges,
-    printedPartyHistory: hydrated.printedPartyHistory,
-    submittedTickets: hydrated.submittedTickets,
-    currentPeriod: hydrated.currentPeriod,
-    periods: hydrated.periods,
-    ticketForms: hydrated.ticketForms,
-    pattaBatchConfigs: hydrated.pattaBatchConfigs,
-    deletedTicketIds: hydrated.deletedTicketIds,
-    deletedPartyIds: hydrated.deletedPartyIds,
-    deletedWorkerIds: hydrated.deletedWorkerIds,
-    deletedModelIds: hydrated.deletedModelIds
-  };
 }
 
 function notifyMutation(state: Pick<WorkbookStore, 'addNotification'>, result: MutationResult) {
@@ -450,7 +408,7 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
 
         let projection: any;
         try {
-          projection = await reloadProjection(eAPI, companyId);
+          projection = await reloadWorkbookProjection(eAPI, companyId);
         } catch (error) {
           const rejected = makeMutationResult(
             error && typeof error === 'object' && 'code' in error
@@ -465,7 +423,9 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         if (!isCurrentSession()) return rejectStaleSession();
         // Keep the already-advanced form; the projection's stored draft may be older.
         set({ ...projection, ticketForms: get().ticketForms });
-        requestReconnect(eAPI, companyId);
+        // Back-to-back pattas share one VPS sync and one refresh afterwards.
+        if (session) schedulePostWriteSync(eAPI, companyId, { get, set, session, initialLicenseStatus, preserveBatchDraft: false });
+        else schedulePostWriteSync(eAPI, companyId);
         state.addNotification(
           'info',
           'Sinxronlash navbatda',
@@ -732,7 +692,7 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
       // before capturing the optimistic-concurrency revision.
       let currentTicket = ticket;
       try {
-        const projection = await reloadProjection(getElectronApi(), companyId);
+        const projection = await reloadWorkbookProjection(getElectronApi(), companyId);
         const refreshed = projection.submittedTickets.find((item: SubmittedTicketRecord) => item.id === ticketId);
         if (refreshed) currentTicket = refreshed;
       } catch (error) {

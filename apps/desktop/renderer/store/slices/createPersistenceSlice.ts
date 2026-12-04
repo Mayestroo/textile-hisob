@@ -14,6 +14,7 @@ import { hydrateWorkbookData, isPayloadOwnedByCompany, isValidCompanyId } from '
 import { captureSessionIdentity, isSessionCurrent } from '../sessionGuard';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
 import { hasFocusedEditableControl, hydratePayrollValuation, preserveWorkbookProjectionDrafts, runReconnect, stalePayrollValuation } from '../businessMutations';
+import { readWorkbookProjectionData } from '../projectionDelta';
 import { findNextPartyNumber } from '../pattaBatch';
 
 function notifyRejection(state: Pick<WorkbookStore, 'addNotification'>, code = '_COMMAND_REQUIRED', message?: string) {
@@ -98,7 +99,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
             );
             return;
           }
-          const result = await eAPI.dbRead(currentCompanyId);
+          const result = await readWorkbookProjectionData(eAPI, currentCompanyId);
           if (!result?.success || !result.data || !isPayloadOwnedByCompany(result.data, currentCompanyId)) {
             notifyRejection(get(), result?.code || '_PROJECTION_READ_FAILED', result?.error || ' SQLite projection could not be loaded.');
             return;
@@ -133,7 +134,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
                 set({ isServerConnected: false, payrollValuation: stalePayrollValuation(get().payrollValuation) });
                 return;
               }
-              const refreshed = await eAPI.dbRead(currentCompanyId);
+              const refreshed = await readWorkbookProjectionData(eAPI, currentCompanyId);
               if (!isCurrentCompany() || get().currentPeriod.id !== requestedPeriodId) return;
               if (!refreshed?.success || !refreshed.data || !isPayloadOwnedByCompany(refreshed.data, currentCompanyId)) {
                 set({ payrollValuation: stalePayrollValuation(get().payrollValuation) });

@@ -31,25 +31,48 @@ try {
   APP_VERSION = pkg.version || APP_VERSION;
 } catch {}
 
-function getHardwareId() {
-  let raw = '';
-  if (process.platform === 'win32') {
-    try {
-      const output = execSync('reg query "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
-      const match = output.match(/MachineGuid\s+REG_SZ\s+([a-fA-F0-9\-]+)/);
-      if (match?.[1]) raw += match[1].trim();
-    } catch {}
-    try {
-      const output = execSync('wmic bios get serialnumber', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
-      const serial = output.split('\n').map((line) => line.trim()).find((line) => line && !line.toLowerCase().includes('serialnumber'));
-      if (serial) raw += `_${serial}`;
-    } catch {}
-  }
-  const cpu = os.cpus()?.[0]?.model || 'CPU';
-  raw += `_${cpu}_${os.hostname()}_${os.userInfo?.().username || 'user'}_hardware_id_seed`;
-  const hash = crypto.createHash('sha256').update(raw).digest('hex').toUpperCase();
-  return `${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}`;
+function isCommandTimeout(error) {
+  return error?.code === 'ETIMEDOUT' || error?.signal === 'SIGTERM';
 }
+
+/**
+ * The hardware id is computed once per process. Computing it runs `reg query`
+ * and `wmic` synchronously, which blocks the whole main process; the license
+ * is checked on nearly every IPC call (assertRuntimeReady), several times a
+ * second, so recomputing it every time froze the app. The machine cannot
+ * change under a running process. A result left incomplete by a timed-out
+ * command is not kept: it would differ from the activated id for the rest of
+ * the session. A missing command (wmic is gone from current Windows builds)
+ * fails fast and the same way every time, so that result is kept.
+ */
+function createHardwareIdProvider({ run = execSync, platform = process.platform } = {}) {
+  let cached = null;
+  return function getHardwareId() {
+    if (cached) return cached;
+    let raw = '';
+    let complete = true;
+    if (platform === 'win32') {
+      try {
+        const output = run('reg query "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+        const match = output.match(/MachineGuid\s+REG_SZ\s+([a-fA-F0-9\-]+)/);
+        if (match?.[1]) raw += match[1].trim();
+      } catch (error) { if (isCommandTimeout(error)) complete = false; }
+      try {
+        const output = run('wmic bios get serialnumber', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+        const serial = output.split('\n').map((line) => line.trim()).find((line) => line && !line.toLowerCase().includes('serialnumber'));
+        if (serial) raw += `_${serial}`;
+      } catch (error) { if (isCommandTimeout(error)) complete = false; }
+    }
+    const cpu = os.cpus()?.[0]?.model || 'CPU';
+    raw += `_${cpu}_${os.hostname()}_${os.userInfo?.().username || 'user'}_hardware_id_seed`;
+    const hash = crypto.createHash('sha256').update(raw).digest('hex').toUpperCase();
+    const id = `${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}`;
+    if (complete) cached = id;
+    return id;
+  };
+}
+
+const getHardwareId = createHardwareIdProvider();
 
 function isValidCompanyId(companyId) {
   return typeof companyId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(companyId) && companyId !== 'unassigned';
@@ -454,6 +477,7 @@ function setLicenseValidation() { return authorizationUnavailable('license setti
 
 module.exports = {
   getHardwareId,
+  createHardwareIdProvider,
   canonicalActivationPayload,
   verifyActivationRecord,
   persistVerifiedActivation,

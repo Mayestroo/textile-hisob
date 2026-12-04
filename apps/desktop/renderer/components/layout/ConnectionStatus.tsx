@@ -235,7 +235,9 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
       const runtime = await resolveElectronRuntimeMode(eAPI);
       if (!allowsManualSync(runtime) || !isCurrent() || typeof eAPI?.SyncReconnect !== 'function') return;
       if (manual) setStatus('syncing');
-       const result = await runReconnect(eAPI, activeCompanyId);
+       // A manual sync re-inspects failed rows now; background syncs leave that
+       // to the main process's own schedule.
+       const result = await runReconnect(eAPI, activeCompanyId, manual ? { inspectFailed: true } : {});
         if (!isCurrent()) return;
         if (result?.success) {
           try {

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDownToLine, Search, X } from 'lucide-react';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
@@ -18,13 +19,51 @@ export interface AuditActionItem {
   obyekt: string;
 }
 
+const EMPTY_PARTIES: never[] = [];
+const EMPTY_MODELS: never[] = [];
+/** `.amallar-row` height in index.css; rows with wrapped text are measured. */
+const ROW_ESTIMATE = 31;
+/** Short journals render every row; longer ones only the rows in view. */
+const VIRTUAL_THRESHOLD = 100;
+
+const sameAuditItem = (a: AuditActionItem, b: AuditActionItem) => a.id === b.id && a.formattedDate === b.formattedDate
+  && a.foydalanuvchi === b.foydalanuvchi && a.amal === b.amal && a.actionType === b.actionType && a.obyekt === b.obyekt;
+
+/** One journal row, redrawn only when what it shows changes. */
+const AuditRow = React.memo(function AuditRow({ item, index, measureRef }: {
+  item: AuditActionItem;
+  index: number;
+  measureRef?: (element: HTMLTableRowElement | null) => void;
+}) {
+  return (
+    <tr className="amallar-row" data-index={measureRef ? index : undefined} ref={measureRef}>
+      <td style={{ textAlign: 'left', paddingLeft: '20px', color: '#64748b', fontSize: '15px', fontWeight: 400 }}>
+        {item.formattedDate}
+      </td>
+      <td style={{ textAlign: 'left', paddingLeft: '16px', color: '#0f172a', fontSize: '15px', fontWeight: 600 }}>
+        {item.foydalanuvchi}
+      </td>
+      <td style={{ textAlign: 'left', paddingLeft: '16px' }}>
+        <span className={`amallar-badge amallar-badge-${item.actionType}`}>
+          {item.amal}
+        </span>
+      </td>
+      <td style={{ textAlign: 'left', paddingLeft: '16px', paddingRight: '20px', color: '#334155', fontSize: '15px', fontWeight: 400 }}>
+        {item.obyekt}
+      </td>
+    </tr>
+  );
+}, (previous, next) => previous.index === next.index && previous.measureRef === next.measureRef && sameAuditItem(previous.item, next.item));
+
 export const AmallarJurnaliView: React.FC = () => {
-  const printedPartyHistory = useWorkbookStore((s) => s.printedPartyHistory) || [];
-  const models = useWorkbookStore((s) => s.models) || [];
+  const printedPartyHistory = useWorkbookStore((s) => s.printedPartyHistory) || EMPTY_PARTIES;
+  const models = useWorkbookStore((s) => s.models) || EMPTY_MODELS;
   const authUser = useAuthStore((s) => s.user);
   const authRole = useAuthStore((s) => s.role);
 
   const [searchQuery, setSearchQuery] = useState('');
+  // Filtering runs behind the keystroke, never inside it.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [activeFilter, setActiveFilter] = useState<ActionFilterType>('all');
 
   const defaultUserName = authUser?.displayName || (authRole ? ROLE_LABELS_UZ[authRole] : null) || 'Administrator';
@@ -82,14 +121,16 @@ export const AmallarJurnaliView: React.FC = () => {
     }
 
     // 2. Stored custom/audit actions
-    for (const a of storedActions) {
+    storedActions.forEach((a, index) => {
       let timestamp = 0;
       if (a.vaqt) {
         const d = new Date(a.vaqt);
         timestamp = isNaN(d.getTime()) ? 0 : d.getTime();
       }
       list.push({
-        id: a.id || `stored_${Math.random()}`,
+        // A stable fallback key: a random one remounted every stored row on
+        // each workbook change.
+        id: a.id || `stored_${index}`,
         vaqt: a.vaqt || '',
         formattedDate: a.vaqt ? formatTicketDateTime(a.vaqt) : '—',
         rawTimestamp: timestamp,
@@ -98,7 +139,7 @@ export const AmallarJurnaliView: React.FC = () => {
         actionType: a.actionType || 'edit',
         obyekt: a.obyekt || '—'
       });
-    }
+    });
 
     // Sort newest first
     return list.sort((a, b) => b.rawTimestamp - a.rawTimestamp);
@@ -113,8 +154,8 @@ export const AmallarJurnaliView: React.FC = () => {
       }
 
       // Search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
+      if (deferredSearchQuery.trim()) {
+        const q = deferredSearchQuery.toLowerCase().trim();
         const matchesUser = item.foydalanuvchi.toLowerCase().includes(q);
         const matchesObject = item.obyekt.toLowerCase().includes(q);
         const matchesAction = item.amal.toLowerCase().includes(q);
@@ -124,7 +165,22 @@ export const AmallarJurnaliView: React.FC = () => {
 
       return true;
     });
-  }, [allActions, activeFilter, searchQuery]);
+  }, [allActions, activeFilter, deferredSearchQuery]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const useVirtualRows = filteredActions.length > VIRTUAL_THRESHOLD;
+  const rowVirtualizer = useVirtualizer({
+    count: filteredActions.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_ESTIMATE,
+    // Without layout (tests, hidden tab) a row measures 0; keep the estimate.
+    measureElement: (element) => element.getBoundingClientRect().height || ROW_ESTIMATE,
+    getItemKey: (index) => filteredActions[index].id,
+    overscan: 12,
+    enabled: useVirtualRows
+  });
+  const measureRow = useCallback((element: HTMLTableRowElement | null) => rowVirtualizer.measureElement(element),
+    [rowVirtualizer]);
 
   // Export to Excel CSV
   const handleExportExcel = () => {
@@ -222,7 +278,7 @@ export const AmallarJurnaliView: React.FC = () => {
 
       {/* 3. Table Card */}
       <div className="amallar-table-card">
-        <div className="amallar-table-scroll">
+        <div className="amallar-table-scroll" ref={scrollRef}>
           <table className="amallar-table">
             <colgroup>
               <col style={{ width: '23%' }} />
@@ -240,24 +296,23 @@ export const AmallarJurnaliView: React.FC = () => {
             </thead>
             <tbody>
               {filteredActions.length > 0 ? (
-                filteredActions.map((item) => (
-                  <tr key={item.id} className="amallar-row">
-                    <td style={{ textAlign: 'left', paddingLeft: '20px', color: '#64748b', fontSize: '15px', fontWeight: 400 }}>
-                      {item.formattedDate}
-                    </td>
-                    <td style={{ textAlign: 'left', paddingLeft: '16px', color: '#0f172a', fontSize: '15px', fontWeight: 600 }}>
-                      {item.foydalanuvchi}
-                    </td>
-                    <td style={{ textAlign: 'left', paddingLeft: '16px' }}>
-                      <span className={`amallar-badge amallar-badge-${item.actionType}`}>
-                        {item.amal}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'left', paddingLeft: '16px', paddingRight: '20px', color: '#334155', fontSize: '15px', fontWeight: 400 }}>
-                      {item.obyekt}
-                    </td>
-                  </tr>
-                ))
+                useVirtualRows ? (() => {
+                  // Spacer rows stand in for the rows not rendered.
+                  const items = rowVirtualizer.getVirtualItems();
+                  const top = items.length > 0 ? items[0].start : 0;
+                  const bottom = items.length > 0 ? rowVirtualizer.getTotalSize() - items[items.length - 1].end : 0;
+                  return (
+                    <>
+                      {top > 0 && <tr aria-hidden="true" style={{ height: `${top}px` }}><td colSpan={4} style={{ padding: 0, border: 'none' }} /></tr>}
+                      {items.map((virtualRow) => (
+                        <AuditRow key={virtualRow.key} item={filteredActions[virtualRow.index]} index={virtualRow.index} measureRef={measureRow} />
+                      ))}
+                      {bottom > 0 && <tr aria-hidden="true" style={{ height: `${bottom}px` }}><td colSpan={4} style={{ padding: 0, border: 'none' }} /></tr>}
+                    </>
+                  );
+                })() : (
+                  filteredActions.map((item, index) => <AuditRow key={item.id} item={item} index={index} />)
+                )
               ) : (
                 <tr>
                   <td colSpan={4} className="amallar-empty-state">

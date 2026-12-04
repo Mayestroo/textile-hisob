@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHmac } from 'crypto';
 
-const { verifyAdminWebSession } = require('../adminWebAuth.cjs');
+const { createAdminWebSession, verifyAdminWebSession } = require('../adminWebAuth.cjs');
 
 const SECRET = 'test-session-secret-with-enough-entropy';
 const TELEGRAM_ID = '274466315';
@@ -14,6 +14,23 @@ function createSession({ sub = TELEGRAM_ID, iat = NOW, exp = NOW + 900, nonce = 
   const signature = createHmac('sha256', SECRET).update(encoded, 'ascii').digest('base64url');
   return `${encoded}.${signature}`;
 }
+
+describe('createAdminWebSession', () => {
+  it('mints a 15-minute session in the admin bot token format', () => {
+    const session = createAdminWebSession(TELEGRAM_ID, SECRET, NOW);
+    expect(session.expiresAt).toBe(NOW + 900);
+    expect(verifyAdminWebSession(session.token, SECRET, NOW + 899)).toEqual({ telegramId: TELEGRAM_ID, expiresAt: NOW + 900 });
+    const claims = JSON.parse(Buffer.from(session.token.split('.')[0], 'base64url').toString('utf8'));
+    expect(Object.keys(claims)).toEqual(['exp', 'iat', 'nonce', 'sub']);
+    expect(claims.nonce.length).toBeGreaterThanOrEqual(16);
+    expect(createAdminWebSession(TELEGRAM_ID, SECRET, NOW).token).not.toBe(session.token);
+  });
+
+  it('refuses a bad telegram id or a short secret', () => {
+    expect(() => createAdminWebSession('abc', SECRET, NOW)).toThrow('ADMIN_SESSION_CONFIGURATION_BLOCKED');
+    expect(() => createAdminWebSession(TELEGRAM_ID, 'short', NOW)).toThrow('ADMIN_SESSION_CONFIGURATION_BLOCKED');
+  });
+});
 
 describe('verifyAdminWebSession', () => {
   it('accepts a valid signed session; company authorization is checked separately', () => {

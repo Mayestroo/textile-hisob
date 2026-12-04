@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useDeferredValue } from 'react';
 import { 
   Factory, 
   Search, 
@@ -73,10 +73,12 @@ export const KonveyerView: React.FC = () => {
   const authRole = useAuthStore((s) => s.role || '');
   const companyId = licenseCompanyId || authCompanyId;
 
-  const displayWorkers = useMemo(() => [
+  const displayWorkers = useMemo(() => {
+    const knownWorkerIds = new Set(workers.map((worker) => worker.id));
+    return [
     ...workers,
     ...(Array.isArray(payrollValuation?.workers) ? payrollValuation.workers : [])
-      .filter((item) => !workers.some((worker) => worker.id === Number(item.workerId)))
+      .filter((item) => !knownWorkerIds.has(Number(item.workerId)))
       .map((item) => ({
         id: Number(item.workerId),
         name: item.name || `Ishchi #${item.workerId}`,
@@ -84,7 +86,8 @@ export const KonveyerView: React.FC = () => {
         avans: Number(item.avans || 0),
         jarima: Number(item.jarima || 0)
       }))
-  ], [workers, payrollValuation]);
+    ];
+  }, [workers, payrollValuation]);
 
   const display = useMemo(() => 
     payrollDisplay(models, displayWorkers, payrollValuation, companyId || undefined, currentPeriod.id),
@@ -136,6 +139,8 @@ export const KonveyerView: React.FC = () => {
   const [savedFilters, setSavedFilters] = useState(() => ({ scope: filterScope, ...readFilters(filterStorageKey) }));
   const scopedFilters = savedFilters.scope === filterScope ? savedFilters : { scope: filterScope, ...readFilters(filterStorageKey) };
   const searchQuery = scopedFilters.search;
+  // Filtering ~2k tickets runs behind the keystroke, never inside it.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const setSearchQuery = (search: string) => updateFilters({ search });
   const updateFilters = (patch: Partial<Omit<typeof scopedFilters, 'scope'>>) => setSavedFilters((previous) => ({
     ...(previous.scope === filterScope ? previous : scopedFilters), ...patch, scope: filterScope
@@ -220,28 +225,44 @@ export const KonveyerView: React.FC = () => {
     return map;
   }, [models]);
 
+  // Workers present in the payroll report, for O(1) membership checks.
+  const reportWorkerIds = useMemo(
+    () => new Set(display.ready ? display.masterReport.workers.map((worker) => worker.workerId) : []),
+    [display]
+  );
+
   // Wage calculation
   const calculateTicketAmount = useCallback((ticket: typeof submittedTickets[0]) => {
     if (!display.ready || ticket.periodId !== currentPeriod.id) return null;
     let total = 0;
     for (const entry of ticket.entries || []) {
       const rate = display.operationRates[ticket.modelId]?.[entry.opName];
-      if (rate === null || rate === undefined || !display.masterReport.workers.some((w) => w.workerId === entry.workerId)) return null;
+      if (rate === null || rate === undefined || !reportWorkerIds.has(entry.workerId)) return null;
       // Each entry is a worker allocation, not another full issued patta.
       // Keep the full-ticket fallback only for legacy entries without a qty.
       total += rate * (entry.qty ?? ticket.qty);
     }
     return total;
-  }, [display, currentPeriod.id]);
+  }, [display, currentPeriod.id, reportWorkerIds]);
 
 
 
-  const periodGrossKnown = display.ready && submittedTickets.every((ticket) =>
+  const periodGrossKnown = useMemo(() => display.ready && submittedTickets.every((ticket) =>
     ticket.periodId !== currentPeriod.id || (ticket.entries || []).every((entry) =>
-      display.masterReport.workers.some((worker) => worker.workerId === entry.workerId)))
+      reportWorkerIds.has(entry.workerId)))
     && display.masterReport.workers.every((worker) =>
     display.displayModels.every((model) => model.operations.every((op) =>
-      display.cellAmounts[display.key(model.id, worker.workerId, op.name)] !== null)));
+      display.cellAmount(model.id, worker.workerId, op.name) !== null))),
+  [display, submittedTickets, currentPeriod.id, reportWorkerIds]);
+
+  // Formatted submission time per ticket, computed once per ticket list: the
+  // date filter, the search and both tables all need it.
+  const ticketDateTimes = useMemo(() => {
+    const byTicket = new Map<typeof submittedTickets[0], string>();
+    for (const ticket of submittedTickets || []) byTicket.set(ticket, formatTicketDateTime(ticket));
+    return byTicket;
+  }, [submittedTickets]);
+  const ticketDateTime = (ticket: typeof submittedTickets[0]) => ticketDateTimes.get(ticket) ?? formatTicketDateTime(ticket);
 
   // Extract unique konveyers from submitted tickets
   const uniqueKonveyers = useMemo(() => {
@@ -269,6 +290,17 @@ export const KonveyerView: React.FC = () => {
   }, [uniqueKonveyers, hasUnknownKonveyer]);
 
   // Matrix data: konveyerKey -> modelId -> { qty, pattaCount, amount }
+  // `models.find((m) => m.id === x || m.name === x)`: the first model, in list
+  // order, whose id or name matches.
+  const modelByIdOrName = useMemo(() => {
+    const map = new Map<string, typeof models[0]>();
+    for (const m of models) {
+      if (!map.has(m.id)) map.set(m.id, m);
+      if (!map.has(m.name)) map.set(m.name, m);
+    }
+    return map;
+  }, [models]);
+
   const matrixData = useMemo(() => {
     const data: Record<string, {
       konveyer: string;
@@ -309,7 +341,7 @@ export const KonveyerView: React.FC = () => {
         }
       }
 
-      const targetModel = models.find((m) => m.id === t.modelId || m.name === t.modelId);
+      const targetModel = modelByIdOrName.get(t.modelId);
       const mId = targetModel ? targetModel.id : t.modelId;
 
       if (!data[k].modelBreakdown[mId]) {
@@ -329,7 +361,7 @@ export const KonveyerView: React.FC = () => {
     }
 
     return data;
-  }, [allKonveyerKeys, submittedTickets, models, calculateTicketAmount]);
+  }, [allKonveyerKeys, submittedTickets, models, modelByIdOrName, calculateTicketAmount]);
 
   // Model column totals across all konveyers
   const modelTotals = useMemo(() => {
@@ -394,8 +426,8 @@ export const KonveyerView: React.FC = () => {
   const displayedModels = useMemo(() => {
     let list = onlyActiveModels ? (showInactive ? [...activeModels, ...inactiveModels] : activeModels) : models;
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
+    if (deferredSearchQuery.trim()) {
+      const q = deferredSearchQuery.toLowerCase().trim();
       list = list.filter((m) => {
         const matchesName = m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q);
         const matchesKonveyer = allKonveyerKeys.some((k) => {
@@ -407,13 +439,13 @@ export const KonveyerView: React.FC = () => {
     }
 
     return list;
-  }, [onlyActiveModels, showInactive, activeModels, inactiveModels, models, searchQuery, allKonveyerKeys, matrixData]);
+  }, [onlyActiveModels, showInactive, activeModels, inactiveModels, models, deferredSearchQuery, allKonveyerKeys, matrixData]);
 
   // Unique dates for details tab
   const uniqueDates = useMemo(() => {
     const set = new Set<string>();
     for (const t of submittedTickets || []) {
-      const dtStr = formatTicketDateTime(t);
+      const dtStr = ticketDateTime(t);
       const datePart = dtStr.includes(' ') ? dtStr.split(' ')[0] : dtStr;
       if (datePart && datePart !== '—') set.add(datePart);
     }
@@ -424,7 +456,7 @@ export const KonveyerView: React.FC = () => {
       const timeB = new Date(y2, (m2 || 1) - 1, d2 || 1).getTime();
       return timeB - timeA;
     });
-  }, [submittedTickets]);
+  }, [submittedTickets, ticketDateTimes]);
 
   // Unique parties for details tab
   const uniqueParties = useMemo(() => {
@@ -478,6 +510,7 @@ export const KonveyerView: React.FC = () => {
 
   // Filtered tickets for detailed table view
   const filteredTickets = useMemo(() => {
+    const q = deferredSearchQuery.toLowerCase().trim();
     const list = (submittedTickets || []).filter((t) => {
       const kVal = (t.konveyer || 'Noma\'lum').trim();
       if (selectedKonveyer !== 'all' && kVal !== selectedKonveyer) return false;
@@ -486,7 +519,7 @@ export const KonveyerView: React.FC = () => {
 
       // Vaqt filter (sana bo'yicha)
       if (selectedDate !== 'all') {
-        const dtStr = formatTicketDateTime(t);
+        const dtStr = ticketDateTime(t);
         const datePart = dtStr.includes(' ') ? dtStr.split(' ')[0] : dtStr;
         if (datePart !== selectedDate) return false;
       }
@@ -506,8 +539,7 @@ export const KonveyerView: React.FC = () => {
         if ((t.size || '').trim() !== selectedSize) return false;
       }
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
+      if (q) {
         const model = modelMap.get(t.modelId);
         const modelName = (model?.name || t.modelId).toLowerCase();
         const party = String(t.partyNumber).toLowerCase();
@@ -515,7 +547,7 @@ export const KonveyerView: React.FC = () => {
         const konv = kVal.toLowerCase();
         const size = (t.size || '').toLowerCase();
         const color = (t.color || '').toLowerCase();
-        const dtStr = formatTicketDateTime(t).toLowerCase();
+        const dtStr = ticketDateTime(t).toLowerCase();
 
         return (
           modelName.includes(q) ||
@@ -540,8 +572,9 @@ export const KonveyerView: React.FC = () => {
     selectedPatta,
     selectedColor,
     selectedSize,
-    searchQuery,
-    modelMap
+    deferredSearchQuery,
+    modelMap,
+    ticketDateTimes
   ]);
 
   // Details view expanded tickets and display limit
@@ -1244,7 +1277,7 @@ export const KonveyerView: React.FC = () => {
                         const badge = kIdx >= 0
                           ? CONVEYOR_BADGE_STYLES[kIdx % CONVEYOR_BADGE_STYLES.length]
                           : { bg: '#ede9fe', color: '#6b21a8' };
-                        const dtStr = formatTicketDateTime(t);
+                        const dtStr = ticketDateTime(t);
                         const [datePart, timePart] = dtStr.includes(' ') ? dtStr.split(' ') : [dtStr, ''];
 
                         return (
@@ -1432,7 +1465,7 @@ export const KonveyerView: React.FC = () => {
                         const amount = calculateTicketAmount(t);
                         const isExpanded = expandedTicketIds.has(t.id);
                         const badge = getConveyorBadgeStyle(t.konveyer);
-                        const dtStr = formatTicketDateTime(t);
+                        const dtStr = ticketDateTime(t);
                         const [datePart, timePart] = dtStr.includes(' ') ? dtStr.split(' ') : [dtStr, ''];
 
                         return (

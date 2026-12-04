@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect, useDeferredValue } from 'react';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { useWorkbookStore } from '../../store/workbookStore';
-import { ModelConfig } from '../../types/workbook';
+import { ModelConfig, Worker } from '../../types/workbook';
 import { calculateModelTotals, formatNumber } from '../../engine/formulaEngine';
 import { displayedMoney, payrollDisplay } from '../../engine/payrollDisplay';
 import { getExcelColumnLetter } from '../../utils/excelUtils';
@@ -239,7 +240,6 @@ const EditableNumericInput: React.FC<EditableNumericInputProps> = React.memo(({
       style={style}
       className={className}
       onChange={(e) => changeDraft(e.target.value)}
-      onWheel={(e) => e.currentTarget.blur()}
       onBlur={() => void commitDraft()}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -253,6 +253,211 @@ const EditableNumericInput: React.FC<EditableNumericInputProps> = React.memo(({
       onFocus={onFocus}
       onDoubleClick={onDoubleClick}
     />
+  );
+});
+
+// Shared styles for the ~6k quantity inputs, created once instead of per cell
+// on every render.
+const qtyInputStyle = (filled: boolean): React.CSSProperties => ({
+  border: 'none',
+  outline: 'none',
+  textAlign: 'center',
+  cursor: 'pointer',
+  background: filled ? '#e8f8f0' : 'transparent',
+  color: filled ? '#059669' : '#cbd5e1',
+  fontWeight: filled ? 800 : 700,
+  fontSize: filled ? '15px' : '19px',
+  width: '100%',
+  height: '32px',
+  borderRadius: '6px'
+});
+const QTY_INPUT_FILLED = qtyInputStyle(true);
+const QTY_INPUT_EMPTY = qtyInputStyle(false);
+
+type CellFocusHandler = (cellId: string, value: string, formula?: string) => void;
+type QuantityChangeHandler = (workerId: number, opName: string, qty: number) => Promise<boolean>;
+
+const EMPTY_QUANTITIES: Record<string, number> = {};
+/** `.hisob-row` height in index.css. */
+const HISOB_ROW_HEIGHT = 44;
+/** Small sheets render every row; larger ones only the rows in view. */
+const HISOB_VIRTUAL_THRESHOLD = 40;
+
+/**
+ * One worker's row. Memoized on its own data, so selecting a row, focusing a
+ * cell or editing one quantity redraws one or two rows instead of the sheet.
+ */
+const HisobWorkerRow = React.memo(function HisobWorkerRow({
+  worker, rowIdx, modelId, operations, columnLetters, quantities, workerTot, isSelected,
+  moneyReady, moneyIncomplete, onSelect, onPin, onCellFocus, onQuantityChange, onOpenWorkerDetail
+}: {
+  worker: Worker;
+  rowIdx: number;
+  modelId: string;
+  operations: ModelConfig['operations'];
+  columnLetters: string[];
+  quantities: Record<string, number>;
+  workerTot: number;
+  isSelected: boolean;
+  moneyReady: boolean;
+  moneyIncomplete: boolean;
+  onSelect: (workerId: number) => void;
+  /** Keeps the row rendered while it holds focus, so a draft survives scrolling. */
+  onPin: (workerId: number) => void;
+  onCellFocus: CellFocusHandler;
+  onQuantityChange: QuantityChangeHandler;
+  onOpenWorkerDetail: (workerId: number, modelId?: string, opName?: string) => void;
+}) {
+  const rowNum = 2 + rowIdx;
+  const workerDona = Object.values(quantities).reduce((acc, v) => acc + Number(v || 0), 0);
+  return (
+    <tr
+      className={`hisob-row ${isSelected ? 'is-selected' : ''}`}
+      onClick={() => onSelect(worker.id)}
+      onFocus={() => onPin(worker.id)}
+    >
+      {/* Col 1: № */}
+      <td
+        className="hisob-td-num"
+        onClick={() => onCellFocus(`A${rowNum}`, String(rowIdx + 1))}
+      >
+        {rowIdx + 1}
+      </td>
+
+      {/* Col 2: F.I.O */}
+      <td
+        className="hisob-td-fio"
+        onClick={() => onCellFocus(`B${rowNum}`, worker.name)}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onOpenWorkerDetail(worker.id, modelId);
+        }}
+        title="2 marta bosing: ishchi profili va pattalar tarixi"
+      >
+        {worker.name}
+      </td>
+
+      {/* Operation Quantity Cells */}
+      {operations.map((op, opIdx) => {
+        const qty = quantities[op.name] || 0;
+        return (
+          <td
+            key={op.name}
+            className="hisob-td-cell"
+            onClick={() => onCellFocus(`${columnLetters[opIdx]}${rowNum}`, String(qty), `=${qty} * ${op.rate}`)}
+          >
+            <EditableNumericInput
+              value={Number(qty || 0)}
+              min={0}
+              onCommit={(nextQty) => onQuantityChange(worker.id, op.name, nextQty)}
+              placeholder={qty > 0 ? String(qty) : '·'}
+              className={qty > 0 ? 'hisob-qty-box' : 'hisob-empty-dot'}
+              style={qty > 0 ? QTY_INPUT_FILLED : QTY_INPUT_EMPTY}
+            />
+          </td>
+        );
+      })}
+
+      {/* Col: JAMI DONA */}
+      <td
+        className="hisob-td-dona"
+        onClick={() => onCellFocus(`${columnLetters[operations.length]}${rowNum}`, String(workerDona))}
+      >
+        {workerDona > 0 ? formatNumber(workerDona) : <span className="hisob-empty-dot">·</span>}
+      </td>
+
+      {/* Col: JAMI SUMMA */}
+      <td
+        className="hisob-td-summa"
+        onClick={() => onCellFocus(`${columnLetters[operations.length + 1]}${rowNum}`, String(workerTot))}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onOpenWorkerDetail(worker.id, modelId);
+        }}
+        title="2 marta bosing: ishchi profili"
+      >
+        {workerTot > 0 ? displayedMoney(workerTot, moneyReady, moneyIncomplete) : <span className="hisob-empty-dot">·</span>}
+      </td>
+    </tr>
+  );
+});
+
+/** The sheet's header: redrawn only when the operations change, not on every row click. */
+const HisobHeaderRow = React.memo(function HisobHeaderRow({ modelId, operations, columnLetters, onCellFocus, onRateCommit, onDeleteOperation }: {
+  modelId: string;
+  operations: ModelConfig['operations'];
+  columnLetters: string[];
+  onCellFocus: CellFocusHandler;
+  onRateCommit: (modelId: string, opName: string, rate: number) => Promise<boolean> | boolean | void;
+  onDeleteOperation: (modal: { type: 'delete_operation'; modelId: string; opName: string }) => void;
+}) {
+  return (
+    <tr>
+      <th className="hisob-th-sticky-top hisob-th-col-num" onClick={() => onCellFocus('A1', '№')}>
+        №
+      </th>
+      <th className="hisob-th-sticky-top hisob-th-col-fio" onClick={() => onCellFocus('B1', 'F.I.O')}>
+        F.I.O
+      </th>
+
+      {operations.map((op, opIdx) => {
+        const colLetter = columnLetters[opIdx];
+        return (
+          <th
+            key={op.name}
+            className="hisob-th-sticky-top hisob-th-op"
+            onClick={() => onCellFocus(`${colLetter}1`, op.name)}
+          >
+            <div className="hisob-op-header-inner">
+              <div className="hisob-op-name-row">
+                <span className="hisob-op-name-text" title={op.name}>{op.name}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteOperation({ type: 'delete_operation', modelId, opName: op.name });
+                  }}
+                  className="hisob-op-del-btn"
+                  title="Operatsiyani o'chirish"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+
+              <EditableNumericInput
+                value={Number(op.rate || 0)}
+                min={0}
+                onCommit={(newRate) => onRateCommit(modelId, op.name, newRate)}
+                placeholder={`${op.rate} so'm`}
+                className="hisob-rate-pill"
+                style={{
+                  border: '1px solid #fde68a',
+                  outline: 'none',
+                  textAlign: 'center',
+                  cursor: 'pointer',
+                  background: '#fef3c7',
+                  color: '#b45309',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  width: '74px',
+                  height: '20px',
+                  borderRadius: '9999px',
+                  padding: '0 4px'
+                }}
+                title={`Tarif: ${op.rate} so'm (o'zgartirish uchun bosing)`}
+              />
+            </div>
+          </th>
+        );
+      })}
+
+      <th className="hisob-th-sticky-top hisob-th-summary">
+        JAMI DONA
+      </th>
+      <th className="hisob-th-sticky-top hisob-th-summary-sum">
+        JAMI SUMMA
+      </th>
+    </tr>
   );
 });
 
@@ -272,6 +477,8 @@ export const HisobView: React.FC<HisobViewProps> = ({ model }) => {
   const setActiveSheet = useWorkbookStore((s) => s.setActiveSheet);
 
   const [searchQuery, setSearchQuery] = useState('');
+  // Re-filtering the sheet runs behind the keystroke, never inside it.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterTab, setFilterTab] = useState<'all' | 'worked' | 'not_worked'>('all');
   const [selectedWorkerId, setSelectedWorkerId] = useState<number | null>(null);
 
@@ -343,12 +550,44 @@ export const HisobView: React.FC<HisobViewProps> = ({ model }) => {
     if (filterTab === 'worked') list = workedWorkers;
     else if (filterTab === 'not_worked') list = notWorkedWorkers;
 
-    if (!searchQuery.trim()) return list;
-    const q = searchQuery.toLowerCase().trim();
+    if (!deferredSearchQuery.trim()) return list;
+    const q = deferredSearchQuery.toLowerCase().trim();
     return list.filter((w) =>
       w.name.toLowerCase().includes(q) || String(w.id).includes(q)
     );
-  }, [workers, filterTab, workedWorkers, notWorkedWorkers, searchQuery]);
+  }, [workers, filterTab, workedWorkers, notWorkedWorkers, deferredSearchQuery]);
+
+  // Only the rows in view are rendered for larger sheets: every row carries an
+  // input per operation, ~6k inputs for a full model.
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const [pinnedWorkerId, setPinnedWorkerId] = useState<number | null>(null);
+  const pinnedIndex = useMemo(
+    () => pinnedWorkerId === null ? -1 : filteredWorkers.findIndex((worker) => worker.id === pinnedWorkerId),
+    [filteredWorkers, pinnedWorkerId]
+  );
+  const rangeExtractor = useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    if (pinnedIndex >= 0 && !indexes.includes(pinnedIndex)) {
+      indexes.push(pinnedIndex);
+      indexes.sort((a, b) => a - b);
+    }
+    return indexes;
+  }, [pinnedIndex]);
+  const useVirtualRows = filteredWorkers.length > HISOB_VIRTUAL_THRESHOLD;
+  const rowVirtualizer = useVirtualizer({
+    count: filteredWorkers.length,
+    getScrollElement: () => scrollAreaRef.current,
+    estimateSize: () => HISOB_ROW_HEIGHT,
+    overscan: 10,
+    rangeExtractor,
+    enabled: useVirtualRows
+  });
+
+  // Spreadsheet column letters: operations from C, then the two summary columns.
+  const columnLetters = useMemo(
+    () => Array.from({ length: model.operations.length + 2 }, (_, index) => getExcelColumnLetter(3 + index)),
+    [model.operations.length]
+  );
 
   const handleCellFocus = useCallback((cellId: string, value: string, formula?: string) => {
     setActiveCell({
@@ -410,6 +649,12 @@ export const HisobView: React.FC<HisobViewProps> = ({ model }) => {
     );
     return false;
   }, [model, updateHisobQuantity, contextIsCurrent]);
+  // Rows hold a stable handler: the model object changes with every saved
+  // quantity, and a changing prop would redraw every row each time.
+  const quantityChangeRef = useRef(handleQuantityChange);
+  quantityChangeRef.current = handleQuantityChange;
+  const handleRowQuantityChange = useCallback<QuantityChangeHandler>(
+    (workerId, opName, qty) => quantityChangeRef.current(workerId, opName, qty), []);
 
   const confirmSource = async () => {
     if (!selection || !selectedEntry || selectionSaving || !pendingContext.current || !contextIsCurrent(pendingContext.current)) return;
@@ -541,7 +786,7 @@ export const HisobView: React.FC<HisobViewProps> = ({ model }) => {
 
       {/* 3. Pixel-Perfect Table Card */}
       <div className="hisob-card">
-        <div className="hisob-scroll-area">
+        <div className="hisob-scroll-area" ref={scrollAreaRef}>
           <table className="hisob-table">
             <colgroup>
               <col style={{ width: '50px' }} />
@@ -555,167 +800,58 @@ export const HisobView: React.FC<HisobViewProps> = ({ model }) => {
 
             {/* Table Header */}
             <thead>
-              <tr>
-                <th className="hisob-th-sticky-top hisob-th-col-num" onClick={() => handleCellFocus('A1', '№')}>
-                  №
-                </th>
-                <th className="hisob-th-sticky-top hisob-th-col-fio" onClick={() => handleCellFocus('B1', 'F.I.O')}>
-                  F.I.O
-                </th>
-
-                {model.operations.map((op, opIdx) => {
-                  const colLetter = getExcelColumnLetter(3 + opIdx);
-                  return (
-                    <th
-                      key={op.name}
-                      className="hisob-th-sticky-top hisob-th-op"
-                      onClick={() => handleCellFocus(`${colLetter}1`, op.name)}
-                    >
-                      <div className="hisob-op-header-inner">
-                        <div className="hisob-op-name-row">
-                          <span className="hisob-op-name-text" title={op.name}>{op.name}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openModal({ type: 'delete_operation', modelId: model.id, opName: op.name });
-                            }}
-                            className="hisob-op-del-btn"
-                            title="Operatsiyani o'chirish"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-
-                        <EditableNumericInput
-                          value={Number(op.rate || 0)}
-                          min={0}
-                          onCommit={(newRate) => updateOperationRate(model.id, op.name, newRate)}
-                          placeholder={`${op.rate} so'm`}
-                          className="hisob-rate-pill"
-                          style={{
-                            border: '1px solid #fde68a',
-                            outline: 'none',
-                            textAlign: 'center',
-                            cursor: 'pointer',
-                            background: '#fef3c7',
-                            color: '#b45309',
-                            fontWeight: 700,
-                            fontSize: '14px',
-                            width: '74px',
-                            height: '20px',
-                            borderRadius: '9999px',
-                            padding: '0 4px'
-                          }}
-                          title={`Tarif: ${op.rate} so'm (o'zgartirish uchun bosing)`}
-                        />
-                      </div>
-                    </th>
-                  );
-                })}
-
-                <th className="hisob-th-sticky-top hisob-th-summary">
-                  JAMI DONA
-                </th>
-                <th className="hisob-th-sticky-top hisob-th-summary-sum">
-                  JAMI SUMMA
-                </th>
-              </tr>
+              <HisobHeaderRow
+                modelId={model.id}
+                operations={model.operations}
+                columnLetters={columnLetters}
+                onCellFocus={handleCellFocus}
+                onRateCommit={updateOperationRate}
+                onDeleteOperation={openModal}
+              />
             </thead>
 
             {/* Table Body */}
             <tbody>
-              {filteredWorkers.map((worker, rowIdx) => {
-                const workerQuantities = model.hisobQuantities?.[worker.id] || {};
-                const workerDona = Object.values(workerQuantities).reduce((acc, v) => acc + Number(v || 0), 0);
-                const workerTot = modelTotals.workerTotals[worker.id]?.totalEarnings || 0;
-                const isSelected = selectedWorkerId === worker.id;
-                const rowNum = 2 + rowIdx;
-
-                return (
-                  <tr
+              {(() => {
+                const renderRow = (worker: Worker, rowIdx: number) => (
+                  <HisobWorkerRow
                     key={worker.id}
-                    className={`hisob-row ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => setSelectedWorkerId(worker.id)}
-                  >
-                    {/* Col 1: № */}
-                    <td
-                      className="hisob-td-num"
-                      onClick={() => handleCellFocus(`A${rowNum}`, String(rowIdx + 1))}
-                    >
-                      {rowIdx + 1}
-                    </td>
-
-                    {/* Col 2: F.I.O */}
-                    <td
-                      className="hisob-td-fio"
-                      onClick={() => handleCellFocus(`B${rowNum}`, worker.name)}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenWorkerDetail(worker.id, model.id);
-                      }}
-                      title="2 marta bosing: ishchi profili va pattalar tarixi"
-                    >
-                      {worker.name}
-                    </td>
-
-                    {/* Operation Quantity Cells */}
-                    {model.operations.map((op, opIdx) => {
-                      const qty = workerQuantities[op.name] || 0;
-                      const colLet = getExcelColumnLetter(3 + opIdx);
-                      return (
-                        <td
-                          key={op.name}
-                          className="hisob-td-cell"
-                          onClick={() => handleCellFocus(`${colLet}${rowNum}`, String(qty), `=${qty} * ${op.rate}`)}
-                        >
-                          <EditableNumericInput
-                            value={Number(qty || 0)}
-                            min={0}
-                            onCommit={(nextQty) => handleQuantityChange(worker.id, op.name, nextQty)}
-                            placeholder={qty > 0 ? String(qty) : '·'}
-                            className={qty > 0 ? 'hisob-qty-box' : 'hisob-empty-dot'}
-                            style={{
-                              border: 'none',
-                              outline: 'none',
-                              textAlign: 'center',
-                              cursor: 'pointer',
-                              background: qty > 0 ? '#e8f8f0' : 'transparent',
-                              color: qty > 0 ? '#059669' : '#cbd5e1',
-                              fontWeight: qty > 0 ? 800 : 700,
-                              fontSize: qty > 0 ? '15px' : '19px',
-                              width: '100%',
-                              height: '32px',
-                              borderRadius: '6px'
-                            }}
-                          />
-                        </td>
-                      );
-                    })}
-
-                    {/* Col: JAMI DONA */}
-                    <td
-                      className="hisob-td-dona"
-                      onClick={() => handleCellFocus(`${getExcelColumnLetter(3 + model.operations.length)}${rowNum}`, String(workerDona))}
-                    >
-                      {workerDona > 0 ? formatNumber(workerDona) : <span className="hisob-empty-dot">·</span>}
-                    </td>
-
-                    {/* Col: JAMI SUMMA */}
-                    <td
-                      className="hisob-td-summa"
-                      onClick={() => handleCellFocus(`${getExcelColumnLetter(4 + model.operations.length)}${rowNum}`, String(workerTot))}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenWorkerDetail(worker.id, model.id);
-                      }}
-                      title="2 marta bosing: ishchi profili"
-                    >
-                      {workerTot > 0 ? displayedMoney(workerTot, display.ready, display.incomplete) : <span className="hisob-empty-dot">·</span>}
-                    </td>
+                    worker={worker}
+                    rowIdx={rowIdx}
+                    modelId={model.id}
+                    operations={model.operations}
+                    columnLetters={columnLetters}
+                    quantities={model.hisobQuantities?.[worker.id] || EMPTY_QUANTITIES}
+                    workerTot={modelTotals.workerTotals[worker.id]?.totalEarnings || 0}
+                    isSelected={selectedWorkerId === worker.id}
+                    moneyReady={display.ready}
+                    moneyIncomplete={display.incomplete}
+                    onSelect={setSelectedWorkerId}
+                    onPin={setPinnedWorkerId}
+                    onCellFocus={handleCellFocus}
+                    onQuantityChange={handleRowQuantityChange}
+                    onOpenWorkerDetail={handleOpenWorkerDetail}
+                  />
+                );
+                if (!useVirtualRows) return filteredWorkers.map(renderRow);
+                // Spacer rows stand in for the rows not rendered, including the
+                // gap before a pinned row outside the visible range.
+                const spacer = (key: string, height: number) => (
+                  <tr key={key} aria-hidden="true" style={{ height: `${height}px` }}>
+                    <td colSpan={model.operations.length + 4} style={{ padding: 0, border: 'none' }} />
                   </tr>
                 );
-              })}
+                const rendered: React.ReactNode[] = [];
+                let offset = 0;
+                for (const item of rowVirtualizer.getVirtualItems()) {
+                  if (item.start > offset) rendered.push(spacer(`gap-${item.index}`, item.start - offset));
+                  rendered.push(renderRow(filteredWorkers[item.index], item.index));
+                  offset = item.end;
+                }
+                const remaining = rowVirtualizer.getTotalSize() - offset;
+                if (remaining > 0) rendered.push(spacer('gap-end', remaining));
+                return rendered;
+              })()}
             </tbody>
 
             {/* Table Footer Total Row */}

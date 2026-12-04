@@ -76,7 +76,7 @@ export const ModellarJamiView: React.FC = () => {
       const modelPrice = display.modelPrices[m.id];
       const hasPrice = modelPrice != null && Number.isFinite(modelPrice) && modelPrice >= 0;
       const unknownAmount = workers.some((w) =>
-        m.operations.some((op) => display.unknown.has(display.key(m.id, w.id, op.name)))
+        m.operations.some((op) => display.isUnknownCell(m.id, w.id, op.name))
       );
       const expectedTotal = hasPrice ? (modelPrice * qty) : null;
       const tavofut = (hasPrice && !unknownAmount) ? ((modelPrice * qty) - amount) : null;
@@ -97,7 +97,7 @@ export const ModellarJamiView: React.FC = () => {
         tavofutPercent
       };
     });
-  }, [reportModels, modelSewnQuantities, masterReport.modelTotals, display.modelPrices, display.unknown, display.key, workers]);
+  }, [reportModels, modelSewnQuantities, masterReport.modelTotals, display.modelPrices, display.isUnknownCell, workers]);
 
   // Overall totals
   const totalModelsCount = reportModels.length;

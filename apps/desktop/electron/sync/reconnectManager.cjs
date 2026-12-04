@@ -4,6 +4,7 @@ const { getLocalCursor, applyChangesBatch } = require('./changeFeedApplier.cjs')
 const { markFeedUnavailable } = require('./feedEvidence.cjs');
 const { dispatchOutbox } = require('./outboxDispatcher.cjs');
 const { reapplyBootstrapAfterHistoricalPurge } = require('./bootstrapApplier.cjs');
+const { defaultFailedOperationInspectionSchedule } = require('./failedOperationInspection.cjs');
 const {
   acknowledgeOutboxOperation,
   listOutboxReconciliationCandidates,
@@ -19,14 +20,15 @@ const {
   supersedeBatchSettingsAlreadyApplied
 } = require('../database/outbox/outboxManager.cjs');
 
-async function reconcileAcceptedOutboxOperations(db, companyId, syncClient) {
+async function reconcileAcceptedOutboxOperations(db, companyId, syncClient, options = {}) {
   if (typeof syncClient?.getOperationStatuses !== 'function') return 0;
+  const includeFailed = options.includeFailed !== false;
   let reconciledCount = 0;
   let afterRowId = 0;
   // Keyset pagination is essential: the first 100 unaccepted operations must
   // not permanently hide accepted CONFLICT/DEAD_LETTER rows further down.
   while (true) {
-    const candidates = listOutboxReconciliationCandidates(db, companyId, 100, afterRowId);
+    const candidates = listOutboxReconciliationCandidates(db, companyId, 100, afterRowId, { includeFailed });
     if (!candidates.length) break;
     afterRowId = candidates[candidates.length - 1].reconciliation_cursor;
 
@@ -197,13 +199,21 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
   // ----------------------------------------------------
   const recoveredOps = recoverStrandedSendingOperations(db, companyId);
   const recoveredCount = recoveredOps.length;
+  // Failed rows are re-inspected with the server only when they changed, the
+  // interval elapsed or the caller forces it (see failedOperationInspection.cjs).
+  const inspectionSchedule = options.failedInspectionSchedule || defaultFailedOperationInspectionSchedule;
+  const inspectFailed = inspectionSchedule.isDue(db, companyId, { force: options.inspectFailed === true });
+  let failedInspectionSucceeded = inspectFailed;
   // Resolve exact duplicate facts before pulling: a provisional patta can
   // otherwise occupy the unique key needed by its authoritative server row.
-  try {
-    await require('./conflictReconciliation.cjs').reconcileEquivalentConflicts(db, companyId, syncClient, options);
-  } catch (error) {
-    if (options.isContextCurrent && !options.isContextCurrent()) throw error;
-    options.onConflictInspectionError?.(error);
+  if (inspectFailed) {
+    try {
+      await require('./conflictReconciliation.cjs').reconcileEquivalentConflicts(db, companyId, syncClient, options);
+    } catch (error) {
+      if (options.isContextCurrent && !options.isContextCurrent()) throw error;
+      failedInspectionSucceeded = false;
+      options.onConflictInspectionError?.(error);
+    }
   }
 
   // ----------------------------------------------------
@@ -260,11 +270,15 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
   // not resent or hidden by local recovery decisions.
   let reconciledCount = 0;
   try {
-    reconciledCount = await reconcileAcceptedOutboxOperations(db, companyId, syncClient);
+    reconciledCount = await reconcileAcceptedOutboxOperations(db, companyId, syncClient, { includeFailed: inspectFailed });
   } catch (error) {
     // Status reconciliation is a recovery aid; the normal idempotent push path still runs.
+    failedInspectionSucceeded = false;
     options.onOperationStatusReconciliationError?.(error);
   }
+  // Recorded before the push: conflicts the push creates change the failed set
+  // and are inspected at the very next reconnect.
+  if (failedInspectionSucceeded) inspectionSchedule.markInspected(db, companyId);
 
   const supersededBatchSettingsCount = supersedeBatchSettingsAlreadyApplied(db, companyId);
   const recoveredVoidedPattaDuplicateCount = voidedPattaReuseSupported
@@ -338,6 +352,7 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
     pushed: pushRes,
     pulledFinal,
     proofChanged,
+    failedOperationsInspected: inspectFailed,
     finalCursor: getLocalCursor(db),
     purgeRebootstrapped,
     ...(rebootstrapStats ? { rebootstrap: rebootstrapStats } : {})
