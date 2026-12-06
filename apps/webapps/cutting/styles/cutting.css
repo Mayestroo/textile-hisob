@@ -1,0 +1,89 @@
+:root {
+  --bg: #f3f6fb;
+  --card: #ffffff;
+  --text: #0b1b2b;
+  --muted: #5e6e80;
+  --border: #d5dde8;
+  --primary: #047857;
+  --primary-dark: #065f46;
+  --warning: #b45309;
+  --danger: #b91c1c;
+  --danger-light: #fef2f2;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font-size: 18px; line-height: 1.35; }
+
+.screen { padding: 14px; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.screen[hidden] { display: none; }
+h1 { font-size: 24px; margin: 6px 0; }
+h2 { font-size: 18px; margin: 10px 0 0; color: var(--muted); }
+.hint { color: var(--muted); margin: 0; }
+.field-label { font-weight: 600; font-size: 16px; }
+
+.text-input {
+  width: 100%; font-size: 22px; padding: 14px; border: 2px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text);
+}
+.text-input:focus { outline: none; border-color: var(--primary); }
+.scan-input { font-family: ui-monospace, monospace; letter-spacing: 1px; }
+.pin-input, .kg-input { font-size: 30px; text-align: center; letter-spacing: 4px; }
+
+.btn {
+  width: 100%; border: 0; border-radius: 12px; padding: 16px; font-size: 20px; font-weight: 700; cursor: pointer;
+}
+.btn:disabled { opacity: 0.45; }
+.btn-big { padding: 22px; font-size: 24px; }
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:active { background: var(--primary-dark); }
+.btn-warning { background: #fff7ed; color: var(--warning); border: 2px solid #fed7aa; }
+.btn-ghost { background: transparent; color: var(--muted); border: 2px solid var(--border); }
+.btn-light { background: rgba(255, 255, 255, 0.92); color: var(--text); }
+.btn-link { background: none; border: 0; color: var(--muted); font-size: 16px; text-decoration: underline; padding: 6px; }
+
+.choice-list { display: flex; flex-direction: column; gap: 8px; }
+.choice {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left;
+  width: 100%; padding: 16px; font-size: 20px; font-weight: 600; background: var(--card); color: var(--text);
+  border: 2px solid var(--border); border-radius: 12px;
+}
+.choice-meta { font-size: 15px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.pin-box { display: flex; flex-direction: column; gap: 10px; }
+.pin-name { font-size: 26px; font-weight: 700; text-align: center; }
+
+.topbar { display: flex; justify-content: space-between; align-items: center; }
+.cutter-name { font-weight: 700; font-size: 20px; }
+.model-bar {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; text-align: left; gap: 0 10px;
+  width: 100%; padding: 14px 16px; background: var(--text); color: #fff; border: 0; border-radius: 14px;
+}
+.model-bar-label { font-size: 14px; opacity: 0.7; grid-column: 1 / 3; }
+.model-bar-name { font-size: 28px; font-weight: 800; }
+.model-bar-change { font-size: 14px; opacity: 0.7; align-self: center; justify-self: end; text-decoration: underline; }
+
+.roll-list { display: flex; flex-direction: column; gap: 8px; }
+.roll-item {
+  display: flex; justify-content: space-between; width: 100%; padding: 14px; font-size: 18px; text-align: left;
+  background: var(--card); color: var(--text); border: 2px solid var(--border); border-radius: 12px;
+}
+.roll-item b { font-family: ui-monospace, monospace; }
+
+.roll-code { font-family: ui-monospace, monospace; font-size: 22px; color: var(--muted); }
+.roll-model { font-size: 34px; font-weight: 800; line-height: 1.1; }
+.roll-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 20px; }
+.roll-facts dt { color: var(--muted); }
+.roll-facts dd { margin: 0; font-weight: 700; }
+.alert { padding: 14px; border-radius: 12px; font-size: 20px; font-weight: 700; }
+.alert-danger { background: var(--danger-light); color: var(--danger); border: 2px solid #fecaca; }
+
+.flash {
+  position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px;
+  padding: 24px; text-align: center; color: #fff; z-index: 10;
+}
+.flash[hidden] { display: none; }
+.flash.ok { background: var(--primary); }
+.flash.error { background: var(--danger); }
+.flash-title { font-size: 34px; font-weight: 800; }
+.flash-text { font-size: 22px; white-space: pre-line; }
+.flash .btn { max-width: 360px; }

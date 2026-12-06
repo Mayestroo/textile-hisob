@@ -66,8 +66,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   company_patta_sequences,
   model_order_prices,
   party_order_prices,
-  company_expenses
+  company_expenses,
+  fabric_types,
+  fabric_receipts,
+  company_roll_sequences,
+  fabric_rolls,
+  cutters,
+  cutting_scanner_pairings,
+  cutting_scanners,
+  cutter_sessions,
+  cutter_login_attempts
 TO novda_app;
+
+-- Fabric roll movements are the warehouse ledger: read and insert only.
+GRANT SELECT, INSERT ON TABLE roll_movements TO novda_app;
 
 -- Resolution evidence is append-only. Application code can read/insert but
 -- cannot mutate or delete fences and audit rows.

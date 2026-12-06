@@ -12,6 +12,7 @@ const { authenticateOperator, revokeOperatorSession } = require('./auth/operator
 const { registerActivationRoutes } = require('./modules/activation/activationRoutes.cjs');
 const { registerWorkerRoutes } = require('./modules/workers/workerRoutes.cjs');
 const { registerAdminDashboardRoutes } = require('./modules/admin/adminDashboardRoutes.cjs');
+const { registerWarehouseDeviceRoutes, registerCuttingRoutes } = require('./modules/warehouse/warehouseRoutes.cjs');
 const { getPeriodArchive } = require('./modules/sync/workbookOperations.cjs');
 const { createAllocationResolutionHandler, createAllocationReviewListHandler, readAudit } = require('./modules/sync/allocationResolution.cjs');
 const { createWorker } = require('./modules/workers/workerCreation.cjs');
@@ -78,6 +79,13 @@ function buildFastifyServer(options = {}) {
     fetchImpl: options.fetchImpl,
     dashboard: options.adminDashboard,
     publicKey: options.licensePublicKey
+  });
+
+  // Cutting scanners (TSD) authenticate with their own paired scanner token and cutter PIN session.
+  registerCuttingRoutes(app, {
+    pool,
+    businessMutationFence,
+    cuttingWebAppPath: options.cuttingWebAppPath
   });
 
   // Health check endpoints (unauthenticated)
@@ -173,6 +181,9 @@ function buildFastifyServer(options = {}) {
         return reply.code(status).send({ success: false, error: { code: error.code || 'PERIOD_ARCHIVE_READ_FAILED', message: error.message } });
       }
     });
+
+    // Fabric warehouse ("Ombor") for licensed desktops.
+    registerWarehouseDeviceRoutes(apiScope, { pool, businessMutationFence });
 
     // Party Sequence Leases Endpoints
     apiScope.post('/api/leases/party', { preHandler: businessMutationFence }, leasesHandler.acquirePartyLease);

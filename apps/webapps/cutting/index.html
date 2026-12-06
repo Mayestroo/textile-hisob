@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#0b1b2b" />
+  <meta name="novda-cutting-webapp" content="1" />
+  <title>Bichuv — skaner</title>
+  <link rel="stylesheet" href="/cutting/cutting.css" />
+</head>
+<body>
+  <!-- 1. Pair this scanner once -->
+  <section id="pairScreen" class="screen" hidden>
+    <h1>Skanerni ulash</h1>
+    <p class="hint">Kompyuterdagi <b>Ombor → Skanerlar</b> bo'limida «Skaner ulash» bosing va chiqqan QR kodni skanerlang.</p>
+    <label class="field-label" for="pairLabel">Skaner nomi</label>
+    <input id="pairLabel" class="text-input" type="text" maxlength="80" value="TSD" autocomplete="off" />
+    <label class="field-label" for="pairInput">Ulash kodi</label>
+    <input id="pairInput" class="text-input scan-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="QR kodni skanerlang" />
+    <button id="pairButton" class="btn btn-primary" type="button">Ulash</button>
+  </section>
+
+  <!-- 2. Cutter chooses their name and enters a PIN -->
+  <section id="loginScreen" class="screen" hidden>
+    <h1>Kim ishlayapti?</h1>
+    <div id="cutterList" class="choice-list"></div>
+    <div id="pinBox" class="pin-box" hidden>
+      <div class="pin-name" id="pinName"></div>
+      <label class="field-label" for="pinInput">PIN kod</label>
+      <input id="pinInput" class="text-input pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+      <button id="loginButton" class="btn btn-primary" type="button">Kirish</button>
+      <button id="pinBack" class="btn btn-ghost" type="button">Orqaga</button>
+    </div>
+  </section>
+
+  <!-- 3. Model chooser -->
+  <section id="modelScreen" class="screen" hidden>
+    <h1>Qaysi model bichilyapti?</h1>
+    <input id="modelFilter" class="text-input" type="search" placeholder="Qidirish" autocomplete="off" />
+    <div id="modelList" class="choice-list"></div>
+    <button id="modelBack" class="btn btn-ghost" type="button">Orqaga</button>
+  </section>
+
+  <!-- 4. Main: scan rolls -->
+  <section id="mainScreen" class="screen" hidden>
+    <header class="topbar">
+      <span id="cutterName" class="cutter-name"></span>
+      <button id="logoutButton" class="btn-link" type="button">Chiqish</button>
+    </header>
+    <button id="modelBar" class="model-bar" type="button">
+      <span class="model-bar-label">Model</span>
+      <span id="modelBarName" class="model-bar-name">Tanlanmagan</span>
+      <span class="model-bar-change">o'zgartirish</span>
+    </button>
+    <input id="scanInput" class="text-input scan-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Rulon QR kodini skanerlang" />
+    <h2>Mendagi rulonlar</h2>
+    <div id="myRolls" class="roll-list"></div>
+    <p id="myRollsEmpty" class="hint">Hozir sizda bichuvdagi rulon yo'q.</p>
+  </section>
+
+  <!-- 5. Roll card -->
+  <section id="rollScreen" class="screen" hidden>
+    <div id="rollCode" class="roll-code"></div>
+    <div id="rollModel" class="roll-model"></div>
+    <div id="rollMismatch" class="alert alert-danger" hidden></div>
+    <dl class="roll-facts">
+      <dt>Rang</dt><dd id="rollColor"></dd>
+      <dt>Mato</dt><dd id="rollFabric"></dd>
+      <dt>Og'irlik</dt><dd id="rollKg"></dd>
+      <dt>Holat</dt><dd id="rollStatus"></dd>
+    </dl>
+    <div id="takeBox" hidden>
+      <button id="takeButton" class="btn btn-primary btn-big" type="button">Bichuvga olish</button>
+    </div>
+    <div id="returnBox" hidden>
+      <label class="field-label" for="leftoverInput">Qoldiq og'irligi (kg)</label>
+      <input id="leftoverInput" class="text-input kg-input" type="text" inputmode="decimal" autocomplete="off" placeholder="masalan 3.20" />
+      <button id="returnButton" class="btn btn-primary btn-big" type="button">Qoldiqni saqlash</button>
+      <button id="finishButton" class="btn btn-warning" type="button">To'liq ishlatildi (qoldiq yo'q)</button>
+    </div>
+    <button id="rollBack" class="btn btn-ghost" type="button">Orqaga</button>
+  </section>
+
+  <!-- Feedback that a cutter can read from a distance -->
+  <div id="flash" class="flash" hidden>
+    <div id="flashTitle" class="flash-title"></div>
+    <div id="flashText" class="flash-text"></div>
+    <button id="flashRetry" class="btn btn-light" type="button" hidden>Qayta urinish</button>
+    <button id="flashClose" class="btn btn-light" type="button">Yopish</button>
+  </div>
+
+  <script src="/cutting/cutting.js"></script>
+</body>
+</html>
