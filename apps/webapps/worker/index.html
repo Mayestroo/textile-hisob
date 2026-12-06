@@ -236,7 +236,6 @@
     </section>
   </main>
 
-  <script src="/worker-app-assets/worker.js"></script>
   </div>
   <!-- FIXED BOTTOM NAVIGATION BAR FOR WORKERS -->
   <nav class="bottom-nav">
@@ -298,5 +297,7 @@
       <div class="op-detail-body" id="opDetailBody"></div>
     </div>
   </div>
+  <!-- Loaded last: worker.js binds listeners to elements above (incl. #opDetailModal). -->
+  <script src="/worker-app-assets/worker.js"></script>
 </body>
 </html>
