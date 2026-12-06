@@ -64,3 +64,12 @@
 .wh-qr-box { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .wh-qr-box svg { border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
 .wh-pair-code { font-family: ui-monospace, Consolas, monospace; font-size: 18px; letter-spacing: 2px; }
+
+.wh-scale { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface-subtle); }
+.wh-scale-display { min-width: 170px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 26px; font-weight: 800;
+  font-variant-numeric: tabular-nums; text-align: right; background: #0b1b2b; color: #e2e8f0; }
+.wh-scale-display.settled { color: #34d399; }
+.wh-scale-display.moving { color: #fbbf24; }
+.wh-scale-display.off { color: #64748b; }
+.wh-scale-flag { display: block; font-size: 10px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; opacity: 0.8; }
+.wh-scale-ports { margin-top: 10px; padding: 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); max-width: 420px; }

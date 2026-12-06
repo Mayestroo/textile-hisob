@@ -10,6 +10,7 @@ const child_process = require('child_process');
 const license = require('./license/license.cjs');
 const { isAllowedUpdateUrl, resolveAllowedRedirect, blockUnverifiedUpdate } = require('./security/updateSecurity.cjs');
 const { configureSecureWebContents } = require('./security/windowSecurity.cjs');
+const { configureSerialPortAccess } = require('./security/serialPortAccess.cjs');
 const { isValidCompanyId, validateRequestedCompanyId } = require('./auth/companyAuthority.cjs');
 const { rejectRendererCompanyAssignment, rejectRendererLicenseSettings } = require('./security/licenseBoundary.cjs');
 const { registerLicenseIpcHandlers } = require('./ipc/licenseIpcHandlers.cjs');
@@ -1507,6 +1508,12 @@ ipcMain.handle('install-app-update', async (event, { filePath }) => {
 });
 
 // ==================== WINDOW ====================
+let serialPortAccess = null;
+
+ipcMain.handle('serial-port-choose', (_event, portId) => ({
+  success: Boolean(serialPortAccess && serialPortAccess.choosePort(typeof portId === 'string' ? portId : ''))
+}));
+
 async function createWindow() {
   if (selectedRuntimeMode === 'sync') {
     try {
@@ -1545,6 +1552,13 @@ async function createWindow() {
     appEntryPath: indexHtml,
     openExternal: (url) => shell.openExternal(url)
   });
+  if (!serialPortAccess) {
+    // Warehouse scale over COM/USB-serial: only this window, port picked in the app's own list.
+    serialPortAccess = configureSerialPortAccess(mainWindow.webContents.session, {
+      isTrustedContents: (contents) => Boolean(mainWindow) && contents === mainWindow.webContents,
+      sendPortList: (contents, ports) => contents.send('serial-port-list', ports)
+    });
+  }
   mainWindow.loadFile(indexHtml);
 
   mainWindow.webContents.on('console-message', (event) => {

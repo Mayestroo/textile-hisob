@@ -5,6 +5,9 @@ import {
   formatKg, newOpId, parseKgInput, STATUS_LABELS, todayIso, warehouseCall, WarehouseError, warehouseMessage,
   type Receipt, type Roll
 } from '../warehouseApi';
+import { useScale } from '../scale/useScale';
+import { ScalePanel } from '../scale/ScalePanel';
+import { gramsToKgText } from '../scale/scaleParser';
 import { listPrinters, loadLabelSettings, printRollLabel, saveLabelSettings, type LabelPrinterSettings, type PrinterInfo } from '../labelPrinter';
 
 /**
@@ -34,6 +37,11 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [showPrinter, setShowPrinter] = useState(false);
   const action = useAction();
+  // A settled scale weight fills the field; the person still confirms with Enter.
+  const scale = useScale((grams) => {
+    setKg(gramsToKgText(grams));
+    kgRef.current?.focus();
+  });
 
   const loadReceipts = useCallback(async () => {
     const data = await warehouseCall<{ receipts: Receipt[] }>(companyId, 'GET', '/api/warehouse/receipts');
@@ -104,6 +112,7 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
       throw error;
     }
     pending.current = null;
+    scale.markSaved();
     setLastRoll(data.roll);
     setRolls((current) => [data.roll, ...current.filter((roll) => roll.rollId !== data.roll.rollId)]);
     setKg('');
@@ -217,9 +226,7 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
               {label.autoPrint ? 'Saqlash va stiker' : 'Saqlash'}
             </button>
           </div>
-          <div className="wh-muted" style={{ fontSize: 12, marginTop: 6 }}>
-            Tarozi hali ulanmagan — og‘irlikni tarozidan o‘qib yozing va Enter bosing.
-          </div>
+          <ScalePanel scale={scale} />
 
           {lastRoll && (
             <div className="wh-last-roll">
