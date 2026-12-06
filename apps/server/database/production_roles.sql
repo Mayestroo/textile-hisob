@@ -63,7 +63,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   company_batch_settings,
   patta_batch_settings,
   period_archives,
-  company_patta_sequences
+  company_patta_sequences,
+  model_order_prices,
+  party_order_prices,
+  company_expenses
 TO novda_app;
 
 -- Resolution evidence is append-only. Application code can read/insert but
