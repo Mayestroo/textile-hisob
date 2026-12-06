@@ -53,6 +53,15 @@ describe('worker server data rendering', () => {
     sessionStorage.clear();
   });
 
+  it('loads worker.js after every element it binds listeners to (operation detail modal included)', () => {
+    const scriptAt = html.indexOf('/worker-app-assets/worker.js');
+    expect(scriptAt).toBeGreaterThan(-1);
+    for (const id of ['opDetailModal', 'opDetailCloseBtn', 'opDetailFilterInput', 'modelsBreakdownList', 'opsFullList']) {
+      expect(html.indexOf(`id="${id}"`), id).toBeGreaterThan(-1);
+      expect(html.indexOf(`id="${id}"`), id).toBeLessThan(scriptAt);
+    }
+  });
+
   it('renders server identity, payroll, operations, issued quantity and personal work without demo replacements', async () => {
     const app = await boot();
     expect(document.getElementById('workerNameHeader')!.textContent).toBe('Server Worker');

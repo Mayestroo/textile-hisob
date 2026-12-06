@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createAdminDashboardService } = require('./adminDashboard.cjs');
+const { createCompanyProfitService } = require('./companyProfit.cjs');
 const { createAdminWebSession, verifyAdminWebSession } = require('./adminWebAuth.cjs');
 const { assertCompanyAccess, resolveAdminAccess, scopeCompanyFilters } = require('./adminAccess.cjs');
 const { readSecret, serviceTokenGuard } = require('../activation/activationRoutes.cjs');
@@ -96,6 +97,7 @@ function registerAdminDashboardRoutes(app, options = {}) {
     pool: options.pool,
     publicKey: options.publicKey
   });
+  const profit = options.profit || (pool ? createCompanyProfitService({ pool }) : null);
 
   async function adminSessionGuard(request, reply) {
     const authorization = typeof request.headers.authorization === 'string'
@@ -354,6 +356,32 @@ function registerAdminDashboardRoutes(app, options = {}) {
     }));
   app.get('/api/admin/webapp/balances', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => dashboard.getBalances(scopeCompanyFilters(request.adminAccess, request.query || {}))));
+
+  // Net profit ("Sof foyda"): order prices, expenses and the period summary.
+  function profitService() {
+    if (!profit) throw Object.assign(new Error('ADMIN_PROFIT_UNAVAILABLE'), { code: 'ADMIN_PROFIT_UNAVAILABLE', statusCode: 503 });
+    return profit;
+  }
+  app.get('/api/admin/webapp/profit', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().profitSummary(scopeCompanyFilters(request.adminAccess, request.query || {}))));
+  app.get('/api/admin/webapp/order-prices', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().listOrderPrices(scopeCompanyFilters(request.adminAccess, request.query || {}))));
+  app.put('/api/admin/webapp/companies/:companyId/models/:modelId/order-price', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().setModelOrderPrice(request.adminSession.telegramId, {
+      companyId: scopedCompany(request, request.params.companyId), modelId: request.params.modelId, price: request.body?.price
+    })));
+  app.put('/api/admin/webapp/companies/:companyId/parties/:partyRecordId/order-price', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().setPartyOrderPrice(request.adminSession.telegramId, {
+      companyId: scopedCompany(request, request.params.companyId), partyRecordId: request.params.partyRecordId, price: request.body?.price
+    })));
+  app.post('/api/admin/webapp/companies/:companyId/expenses', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().addExpense(request.adminSession.telegramId, {
+      ...(request.body || {}), companyId: scopedCompany(request, request.params.companyId)
+    })));
+  app.delete('/api/admin/webapp/companies/:companyId/expenses/:expenseId', { preHandler: adminSessionGuard }, async (request, reply) =>
+    invoke(request, reply, async () => profitService().voidExpense(request.adminSession.telegramId, {
+      companyId: scopedCompany(request, request.params.companyId), expenseId: request.params.expenseId
+    })));
 }
 
 module.exports = {

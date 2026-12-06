@@ -40,6 +40,17 @@ describe('company admin WebApp security and usability', () => {
     expect(html).toContain('https://telegram.org/js/telegram-web-app.js');
   });
 
+  it('offers the net profit section with order prices and idempotent expenses', () => {
+    expect(html).toContain('data-co-tab="profit"');
+    expect(html).toContain('data-co-screen="profit"');
+    for (const id of ['companyProfitNet', 'companyProfitRevenue', 'companyProfitPiecework', 'companyProfitOklad', 'companyProfitExpenses',
+      'companyProfitModels', 'companyExpenses', 'companyPriceSheet', 'companyExpenseSheet']) expect(html).toContain(`id="${id}"`);
+    expect(javascript).toContain('${API}/profit');
+    expect(javascript).toContain('/order-price');
+    expect(javascript).toContain('companyPanel.expenseDraftId = crypto.randomUUID()');
+    expect(css).toContain('repeat(5, 1fr)');
+  });
+
   it('supports mobile screens and accessible feedback', () => {
     expect(css).toContain('@media (max-width: 820px)');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');

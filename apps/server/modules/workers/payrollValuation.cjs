@@ -16,7 +16,7 @@ function validatePeriodId(value) {
 
 const dateOnly = (value) => value == null ? null : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 
-async function loadPayroll(client, companyId, requestedPeriodId, boundWorker = null) {
+async function loadPayroll(client, companyId, requestedPeriodId, boundWorker = null, options = {}) {
   const periodId = validatePeriodId(requestedPeriodId);
   const periods = await client.query(`SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed FROM periods
     WHERE company_id = $1 AND (($2::VARCHAR IS NOT NULL AND id = $2) OR ($2::VARCHAR IS NULL AND is_closed = 0))
@@ -24,7 +24,8 @@ async function loadPayroll(client, companyId, requestedPeriodId, boundWorker = n
   const period = periods.rows[0] || null;
   if (periodId && !period) throw periodError('PERIOD_NOT_FOUND', 404);
   const workers = boundWorker ? [boundWorker] : (await client.query(`SELECT id AS worker_id, name AS worker_name, staj
-    FROM workers WHERE company_id = $1 AND status = 'ACTIVE' ORDER BY id`, [companyId])).rows;
+    FROM workers WHERE company_id = $1 AND ($2::BOOLEAN OR status = 'ACTIVE') ORDER BY id`,
+    [companyId, options.includeInactiveWorkers === true])).rows;
   const workerId = boundWorker ? Number(boundWorker.worker_id) : null;
   const facts = period ? await client.query(`SELECT e.worker_id, t.model_id, m.name AS model_name, e.op_name,
       e.qty::TEXT AS qty, e.rate_snapshot::TEXT AS rate, t.period_id

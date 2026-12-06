@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#ffffff" />
   <meta name="color-scheme" content="light" />
   <meta name="supported-color-schemes" content="light" />
-  <meta name="novda-admin-webapp-version" content="-20261204" />
+  <meta name="novda-admin-webapp-version" content="-20261206" />
   <title>Novda — Boshqaruv paneli</title>
   <link rel="stylesheet" href="/admin-app/admin.css" />
   <link rel="stylesheet" href="/admin-app/company-admin.css" />
@@ -44,6 +44,9 @@
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/></symbol>
       <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></symbol>
       <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></symbol>
+      <symbol id="i-trend" viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
       <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8a15 15 0 0 0-11.3-3.7M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-1.7-1.3M2 2l20 20"/></symbol>
     </defs>
   </svg>
@@ -206,6 +209,44 @@
           <article><i class="green"><svg class="co-i"><use href="#i-shield"/></svg></i><span><strong>Litsenziya</strong><small id="companyLicenseStatus">Holat olinmoqda</small></span><em id="companyLicenseBadge" class="co-pill">—</em></article>
         </div>
         <p id="companyLastSync" class="co-footnote">—</p>
+      </section>
+
+      <!-- NET PROFIT -->
+      <section class="co-screen" data-co-screen="profit">
+        <div class="co-heading co-heading-stack"><h1>Sof foyda</h1><span id="companyProfitPeriod" class="co-muted">—</span></div>
+
+        <article id="companyProfitHero" class="co-hero co-profit-hero">
+          <span class="co-hero-label">Sof foyda</span>
+          <div class="co-hero-value"><strong id="companyProfitNet">—</strong> <small>so‘m</small></div>
+          <span id="companyProfitMargin" class="co-hero-sub">—</span>
+        </article>
+
+        <div id="companyProfitNotice" class="co-notice co-notice-warn" role="note" hidden></div>
+
+        <div class="co-card co-profit-formula">
+          <div><span>Daromad <small id="companyProfitQty"></small></span><strong id="companyProfitRevenue" class="tone-green">—</strong></div>
+          <div><span>Ishbay haqi</span><strong id="companyProfitPiecework" class="tone-red">—</strong></div>
+          <div class="is-subtotal"><span>Yalpi foyda</span><strong id="companyProfitGross">—</strong></div>
+          <div><span>Oklad</span><strong id="companyProfitOklad" class="tone-red">—</strong></div>
+          <div><span>Jarima (ushlangan)</span><strong id="companyProfitFine" class="tone-green">—</strong></div>
+          <div><span>Chiqim</span><strong id="companyProfitExpenses" class="tone-red">—</strong></div>
+          <div class="is-total"><span>Sof foyda</span><strong id="companyProfitNetRow">—</strong></div>
+        </div>
+
+        <div class="co-section-row">
+          <strong>MODELLAR BO‘YICHA</strong>
+          <span class="co-muted co-profit-hint">Narx qo‘yish uchun modelni bosing</span>
+        </div>
+        <div class="co-card co-breakdown">
+          <div class="co-profit-row co-profit-head"><span>Model</span><span>Dona</span><span>Yalpi foyda</span></div>
+          <div id="companyProfitModels" class="co-breakdown-list"></div>
+        </div>
+
+        <div class="co-section-row">
+          <strong>CHIQIMLAR · <span id="companyExpenseCount">0</span></strong>
+          <button id="companyExpenseAdd" type="button" class="co-link"><svg class="co-i co-i-sm"><use href="#i-plus"/></svg> Chiqim qo‘shish</button>
+        </div>
+        <div id="companyExpenses" class="co-card co-list-card"></div>
       </section>
 
       <!-- MODELS & RATES -->
@@ -374,6 +415,7 @@
       <button class="selected" data-co-tab="home" type="button"><svg class="co-i"><use href="#i-home"/></svg><span>Bosh sahifa</span></button>
       <button data-co-tab="workers" type="button"><svg class="co-i"><use href="#i-users"/></svg><span>Ishchilar</span></button>
       <button data-co-tab="parties" type="button"><svg class="co-i"><use href="#i-tag"/></svg><span>Pattalar</span></button>
+      <button data-co-tab="profit" type="button"><svg class="co-i"><use href="#i-trend"/></svg><span>Sof foyda</span></button>
       <button data-co-tab="settings" type="button"><svg class="co-i"><use href="#i-sliders"/></svg><span>Sozlamalar</span></button>
     </nav>
 
@@ -395,6 +437,57 @@
         </div>
         <div id="companySheetPartyMeta" class="co-sheet-party-meta"></div>
         <button id="companySheetGoModel" class="co-primary-button" type="button">Operatsiya narxlarini ochish</button>
+      </div>
+    </div>
+
+    <!-- Order price sheet -->
+    <div id="companyPriceSheet" class="co-sheet-backdrop" hidden>
+      <div class="co-sheet-card" role="dialog" aria-modal="true" aria-labelledby="companyPriceSheetTitle">
+        <div class="co-sheet-header">
+          <div>
+            <h3 id="companyPriceSheetTitle">Buyurtma narxi</h3>
+            <span id="companyPriceSheetModel" class="co-muted">—</span>
+          </div>
+          <button id="companyPriceSheetClose" class="co-icon-btn" type="button" aria-label="Yopish"><svg class="co-i"><use href="#i-close"/></svg></button>
+        </div>
+        <label class="co-field-label" for="companyOrderPriceInput">Bir dona uchun buyurtma narxi</label>
+        <div class="co-amount-box">
+          <input id="companyOrderPriceInput" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
+          <span>so‘m</span>
+        </div>
+        <div class="co-mini-grid co-mini-grid-2">
+          <div><span>Model narxi (operatsiyalar)</span><strong id="companyPriceSheetRate">0 so‘m</strong></div>
+          <div><span>Bir donadagi farq</span><strong id="companyPriceSheetDiff">—</strong></div>
+        </div>
+        <div id="companyPartyPricesBlock" hidden>
+          <p class="co-section-caption">PARTIYA UCHUN ALOHIDA NARX</p>
+          <p class="co-muted co-profit-hint">Bo‘sh qoldirilsa, model narxi olinadi.</p>
+          <div id="companyPartyPrices" class="co-card co-operation-list"></div>
+        </div>
+        <button id="companyPriceSave" class="co-primary-button" type="button">Saqlash</button>
+      </div>
+    </div>
+
+    <!-- Expense sheet -->
+    <div id="companyExpenseSheet" class="co-sheet-backdrop" hidden>
+      <div class="co-sheet-card" role="dialog" aria-modal="true" aria-labelledby="companyExpenseSheetTitle">
+        <div class="co-sheet-header">
+          <div>
+            <h3 id="companyExpenseSheetTitle">Chiqim qo‘shish</h3>
+            <span id="companyExpenseSheetPeriod" class="co-muted">—</span>
+          </div>
+          <button id="companyExpenseSheetClose" class="co-icon-btn" type="button" aria-label="Yopish"><svg class="co-i"><use href="#i-close"/></svg></button>
+        </div>
+        <label class="co-field-label" for="companyExpenseAmount">Summa</label>
+        <div class="co-amount-box">
+          <input id="companyExpenseAmount" type="text" inputmode="numeric" placeholder="0" autocomplete="off" />
+          <span>so‘m</span>
+        </div>
+        <label class="co-field-label" for="companyExpenseDate">Sana</label>
+        <input id="companyExpenseDate" class="co-text-input" type="date" />
+        <label class="co-field-label" for="companyExpenseNote">Izoh</label>
+        <input id="companyExpenseNote" class="co-text-input" type="text" maxlength="200" placeholder="Masalan: ijara, svet, transport" autocomplete="off" />
+        <button id="companyExpenseSave" class="co-primary-button" type="button">Chiqimni saqlash</button>
       </div>
     </div>
 

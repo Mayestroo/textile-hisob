@@ -273,6 +273,8 @@
     if (!byId('companyConfirmSheet').hidden) return closeSheet('companyConfirmSheet');
     if (!byId('companyPeriodSheet').hidden) return closeSheet('companyPeriodSheet');
     if (!byId('companyModelSheet').hidden) return closeSheet('companyModelSheet');
+    if (!byId('companyPriceSheet').hidden) return closeSheet('companyPriceSheet');
+    if (!byId('companyExpenseSheet').hidden) return closeSheet('companyExpenseSheet');
     const screen = currentScreen();
     if (screen === 'advance-success') {
       if (companyPanel.selectedWorker) openCompanyWorker(companyPanel.selectedWorker);
@@ -382,7 +384,8 @@
     if (companyPanel.companyId !== companyId) {
       Object.assign(companyPanel, { periodId: '', periods: [], workers: [], payroll: [], parties: [],
         models: [], tickets: [], workSummary: null, selectedWorker: null, selectedModel: null, pickMode: null,
-        workerFilter: 'all', partyFilter: 'active', workerQuery: '', rateDraft: null, dailyDate: tashkentToday() });
+        workerFilter: 'all', partyFilter: 'active', workerQuery: '', rateDraft: null, dailyDate: tashkentToday(),
+        profit: null, orderPrices: null, priceSheet: null, expenseDraftId: null });
     }
     companyPanel.companyId = companyId;
     const [companies, periods] = await Promise.all([
@@ -1296,6 +1299,267 @@
     }
   }
 
+  /* ---------- Net profit ("Sof foyda") ---------- */
+  const PROFIT_REASON_TEXT = {
+    ORDER_PRICE_MISSING: 'buyurtma narxi qo‘yilmagan modellar bor',
+    OPERATION_RATE_MISSING: 'narxi yo‘q operatsiyalar bor',
+    PAYROLL_INCOMPLETE: 'ish haqi hisobi to‘liq emas'
+  };
+  function profitMoney(value) { return value == null ? '—' : signedMoney(value); }
+  function parseMoneyInput(value) {
+    const text = String(value || '').replace(/[\s  ]/g, '').replace(',', '.');
+    if (!text) return null;
+    return /^\d+(\.\d{1,2})?$/.test(text) ? Number(text) : NaN;
+  }
+
+  async function loadProfit() {
+    const { companyId, periodId } = companyPanel;
+    const version = companyPanel.profitVersion = (companyPanel.profitVersion || 0) + 1;
+    const isCurrent = () => companyPanel.companyId === companyId && companyPanel.periodId === periodId && companyPanel.profitVersion === version;
+    if (!companyPanel.profit || companyPanel.profit.companyId !== companyId || companyPanel.profit.period?.periodId !== periodId) {
+      companyPanel.profit = null;
+      renderProfit();
+    }
+    try {
+      const [profitRes, pricesRes] = await Promise.all([
+        request(withQuery(`${API}/profit`, payrollQuery())),
+        request(withQuery(`${API}/order-prices`, { companyId }))
+      ]);
+      if (!isCurrent()) return;
+      companyPanel.profit = profitRes.profit || null;
+      companyPanel.orderPrices = pricesRes.orderPrices || { models: [], parties: [] };
+      renderProfit();
+    } catch (error) {
+      if (!isCurrent()) return;
+      coToast(`Sof foyda olinmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  function renderProfit() {
+    const profit = companyPanel.profit;
+    const totals = profit?.totals || null;
+    const period = profit?.period || selectedPeriod();
+    setText('companyProfitPeriod', period ? `${period.name || 'Davr'}${period.isClosed ? ' · yopilgan' : ''}` : 'Davr tanlanmagan');
+    const net = totals ? Number(totals.netProfit) : null;
+    setText('companyProfitNet', totals ? signedMoney(net) : '…');
+    byId('companyProfitHero')?.classList.toggle('is-loss', net != null && net < 0);
+    setText('companyProfitMargin', !totals ? 'Hisoblanmoqda…'
+      : totals.marginPercent == null ? 'Daromad yo‘q — rentabellik hisoblanmadi'
+      : `Rentabellik: ${String(totals.marginPercent).replace('.', ',')}% · ${number(totals.qty)} dona`);
+    setText('companyProfitRevenue', profitMoney(totals?.revenue));
+    setText('companyProfitQty', totals ? `· ${number(totals.qty)} dona` : '');
+    setText('companyProfitPiecework', totals ? `−${coMoney(totals.piecework)}` : '—');
+    setText('companyProfitGross', profitMoney(totals?.grossProfit));
+    setText('companyProfitOklad', totals ? `−${coMoney(totals.oklad)}` : '—');
+    setText('companyProfitFine', totals ? `+${coMoney(totals.jarima)}` : '—');
+    setText('companyProfitExpenses', totals ? `−${coMoney(totals.expenses)}` : '—');
+    setText('companyProfitNetRow', totals ? `${signedMoney(net)} so‘m` : '—');
+
+    const notice = byId('companyProfitNotice');
+    const warnings = (profit?.warnings || []).filter((warning) => PROFIT_REASON_TEXT[warning.code]);
+    if (notice) {
+      const missing = (profit?.warnings || []).find((warning) => warning.code === 'ORDER_PRICE_MISSING');
+      const parts = warnings.map((warning) => PROFIT_REASON_TEXT[warning.code]);
+      let text = parts.length ? `⚠️ Hisob to‘liq emas: ${parts.join(', ')}.` : '';
+      if (missing) text += ` Narxsiz: ${missing.models.map((model) => `${model.name} (${number(model.qty)} dona)`).join(', ')}.`;
+      if (profit && !profit.period) text = 'Davr mavjud emas; sof foyda hisoblanmadi.';
+      notice.textContent = text;
+      notice.hidden = !text;
+    }
+
+    const modelsHost = byId('companyProfitModels');
+    modelsHost.replaceChildren();
+    const models = profit?.models || [];
+    if (!profit) modelsHost.appendChild(coText('p', 'co-empty', 'Yuklanmoqda…'));
+    else if (!models.length) modelsHost.appendChild(coText('p', 'co-empty', 'Bu davrda tasdiqlangan patta yo‘q.'));
+    for (const model of models) {
+      const row = coText('button', 'co-profit-row');
+      row.type = 'button';
+      row.setAttribute('aria-label', `${model.name} buyurtma narxi`);
+      const name = coText('span');
+      name.appendChild(coText('b', '', model.name));
+      const priceText = model.orderPrice == null
+        ? 'Buyurtma narxi yo‘q'
+        : `${coMoney(model.orderPrice)} − ${coMoney(model.modelRate)} = ${signedMoney(model.orderPrice - model.modelRate)} so‘m/dona`;
+      name.appendChild(coText('small', model.unpricedQty > 0 ? 'is-missing' : '', priceText));
+      row.append(name, coText('span', '', number(model.qty)),
+        coText('span', model.grossProfit < 0 ? 'tone-red' : '', signedMoney(model.grossProfit)));
+      row.addEventListener('click', () => openPriceSheet(model));
+      modelsHost.appendChild(row);
+    }
+
+    const expenses = profit?.expenses || [];
+    setText('companyExpenseCount', expenses.length);
+    const expensesHost = byId('companyExpenses');
+    expensesHost.replaceChildren();
+    const closed = Boolean(period?.isClosed);
+    byId('companyExpenseAdd').hidden = closed || !period;
+    if (!expenses.length) expensesHost.appendChild(coText('p', 'co-empty', closed ? 'Bu davrda chiqim kiritilmagan.' : 'Chiqim kiritilmagan. “Chiqim qo‘shish” tugmasini bosing.'));
+    for (const expense of expenses) {
+      const row = coText('div', 'co-expense-row');
+      const info = coText('span');
+      info.appendChild(coText('b', '', expense.description));
+      info.appendChild(coText('small', '', expense.expenseDate ? expense.expenseDate.split('-').reverse().join('.') : ''));
+      row.append(info, coText('strong', 'tone-red', `−${coMoney(expense.amount)}`));
+      if (!closed) {
+        const remove = coText('button', 'co-icon-btn co-icon-btn-sm');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `${expense.description} chiqimini o‘chirish`);
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'co-i');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', '#i-trash');
+        svg.appendChild(use);
+        remove.appendChild(svg);
+        remove.addEventListener('click', () => { void removeExpense(expense); });
+        row.appendChild(remove);
+      }
+      expensesHost.appendChild(row);
+    }
+  }
+
+  function openPriceSheet(profitModel) {
+    const model = companyPanel.models.find((item) => item.modelId === profitModel.modelId);
+    companyPanel.priceSheet = { modelId: profitModel.modelId, initialModelPrice: profitModel.orderPrice, parties: [] };
+    setText('companyPriceSheetModel', profitModel.name);
+    const modelRate = Number(profitModel.modelRate || 0);
+    setText('companyPriceSheetRate', `${coMoney(modelRate)} so‘m`);
+    const input = byId('companyOrderPriceInput');
+    input.value = profitModel.orderPrice == null ? '' : String(profitModel.orderPrice);
+    const updateDiff = () => {
+      const price = parseMoneyInput(input.value);
+      const diff = byId('companyPriceSheetDiff');
+      if (price == null || Number.isNaN(price)) { diff.textContent = '—'; diff.className = ''; return; }
+      setTavofut('companyPriceSheetDiff', price - modelRate);
+    };
+    input.oninput = updateDiff;
+    updateDiff();
+
+    // Parties produced in this period plus the model's still-open parties.
+    const partyPrices = new Map((companyPanel.orderPrices?.parties || []).map((row) => [String(row.partyRecordId), Number(row.price)]));
+    const parties = new Map();
+    for (const party of profitModel.parties || []) {
+      if (party.partyRecordId) parties.set(party.partyRecordId, { partyRecordId: party.partyRecordId, partyNumber: party.partyNumber, qty: party.qty });
+    }
+    for (const party of companyPanel.parties) {
+      if (party.modelId !== profitModel.modelId || isPartyClosed(party) || parties.has(party.partyRecordId)) continue;
+      parties.set(party.partyRecordId, { partyRecordId: party.partyRecordId, partyNumber: party.partyNumber, qty: null });
+    }
+    const host = byId('companyPartyPrices');
+    host.replaceChildren();
+    for (const party of parties.values()) {
+      const initial = partyPrices.has(party.partyRecordId) ? partyPrices.get(party.partyRecordId) : null;
+      const row = coText('div', 'co-operation-row co-party-price-row');
+      const label = coText('strong', '', `Partiya № ${party.partyNumber || '—'}`);
+      label.appendChild(coText('small', '', party.qty == null ? 'Bu davrda patta yo‘q' : `${number(party.qty)} dona shu davrda`));
+      const wrap = coText('div', 'co-rate-input-wrap');
+      const partyInput = document.createElement('input');
+      partyInput.type = 'text'; partyInput.inputMode = 'decimal'; partyInput.placeholder = profitModel.orderPrice == null ? '—' : coMoney(profitModel.orderPrice);
+      partyInput.value = initial == null ? '' : String(initial);
+      partyInput.setAttribute('aria-label', `Partiya ${party.partyNumber || ''} narxi`);
+      wrap.append(partyInput, coText('span', 'co-rate-suffix', 'so‘m'));
+      row.append(label, wrap);
+      host.appendChild(row);
+      companyPanel.priceSheet.parties.push({ partyRecordId: party.partyRecordId, initial, input: partyInput });
+    }
+    byId('companyPartyPricesBlock').hidden = parties.size === 0;
+    byId('companyPriceSave').disabled = !model && profitModel.orderPrice == null && !parties.size;
+    openSheet('companyPriceSheet');
+  }
+
+  async function savePrices() {
+    const sheet = companyPanel.priceSheet;
+    if (!sheet) return;
+    const companyId = companyPanel.companyId;
+    const modelPrice = parseMoneyInput(byId('companyOrderPriceInput').value);
+    if (Number.isNaN(modelPrice)) return coToast('Buyurtma narxini to‘g‘ri kiriting (masalan 5500).', 'error');
+    const changes = [];
+    if (modelPrice !== sheet.initialModelPrice) {
+      changes.push([`${API}/companies/${encodeURIComponent(companyId)}/models/${encodeURIComponent(sheet.modelId)}/order-price`, modelPrice]);
+    }
+    for (const party of sheet.parties) {
+      const price = parseMoneyInput(party.input.value);
+      if (Number.isNaN(price)) return coToast('Partiya narxini to‘g‘ri kiriting yoki bo‘sh qoldiring.', 'error');
+      if (price !== party.initial) {
+        changes.push([`${API}/companies/${encodeURIComponent(companyId)}/parties/${encodeURIComponent(party.partyRecordId)}/order-price`, price]);
+      }
+    }
+    if (!changes.length) { closeSheet('companyPriceSheet'); return; }
+    const button = byId('companyPriceSave');
+    button.disabled = true;
+    button.textContent = 'Saqlanmoqda…';
+    try {
+      for (const [path, price] of changes) await request(path, { method: 'PUT', body: { price } });
+      haptic('success');
+      coToast('Buyurtma narxi saqlandi.');
+      closeSheet('companyPriceSheet');
+      await loadProfit();
+    } catch (error) {
+      coToast(`Narx saqlanmadi: ${errorText(error)}`, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Saqlash';
+    }
+  }
+
+  function openExpenseSheet() {
+    const period = companyPanel.profit?.period || selectedPeriod();
+    if (!period) return coToast('Davr tanlanmagan.', 'error');
+    if (period.isClosed) return coToast('Yopilgan davrga chiqim qo‘shib bo‘lmaydi.', 'error');
+    // One id per draft: a retried save after a lost response cannot record the expense twice.
+    if (!companyPanel.expenseDraftId) companyPanel.expenseDraftId = crypto.randomUUID();
+    setText('companyExpenseSheetPeriod', period.name || 'Davr');
+    const date = byId('companyExpenseDate');
+    if (!date.value) date.value = tashkentToday();
+    openSheet('companyExpenseSheet');
+    byId('companyExpenseAmount').focus();
+  }
+
+  async function saveExpense() {
+    const period = companyPanel.profit?.period || selectedPeriod();
+    if (!period || period.isClosed) return coToast('Yopilgan davrga chiqim qo‘shib bo‘lmaydi.', 'error');
+    const amount = Number(byId('companyExpenseAmount').value.replace(/\D/g, ''));
+    const expenseDate = byId('companyExpenseDate').value;
+    const description = byId('companyExpenseNote').value.trim();
+    if (!Number.isSafeInteger(amount) || amount <= 0) return coToast('Summani musbat son ko‘rinishida kiriting.', 'error');
+    if (!validIsoDate(expenseDate)) return coToast('Sanani tanlang.', 'error');
+    if (!description) return coToast('Izoh yozing (masalan: ijara).', 'error');
+    const button = byId('companyExpenseSave');
+    button.disabled = true;
+    button.textContent = 'Saqlanmoqda…';
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/expenses`, {
+        method: 'POST',
+        body: { expenseId: companyPanel.expenseDraftId || crypto.randomUUID(), periodId: period.periodId, expenseDate, amount, description }
+      });
+      companyPanel.expenseDraftId = null;
+      byId('companyExpenseAmount').value = '';
+      byId('companyExpenseNote').value = '';
+      haptic('success');
+      coToast('Chiqim saqlandi.');
+      closeSheet('companyExpenseSheet');
+      await loadProfit();
+    } catch (error) {
+      coToast(`Chiqim saqlanmadi: ${errorText(error)}`, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Chiqimni saqlash';
+    }
+  }
+
+  async function removeExpense(expense) {
+    const ok = await confirmAction('Chiqimni o‘chirish', `“${expense.description}” — ${coMoney(expense.amount)} so‘m. Sof foyda shunga ko‘payadi.`, 'O‘chirish');
+    if (!ok) return;
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/expenses/${encodeURIComponent(expense.expenseId)}`, { method: 'DELETE' });
+      haptic('success');
+      coToast('Chiqim o‘chirildi.');
+      await loadProfit();
+    } catch (error) {
+      coToast(`Chiqim o‘chirilmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
   /* ---------- Period close ---------- */
   function addDays(isoDate, days) {
     const date = new Date(`${isoDate}T00:00:00Z`);
@@ -1417,7 +1681,8 @@
     if (button.classList.contains('is-spinning')) return;
     button.classList.add('is-spinning');
     try {
-      await Promise.all([loadCompanyAdminData(), loadDailyReport(), refreshWorkerBotStatus()]);
+      await Promise.all([loadCompanyAdminData(), loadDailyReport(), refreshWorkerBotStatus(),
+        currentScreen() === 'profit' ? loadProfit() : null]);
     } finally { button.classList.remove('is-spinning'); }
   }
 
@@ -1428,6 +1693,7 @@
       coShowScreen(screen, screen);
       if (screen === 'workers') renderCompanyWorkers();
       if (screen === 'parties') renderCompanyParties();
+      if (screen === 'profit') void loadProfit();
     }));
     document.querySelectorAll('[data-co-go]').forEach((button) => button.addEventListener('click', () => {
       const target = button.dataset.coGo;
@@ -1439,6 +1705,7 @@
     byId('companyPeriodSelect').addEventListener('change', async (event) => {
       companyPanel.periodId = event.target.value;
       restoreCompanyWorkerFilter();
+      if (currentScreen() === 'profit') void loadProfit();
       await loadCompanyAdminData();
     });
     byId('companyWorkerSearch').addEventListener('input', (event) => { companyPanel.workerQuery = event.target.value; saveCompanyWorkerFilter(); renderCompanyWorkers(); });
@@ -1535,9 +1802,19 @@
     });
 
     byId('companyCloseSheet').addEventListener('click', () => closeSheet('companyModelSheet'));
+    byId('companyPriceSheetClose').addEventListener('click', () => closeSheet('companyPriceSheet'));
+    byId('companyPriceSave').addEventListener('click', () => { void savePrices(); });
+    byId('companyExpenseAdd').addEventListener('click', openExpenseSheet);
+    byId('companyExpenseSheetClose').addEventListener('click', () => closeSheet('companyExpenseSheet'));
+    byId('companyExpenseSave').addEventListener('click', () => { void saveExpense(); });
+    const expenseAmount = byId('companyExpenseAmount');
+    expenseAmount.addEventListener('input', () => {
+      const digits = expenseAmount.value.replace(/\D/g, '').slice(0, 12);
+      expenseAmount.value = digits ? coMoney(Number(digits)) : '';
+    });
     byId('companyConfirmOk').addEventListener('click', () => settleConfirm(true));
     byId('companyConfirmCancel').addEventListener('click', () => settleConfirm(false));
-    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet']) {
+    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet', 'companyPriceSheet', 'companyExpenseSheet']) {
       byId(id).addEventListener('click', (event) => {
         if (event.target !== byId(id)) return;
         if (id === 'companyConfirmSheet') settleConfirm(false); else closeSheet(id);
@@ -1546,7 +1823,7 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (!byId('companyConfirmSheet').hidden) settleConfirm(false);
-      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); }
+      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); closeSheet('companyPriceSheet'); closeSheet('companyExpenseSheet'); }
     });
   }
 

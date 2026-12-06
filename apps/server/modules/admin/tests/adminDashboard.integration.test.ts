@@ -319,6 +319,31 @@ describePostgresIntegration(' Admin Dashboard PostgreSQL integration', () => {
     expect(page.headers['cache-control']).toBe('no-store');
   });
 
+  it('computes net profit from order prices, payroll piecework, jarima and expenses', async () => {
+    const sessionToken = await exchangeSession();
+    const expenseId = '00000000-0000-4000-8000-000000000690';
+    expect((await adminRequest('PUT', `/api/admin/webapp/companies/${COMPANY_ID}/models/model-1/order-price`, { price: 20 }, sessionToken)).statusCode).toBe(200);
+    const expense = { expenseId, periodId: 'period-current', expenseDate: '2026-09-15', amount: 50, description: 'Ijara' };
+    const added = await adminRequest('POST', `/api/admin/webapp/companies/${COMPANY_ID}/expenses`, expense, sessionToken);
+    expect(added.statusCode).toBe(200);
+    // A retried submission with the same id records the expense only once.
+    expect((await adminRequest('POST', `/api/admin/webapp/companies/${COMPANY_ID}/expenses`, expense, sessionToken)).statusCode).toBe(200);
+
+    const response = await adminRequest('GET', `/api/admin/webapp/profit?companyId=${COMPANY_ID}&periodId=period-current`, undefined, sessionToken);
+    expect(response.statusCode).toBe(200);
+    // 10 pieces × 20 = 200 revenue; piecework 10 × current rate 9 = 90; JARIMA 3 is kept; AVANS 4 is ignored.
+    expect(response.json().profit.totals).toMatchObject({ revenue: 200, piecework: 90, grossProfit: 110, oklad: 0, jarima: 3, expenses: 50, netProfit: 63, qty: 10 });
+    expect(response.json().profit.models[0]).toMatchObject({ modelId: 'model-1', orderPrice: 20, modelRate: 9, unitProfit: 11 });
+
+    expect((await adminRequest('DELETE', `/api/admin/webapp/companies/${COMPANY_ID}/expenses/${expenseId}`, undefined, sessionToken)).statusCode).toBe(200);
+    expect((await pool.query('SELECT status FROM company_expenses WHERE expense_id = $1', [expenseId])).rows).toEqual([{ status: 'VOIDED' }]);
+    await pool.query(`UPDATE periods SET is_closed = 1 WHERE company_id = $1 AND id = 'period-current'`, [COMPANY_ID]);
+    const closed = await adminRequest('POST', `/api/admin/webapp/companies/${COMPANY_ID}/expenses`,
+      { ...expense, expenseId: '00000000-0000-4000-8000-000000000691' }, sessionToken);
+    expect(closed.statusCode).toBe(409);
+    expect(closed.json().error.code).toBe('PERIOD_CLOSED');
+  });
+
   it('does not grant company access without an active company grant', async () => {
     const response = await adminRequest('GET', '/api/admin/webapp/workers', undefined, createSession('99887766').token);
     expect(response.statusCode).toBe(403);

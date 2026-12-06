@@ -586,6 +586,33 @@
 .co-success-icon .co-i { width: 34px; height: 34px; stroke-width: 3; }
 .co-success-hero h1 { font-size: 26px; font-weight: 800; }
 
+/* Net profit */
+.co-profit-hero.is-loss { background: linear-gradient(135deg, #dc2626 0%, #b91c1c 55%, #991b1b 100%); box-shadow: 0 10px 24px -12px rgba(185, 28, 28, 0.6); }
+.co-profit-formula { padding: 4px 14px; display: flex; flex-direction: column; }
+.co-profit-formula > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; font-size: 14px; }
+.co-profit-formula > div + div { border-top: 1px solid var(--line); }
+.co-profit-formula span { color: var(--muted); }
+.co-profit-formula span small { font-size: 12px; }
+.co-profit-formula strong { color: var(--ink); text-align: right; white-space: nowrap; }
+.co-profit-formula .is-subtotal span, .co-profit-formula .is-total span { font-weight: 700; color: var(--ink); }
+.co-profit-formula .is-total strong { font-size: 17px; }
+.co-profit-hint { font-size: 12px; }
+.co-profit-row { width: 100%; display: grid; grid-template-columns: 1fr auto minmax(92px, auto); align-items: center; gap: 10px; padding: 11px 14px; border: none; border-bottom: 1px solid var(--line); background: transparent; text-align: left; font-size: 13.5px; color: var(--ink); }
+.co-profit-row > span:first-child { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.co-profit-row > span:first-child b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.co-profit-row > span:first-child small { font-size: 12px; color: var(--muted); }
+.co-profit-row > span:first-child small.is-missing { color: var(--red); font-weight: 600; }
+.co-profit-row > span:not(:first-child) { text-align: right; white-space: nowrap; }
+.co-profit-head { padding-top: 9px; padding-bottom: 9px; background: #f6f8fc; font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
+.co-expense-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+.co-expense-row + .co-expense-row { border-top: 1px solid var(--line); }
+.co-expense-row > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.co-expense-row > span b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
+.co-expense-row > span small { font-size: 12px; color: var(--muted); }
+.co-expense-row > strong { white-space: nowrap; font-size: 14px; }
+.co-party-price-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.co-party-price-row strong small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+
 /* Bottom nav */
 .co-bottom-nav {
   position: fixed;
@@ -594,7 +621,7 @@
   bottom: 0;
   z-index: 40;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(10px);
