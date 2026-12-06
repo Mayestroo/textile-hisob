@@ -29,6 +29,13 @@ class SyncNetworkError extends SyncError {
   }
 }
 
+// A warehouse API path with an optional simple query string; no host, no "..".
+function isWarehousePath(path) {
+  return typeof path === 'string'
+    && path.length <= 512
+    && /^\/api\/warehouse\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
+}
+
 class SyncClient {
   constructor(config = {}) {
     this.baseUrl = resolveApiBaseUrl({ baseUrl: config.baseUrl, env: process.env, allowHttp: config.allowHttp === true });
@@ -391,6 +398,29 @@ class SyncClient {
     return data.session;
   }
 
+  /**
+   * Fabric warehouse ("Ombor") call. Only /api/warehouse/* paths are allowed;
+   * server error codes and details are kept so the page can explain them.
+   */
+  async warehouseRequest(method, path, body) {
+    if (!['GET', 'POST'].includes(method) || !isWarehousePath(path)) {
+      throw new SyncError('Invalid warehouse request', 'INVALID_WAREHOUSE_REQUEST', 0);
+    }
+    const res = await this.fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      const error = new SyncError(data.error?.message || 'Warehouse request failed',
+        data.error?.code || `HTTP_${res.status}`, res.status, data.error?.details || null);
+      if (res.status >= 500) error.isTransient = true;
+      throw error;
+    }
+    return data;
+  }
+
   async revokeOperator() {
     const res = await this.fetchWithTimeout(`${this.baseUrl}/api/auth/operator/revoke`, { method: 'POST', headers: this.getHeaders() });
     const data = await res.json().catch(() => ({}));
@@ -524,6 +554,7 @@ class SyncClient {
 }
 
 module.exports = {
+  isWarehousePath,
   SyncClient,
   SyncError,
   SyncNetworkError

@@ -13,6 +13,7 @@ const KonveyerView = React.lazy(() => import('./features/models/KonveyerView').t
 const ModellarJamiView = React.lazy(() => import('./features/models/ModellarJamiView').then(m => ({ default: m.ModellarJamiView })));
 const AmallarJurnaliView = React.lazy(() => import('./features/journal/AmallarJurnaliView').then(m => ({ default: m.AmallarJurnaliView })));
 const AllocationReviewView = React.lazy(() => import('./features/review/AllocationReviewView').then(m => ({ default: m.AllocationReviewView })));
+const WarehouseView = React.lazy(() => import('./features/warehouse/WarehouseView').then(m => ({ default: m.WarehouseView })));
 const ModelSizesView = React.lazy(() => import('./features/models/ModelSizesView').then(m => ({ default: m.ModelSizesView })));
 
 import { NewOperationModal } from './features/models/modals/NewOperationModal';
@@ -252,6 +253,22 @@ export const App: React.FC = () => {
           }
         >
           <PattaHisobView />
+        </PermissionGuard>
+      );
+    }
+
+    if (activeSheet === SYSTEM_SHEETS.OMBOR) {
+      return (
+        <PermissionGuard
+          permission="edit:hisob"
+          fallback={
+            <AccessDenied
+              requiredPermission="edit:hisob"
+              message="Ombor faqat Administrator va Ma'lumot kirituvchi uchun ochiq."
+            />
+          }
+        >
+          <WarehouseView />
         </PermissionGuard>
       );
     }

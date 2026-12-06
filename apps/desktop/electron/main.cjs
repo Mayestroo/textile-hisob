@@ -984,7 +984,85 @@ if (isSyncEnabled) {
       return ErrorResponse(err, 'LEASE_CONSUME_FAILED');
     }
   });
+
+  // Fabric warehouse ("Ombor") lives only on the server; this PC is a thin client for it.
+  ipcMain.handle('warehouse-request', async (_event, args) => {
+    try {
+      const ready = assertRuntimeReady(args?.companyId);
+      const method = args?.method === 'POST' ? 'POST' : 'GET';
+      const result = await createSyncClient(ready.companyId).warehouseRequest(method, args?.path, args?.body);
+      return { success: true, data: result };
+    } catch (err) {
+      const response = ErrorResponse(err, 'WAREHOUSE_REQUEST_FAILED');
+      return { ...response, transient: Boolean(err?.isTransient) };
+    }
+  });
+
+  // The address a cutting scanner (TSD) opens: the same server this PC syncs with.
+  ipcMain.handle('warehouse-scanner-url', () => {
+    try {
+      return { success: true, url: `${resolveApiBaseUrl({ allowHttp: !app.isPackaged })}/cutting/` };
+    } catch (err) {
+      return ErrorResponse(err, 'WAREHOUSE_SCANNER_URL_FAILED');
+    }
+  });
+} else {
+  ipcMain.handle('warehouse-scanner-url', () => ({ success: false, code: 'WAREHOUSE_REQUIRES_SERVER', error: 'Server rejimi kerak' }));
+  ipcMain.handle('warehouse-request', () => ({
+    success: false,
+    code: 'WAREHOUSE_REQUIRES_SERVER',
+    error: 'Ombor faqat server bilan ishlaydigan rejimda ochiladi'
+  }));
 }
+
+ipcMain.handle('list-printers', async () => {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) return { success: true, printers: [] };
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return { success: true, printers: printers.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: Boolean(p.isDefault) })) };
+  } catch (err) {
+    return ErrorResponse(err, 'PRINTER_LIST_FAILED');
+  }
+});
+
+// Roll stickers print straight to the chosen label printer, without a dialog,
+// on a page exactly the size of the sticker.
+ipcMain.handle('print-label', async (_event, args) => {
+  const html = typeof args?.html === 'string' ? args.html : '';
+  const deviceName = typeof args?.deviceName === 'string' ? args.deviceName : '';
+  const widthMm = Number(args?.widthMm);
+  const heightMm = Number(args?.heightMm);
+  const copies = Number.isSafeInteger(args?.copies) && args.copies >= 1 && args.copies <= 50 ? args.copies : 1;
+  if (!html || html.length > 512 * 1024 || !deviceName || !(widthMm >= 20 && widthMm <= 150) || !(heightMm >= 15 && heightMm <= 150)) {
+    return { success: false, code: 'INVALID_LABEL_PRINT', error: 'Stiker chop etish so‘rovi noto‘g‘ri' };
+  }
+  const printWin = new BrowserWindow({
+    show: false,
+    parent: mainWindow || undefined,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, javascript: false }
+  });
+  const close = () => { try { if (!printWin.isDestroyed()) printWin.close(); } catch {} };
+  try {
+    await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    return await new Promise((resolve) => {
+      printWin.webContents.print({
+        silent: true,
+        deviceName,
+        copies,
+        printBackground: true,
+        color: false,
+        margins: { marginType: 'none' },
+        pageSize: { width: Math.round(widthMm * 1000), height: Math.round(heightMm * 1000) }
+      }, (success, failureReason) => {
+        close();
+        resolve(success ? { success: true } : { success: false, code: 'LABEL_PRINT_FAILED', error: failureReason || 'Printer javob bermadi' });
+      });
+    });
+  } catch (err) {
+    close();
+    return ErrorResponse(err, 'LABEL_PRINT_FAILED');
+  }
+});
 
 function getArchiveIndexPath(companyId) {
   return path.join(getArchivesDir(companyId), 'index.json');
