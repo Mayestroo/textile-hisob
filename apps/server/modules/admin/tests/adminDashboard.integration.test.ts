@@ -312,7 +312,8 @@ describePostgresIntegration(' Admin Dashboard PostgreSQL integration', () => {
     expect(JSON.stringify(workers.json())).not.toContain('pin_hash');
     expect(payroll.statusCode).toBe(200);
     // The open period uses the current model rate (9) rather than the historical snapshot (5).
-    expect(payroll.json().payroll.workers[0]).toMatchObject({ gross: 90, avans: 4, jarima: 3, staj: 1, net: 82, pieces: 10 });
+    // 1% of piecework (90) is withheld: round(0.9) = 1, so net = 90 - 1 - 4 - 3 - 1.
+    expect(payroll.json().payroll.workers[0]).toMatchObject({ gross: 90, foiz: 1, avans: 4, jarima: 3, staj: 1, net: 81, pieces: 10 });
     expect(crossCompany.statusCode).toBe(403);
     expect(crossCompany.json().error.code).toBe('ADMIN_COMPANY_SCOPE_REQUIRED');
     expect(page.statusCode).toBe(200);
@@ -331,8 +332,8 @@ describePostgresIntegration(' Admin Dashboard PostgreSQL integration', () => {
 
     const response = await adminRequest('GET', `/api/admin/webapp/profit?companyId=${COMPANY_ID}&periodId=period-current`, undefined, sessionToken);
     expect(response.statusCode).toBe(200);
-    // 10 pieces × 20 = 200 revenue; piecework 10 × current rate 9 = 90; JARIMA 3 is kept; AVANS 4 is ignored.
-    expect(response.json().profit.totals).toMatchObject({ revenue: 200, piecework: 90, grossProfit: 110, oklad: 0, jarima: 3, expenses: 50, netProfit: 63, qty: 10 });
+    // 10 pieces × 20 = 200 revenue; piecework 10 × current rate 9 = 90; JARIMA 3 and the 1% (1) are kept; AVANS 4 is ignored.
+    expect(response.json().profit.totals).toMatchObject({ revenue: 200, piecework: 90, grossProfit: 110, oklad: 0, jarima: 3, foiz: 1, expenses: 50, laborCost: 86, netProfit: 64, qty: 10 });
     expect(response.json().profit.models[0]).toMatchObject({ modelId: 'model-1', orderPrice: 20, modelRate: 9, unitProfit: 11 });
 
     expect((await adminRequest('DELETE', `/api/admin/webapp/companies/${COMPANY_ID}/expenses/${expenseId}`, undefined, sessionToken)).statusCode).toBe(200);
