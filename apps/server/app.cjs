@@ -8,6 +8,7 @@ const { createConflictInspectionHandler } = require('./modules/sync/handlers/con
 const { createChangeFeedHandler } = require('./modules/sync/handlers/changeFeed.cjs');
 const { createBootstrapHandler } = require('./modules/sync/handlers/bootstrap.cjs');
 const { createLeasesHandler } = require('./modules/sync/handlers/leases.cjs');
+const { registerPayoutDeviceRoutes } = require('./modules/payouts/payoutRoutes.cjs');
 const { authenticateOperator, revokeOperatorSession } = require('./auth/operatorAuth.cjs');
 const { registerActivationRoutes } = require('./modules/activation/activationRoutes.cjs');
 const { registerWorkerRoutes } = require('./modules/workers/workerRoutes.cjs');
@@ -173,6 +174,9 @@ function buildFastifyServer(options = {}) {
         return reply.code(status).send({ success: false, error: { code: error.code || 'PERIOD_ARCHIVE_READ_FAILED', message: error.message } });
       }
     });
+
+    // Salary payouts ("Oylik berildi") on the Umumiy hisobot sheet.
+    registerPayoutDeviceRoutes(apiScope, { pool, businessMutationFence });
 
     // Party Sequence Leases Endpoints
     apiScope.post('/api/leases/party', { preHandler: businessMutationFence }, leasesHandler.acquirePartyLease);

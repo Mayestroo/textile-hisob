@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setLicenseValidation: (requireTicketValidation) => ipcRenderer.invoke('license-set-validation', requireTicketValidation),
   getDataDir: () => ipcRenderer.invoke('get-data-dir'),
   printHtml: (options) => ipcRenderer.invoke('print-html', options),
+  PayoutRequest: (args) => ipcRenderer.invoke('payout-request', args),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   downloadAppUpdate: (options) => ipcRenderer.invoke('download-app-update', options),
   installAppUpdate: (options) => ipcRenderer.invoke('install-app-update', options),

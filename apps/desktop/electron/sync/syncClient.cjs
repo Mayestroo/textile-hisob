@@ -29,6 +29,13 @@ class SyncNetworkError extends SyncError {
   }
 }
 
+// A salary payout API path with an optional simple query string; no host, no "..".
+function isPayoutPath(path) {
+  return typeof path === 'string'
+    && path.length <= 512
+    && /^\/api\/payouts\/(list|mark)(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
+}
+
 class SyncClient {
   constructor(config = {}) {
     this.baseUrl = resolveApiBaseUrl({ baseUrl: config.baseUrl, env: process.env, allowHttp: config.allowHttp === true });
@@ -391,6 +398,25 @@ class SyncClient {
     return data.session;
   }
 
+  async payoutRequest(method, path, body) {
+    if (!['GET', 'POST'].includes(method) || !isPayoutPath(path)) {
+      throw new SyncError('Invalid payout request', 'INVALID_PAYOUT_REQUEST', 0);
+    }
+    const res = await this.fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      const error = new SyncError(data.error?.message || 'Payout request failed',
+        data.error?.code || `HTTP_${res.status}`, res.status, data.error?.details || null);
+      if (res.status >= 500) error.isTransient = true;
+      throw error;
+    }
+    return data;
+  }
+
   async revokeOperator() {
     const res = await this.fetchWithTimeout(`${this.baseUrl}/api/auth/operator/revoke`, { method: 'POST', headers: this.getHeaders() });
     const data = await res.json().catch(() => ({}));
@@ -524,6 +550,7 @@ class SyncClient {
 }
 
 module.exports = {
+  isPayoutPath,
   SyncClient,
   SyncError,
   SyncNetworkError

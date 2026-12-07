@@ -66,8 +66,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   company_patta_sequences,
   model_order_prices,
   party_order_prices,
-  company_expenses
+  company_expenses,
+  worker_payouts
 TO novda_app;
+
+-- Salary payout marks keep an append-only audit: read and insert only.
+GRANT SELECT, INSERT ON TABLE worker_payout_events TO novda_app;
 
 -- Resolution evidence is append-only. Application code can read/insert but
 -- cannot mutate or delete fences and audit rows.
