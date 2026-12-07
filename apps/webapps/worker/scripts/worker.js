@@ -246,6 +246,7 @@
           avans: Number(profile.avans),
           jarima: Number(profile.jarima),
           staj: Number(profile.staj),
+          foiz: Number(profile.foiz) || 0,
           net: Number(profile.net),
           accountingStatus: profile.accountingStatus,
           unknownEntryCount: Number(profile.unknownEntryCount) || 0,
@@ -324,7 +325,7 @@
         subtitleEl.textContent = unavailable
           ? '⚠️ Davr mavjud emas; oylik hisoblanmagan.' : incomplete
           ? `⚠️ Hisob to‘liq emas: ${c.unknownEntryCount} ta ish narxi noma’lum, ${c.unresolvedAdjustmentCount} ta tuzatish aniqlanmagan. Faqat aniqlangan ishlar hisoblangan; bu yakuniy oylik emas.`
-          : "Avans, jarima va staj ushlanmalari ayirilgandan so'ng qo'lga tegadigan pul";
+          : "1%, avans, jarima va staj ushlanmalari ayirilgandan so'ng qo'lga tegadigan pul";
       }
       if (c.net < 0) {
         netEl.classList.add('negative');
@@ -339,6 +340,8 @@
       const jarimaEl = document.getElementById('jarimaAmount');
       if (jarimaEl) jarimaEl.textContent = c.jarima ? formatNumber(c.jarima) : '—';
 
+      const foizEl = document.getElementById('foizAmount');
+      if (foizEl) foizEl.textContent = c.foiz ? formatNumber(c.foiz) : '—';
       const okladEl = document.getElementById('okladAmount');
       if (okladEl) okladEl.textContent = formatMoney(c.oklad);
       const grossTotalEl = document.getElementById('grossTotalAmount');
@@ -350,7 +353,7 @@
       const totalPiecesEl = document.getElementById('totalPiecesCount');
       if (totalPiecesEl) totalPiecesEl.textContent = formatNumber(c.pieces);
       if (unavailable) {
-        for (const id of ['netPayAmount', 'grossPayAmount', 'grossTotalAmount', 'okladAmount', 'magazinAmount', 'avansAmount', 'jarimaAmount', 'stajAmount']) {
+        for (const id of ['netPayAmount', 'grossPayAmount', 'grossTotalAmount', 'okladAmount', 'magazinAmount', 'avansAmount', 'jarimaAmount', 'stajAmount', 'foizAmount']) {
           const element = document.getElementById(id);
           if (element) element.textContent = '—';
         }
@@ -490,7 +493,7 @@
         state.submittedTickets = [];
         state.calculations = { modelsBreakdown: {} };
         for (const id of ['workerNameHeader', 'periodNameText', 'aboutWorkerId', 'aboutWorkerName', 'aboutCompanyId',
-          'netPayAmount', 'grossPayAmount', 'avansAmount', 'jarimaAmount', 'okladAmount', 'grossTotalAmount',
+          'netPayAmount', 'grossPayAmount', 'avansAmount', 'jarimaAmount', 'foizAmount', 'okladAmount', 'grossTotalAmount',
           'magazinAmount', 'stajAmount', 'totalPiecesCount', 'operationsCount', 'modelsCountBadge', 'opsCountBadge',
           'opsPiecesTotal', 'opsNetPayTotal', 'ticketsCountBadge', 'ticketFilterCount']) {
           const element = document.getElementById(id);

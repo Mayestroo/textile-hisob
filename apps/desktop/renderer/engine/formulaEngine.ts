@@ -29,10 +29,11 @@ export interface WorkerPayrollSummary {
   oklad: number; // Manually entered, explicit-period salary addition
   magazin: number; // Explicit-period shop deduction
   umumiy: number; // Gross Total (= piecework + Oklad)
+  foiz: number;   // 1% withheld from piecework earnings
   staj: number;   // Recurring deduction retained across payroll periods
   avans: number;  // Avans
   jarima: number; // Jarima
-  sofFoyda: number; // Sof foyda (= umumiy - avans - staj - jarima)
+  sofFoyda: number; // Sof foyda (= umumiy - foiz - magazin - avans - staj - jarima)
 }
 
 export interface MasterPayrollReport {
@@ -40,6 +41,7 @@ export interface MasterPayrollReport {
   totalUmumiy: number;
   totalPieceworkGross: number;
   totalOklad: number;
+  totalFoiz: number;
   totalMagazin: number;
   totalStaj: number;
   totalAvans: number;
@@ -166,6 +168,7 @@ export function calculateMasterPayroll(models: ModelConfig[], workers: Worker[])
   let totalUmumiy = 0;
   let totalPieceworkGross = 0;
   let totalOklad = 0;
+  let totalFoiz = 0;
   let totalMagazin = 0;
   let totalStaj = 0;
   let totalAvans = 0;
@@ -193,7 +196,8 @@ export function calculateMasterPayroll(models: ModelConfig[], workers: Worker[])
     const staj = safeNumber(worker.staj);
     const avans = safeNumber(worker.avans);
     const jarima = safeNumber(worker.jarima);
-    const sofFoyda = workerUmumiy - avans - staj - jarima;
+    const foiz = Math.round(workerUmumiy * 0.01);
+    const sofFoyda = workerUmumiy - foiz - avans - staj - jarima;
 
     workerSummaries.push({
       workerId: worker.id,
@@ -203,6 +207,7 @@ export function calculateMasterPayroll(models: ModelConfig[], workers: Worker[])
       oklad: 0,
       magazin: 0,
       umumiy: workerUmumiy,
+      foiz,
       staj,
       avans,
       jarima,
@@ -211,6 +216,7 @@ export function calculateMasterPayroll(models: ModelConfig[], workers: Worker[])
 
     totalUmumiy += workerUmumiy;
     totalPieceworkGross += workerUmumiy;
+    totalFoiz += foiz;
     totalStaj += staj;
     totalAvans += avans;
     totalJarima += jarima;
@@ -222,6 +228,7 @@ export function calculateMasterPayroll(models: ModelConfig[], workers: Worker[])
     totalUmumiy,
     totalPieceworkGross,
     totalOklad,
+    totalFoiz,
     totalMagazin,
     totalStaj,
     totalAvans,

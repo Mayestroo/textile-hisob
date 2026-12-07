@@ -34,7 +34,7 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
   if (incompleteLabel) umumiyData.push([incompleteLabel]);
 
   // Headers
-  const uRow1: any[] = ['№', 'Исм фамилия', 'Соф фойда', 'Стаж', 'Аванс', 'Jarima', 'Jami ish haqi (ish + Oklad)', 'Oklad', 'Magazin'];
+  const uRow1: any[] = ['№', 'Исм фамилия', 'Соф фойда', 'Стаж', 'Аванс', 'Jarima', 'Jami ish haqi (ish + Oklad)', 'Oklad', 'Magazin', '1%'];
   for (const m of models) {
     uRow1.push(m.name);
   }
@@ -52,7 +52,8 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
       workerReady ? (wSummary.jarima > 0 ? wSummary.jarima : '') : 'Noma’lum',
       workerReady ? wSummary.umumiy : 'Noma’lum',
       manualMoneyReady ? wSummary.oklad : 'Noma’lum',
-      manualMoneyReady ? wSummary.magazin : 'Noma’lum'
+      manualMoneyReady ? wSummary.magazin : 'Noma’lum',
+      workerReady ? (wSummary.foiz > 0 ? wSummary.foiz : '') : 'Noma’lum'
     ];
 
     for (const m of models) {
@@ -74,7 +75,8 @@ export function createPayrollWorkbook(models: ModelConfig[], workers: Worker[], 
     display.reportReady ? payroll.totalJarima : 'Noma’lum',
     display.reportReady ? payroll.totalUmumiy : 'Noma’lum',
     display.reportReady ? payroll.totalOklad : 'Noma’lum',
-    display.reportReady ? payroll.totalMagazin : 'Noma’lum'
+    display.reportReady ? payroll.totalMagazin : 'Noma’lum',
+    display.reportReady ? payroll.totalFoiz : 'Noma’lum'
   ];
 
   for (const m of models) {

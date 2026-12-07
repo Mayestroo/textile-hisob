@@ -283,7 +283,7 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
     onOpenWorkerDetail(w.workerId);
   }, [w.workerId, onOpenWorkerDetail]);
 
-  const formulaC = `=G${rowNum}-F${rowNum}-E${rowNum}-D${rowNum}-I${rowNum}`;
+  const formulaC = `=G${rowNum}-J${rowNum}-F${rowNum}-E${rowNum}-D${rowNum}-I${rowNum}`;
   const money = (value: number) => displayedMoney(value, moneyReady, moneyIncomplete);
   const cancelOkladDraft = useCallback(() => onCancelManualDraft('Oklad'), [onCancelManualDraft]);
   const cancelMagazinDraft = useCallback(() => onCancelManualDraft('Magazin'), [onCancelManualDraft]);
@@ -362,6 +362,22 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
           <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: isCompact ? '15px' : '15px' }}>
             {money(w.umumiy)}
           </span>
+        ) : (
+          <span style={{ color: '#cbd5e1' }}>—</span>
+        )}
+      </td>
+
+      {/* Col 3b: 1% (ishbay summadan ushlanadi) */}
+      <td
+        style={{ textAlign: 'right', paddingRight: '12px' }}
+        onClick={() => {
+          onCellFocus(`J${rowNum}`, moneyReady ? String(w.foiz) : 'Noma’lum', 'Ishbay summadan 1%');
+          onSelectRow && onSelectRow(w.workerId, false);
+        }}
+        title="Ishbay summadan 1% ushlanadi"
+      >
+        {w.foiz > 0 ? (
+          <span style={{ color: '#7c3aed', fontWeight: 600 }}>{money(-w.foiz)}</span>
         ) : (
           <span style={{ color: '#cbd5e1' }}>—</span>
         )}
@@ -769,7 +785,7 @@ export const UmumiyView: React.FC = () => {
   const virtualItems = rowVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
   const paddingBottom = virtualItems.length > 0 ? (rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end) : 0;
-  const totalCols = 9;
+  const totalCols = 10;
 
   return (
     <div className="umumiy-page">
@@ -938,6 +954,7 @@ export const UmumiyView: React.FC = () => {
             <col style={{ width: '50px' }} />
             <col style={{ width: '220px' }} />
             <col style={{ width: '140px' }} />
+            <col style={{ width: '90px' }} />
             <col style={{ width: '110px' }} />
             <col style={{ width: '100px' }} />
             <col style={{ width: '110px' }} />
@@ -956,6 +973,9 @@ export const UmumiyView: React.FC = () => {
               </th>
               <th className="umumiy-th" style={{ width: '140px', textAlign: 'right', paddingRight: '14px' }}>
                 UMUMIY ISH HAQI
+              </th>
+              <th className="umumiy-th" style={{ width: '90px', textAlign: 'right', paddingRight: '12px' }} title="Ishbay summadan 1%">
+                1%
               </th>
               <th className="umumiy-th" style={{ width: '110px', textAlign: 'right', paddingRight: '12px' }}>
                 OKLAD
@@ -1124,6 +1144,22 @@ export const UmumiyView: React.FC = () => {
                 style={{
                   textAlign: 'right',
                   fontWeight: 700,
+                  fontSize: '15px',
+                  paddingRight: '12px',
+                  color: '#7c3aed',
+                  cursor: 'pointer',
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 20
+                }}
+                onClick={() => handleCellFocus(`J${workers.length + 3}`, display.reportReady ? String(masterReport.totalFoiz) : 'Noma’lum', 'Ishbay summadan 1%')}
+              >
+                {masterReport.totalFoiz > 0 ? money(-masterReport.totalFoiz) : '—'}
+              </td>
+              <td
+                style={{
+                  textAlign: 'right',
+                  fontWeight: 700,
                   fontSize: isCompact ? '15px' : '15px',
                   paddingRight: '12px',
                   color: '#065f46',
@@ -1212,7 +1248,7 @@ export const UmumiyView: React.FC = () => {
                   bottom: 0,
                   zIndex: 20
                 }}
-                onClick={() => handleCellFocus(`C${workers.length + 3}`, display.reportReady ? String(masterReport.totalSofFoyda) : 'Noma’lum', `=G${workers.length + 3}-F${workers.length + 3}-E${workers.length + 3}-D${workers.length + 3}-I${workers.length + 3}`)}
+                onClick={() => handleCellFocus(`C${workers.length + 3}`, display.reportReady ? String(masterReport.totalSofFoyda) : 'Noma’lum', `=G${workers.length + 3}-J${workers.length + 3}-F${workers.length + 3}-E${workers.length + 3}-D${workers.length + 3}-I${workers.length + 3}`)}
               >
                 {money(masterReport.totalSofFoyda)}
               </td>

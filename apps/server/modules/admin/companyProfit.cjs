@@ -131,10 +131,12 @@ function computeProfit({ payroll, production = [], models = [], modelPrices = []
   const workers = Array.isArray(payroll?.workers) ? payroll.workers : [];
   let oklad = 0;
   let jarima = 0;
+  let foiz = 0;
   let unknownRateQty = 0;
   for (const worker of workers) {
     oklad += toNumber(worker.oklad);
     jarima += toNumber(worker.jarima);
+    foiz += toNumber(worker.foiz);
     unknownRateQty += toNumber(worker.unknownQuantity);
     for (const breakdown of Object.values(worker.models_breakdown || {})) {
       modelRow(breakdown.id, breakdown.name).piecework += toNumber(breakdown.earnings);
@@ -160,8 +162,9 @@ function computeProfit({ payroll, production = [], models = [], modelPrices = []
   piecework = roundMoney(piecework);
   oklad = roundMoney(oklad);
   jarima = roundMoney(jarima);
+  foiz = roundMoney(foiz);
   const grossProfit = roundMoney(revenue - piecework);
-  const netProfit = roundMoney(grossProfit - oklad + jarima - expenseTotal);
+  const netProfit = roundMoney(grossProfit - oklad + jarima + foiz - expenseTotal);
 
   const warnings = [];
   if (missingPrices.length) warnings.push({ code: 'ORDER_PRICE_MISSING', models: missingPrices });
@@ -177,8 +180,9 @@ function computeProfit({ payroll, production = [], models = [], modelPrices = []
       grossProfit,
       oklad,
       jarima,
+      foiz,
       expenses: roundMoney(expenseTotal),
-      laborCost: roundMoney(piecework + oklad - jarima),
+      laborCost: roundMoney(piecework + oklad - jarima - foiz),
       netProfit,
       marginPercent: revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : null,
       qty: [...byModel.values()].reduce((sum, model) => sum + model.qty, 0)

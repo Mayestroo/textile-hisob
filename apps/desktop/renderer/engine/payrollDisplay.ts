@@ -206,6 +206,7 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
   masterReport.totalUmumiy = 0;
   masterReport.totalPieceworkGross = 0;
   masterReport.totalOklad = 0;
+  masterReport.totalFoiz = 0;
   masterReport.totalMagazin = 0;
   masterReport.totalStaj = 0;
   masterReport.totalAvans = 0;
@@ -220,6 +221,7 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
       reportReady = false;
       row.pieceworkGross = 0;
       row.oklad = 0;
+      row.foiz = 0;
       row.magazin = 0;
       row.umumiy = 0;
       row.staj = 0;
@@ -237,13 +239,15 @@ export function payrollDisplay(models: ModelConfig[], workers: Worker[], valuati
     row.oklad = Number(valued.oklad ?? 0);
     row.magazin = Number(valued.magazin ?? 0);
     row.umumiy = Number(valued.gross ?? (row.pieceworkGross + row.oklad));
+    row.foiz = Number(valued.foiz ?? Math.round(row.pieceworkGross * 0.01));
     row.staj = Number(valued.staj ?? 0);
     row.avans = Number(valued.avans ?? 0);
     row.jarima = Number(valued.jarima ?? 0);
-    row.sofFoyda = Number(valued.net ?? (row.umumiy - row.magazin - row.avans - row.staj - row.jarima));
+    row.sofFoyda = Number(valued.net ?? (row.umumiy - row.foiz - row.magazin - row.avans - row.staj - row.jarima));
     masterReport.totalUmumiy += row.umumiy;
     masterReport.totalPieceworkGross += row.pieceworkGross;
     masterReport.totalOklad += row.oklad;
+    masterReport.totalFoiz += row.foiz;
     masterReport.totalMagazin += row.magazin;
     masterReport.totalStaj += row.staj;
     masterReport.totalAvans += row.avans;

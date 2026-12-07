@@ -1083,7 +1083,8 @@
     .hero-subgrid {
       display: flex;
       align-items: flex-start;
-      gap: 30px;
+      flex-wrap: wrap;
+      gap: 12px 22px;
     }
     .hero-subgrid-col {
       display: flex;
