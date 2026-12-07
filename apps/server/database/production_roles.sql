@@ -75,11 +75,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   cutting_scanner_pairings,
   cutting_scanners,
   cutter_sessions,
-  cutter_login_attempts
+  cutter_login_attempts,
+  worker_payouts
 TO novda_app;
 
 -- Fabric roll movements are the warehouse ledger: read and insert only.
 GRANT SELECT, INSERT ON TABLE roll_movements TO novda_app;
+
+-- Salary payout marks keep an append-only audit: read and insert only.
+GRANT SELECT, INSERT ON TABLE worker_payout_events TO novda_app;
 
 -- Resolution evidence is append-only. Application code can read/insert but
 -- cannot mutate or delete fences and audit rows.

@@ -269,7 +269,7 @@ async function getWorkerProfile(pool, input) {
       period: payroll.period,
       periodId: payroll.period?.periodId || null,
       pieceworkGross: row.pieceworkGross, oklad: row.oklad, gross: row.gross,
-      magazin: row.magazin, avans: row.avans, jarima: row.jarima, staj: row.staj, net: row.net,
+      magazin: row.magazin, avans: row.avans, jarima: row.jarima, staj: row.staj, foiz: row.foiz, net: row.net,
       accountingStatus: row.accountingStatus, accountingReasons: row.accountingReasons,
       syncStatus: row.syncStatus, earningsLabel: row.earningsLabel,
       unknownEntryCount: row.unknownEntryCount, unknownQuantity: row.unknownQuantity,

@@ -1,4 +1,4 @@
--- Version 35: fabric warehouse ("Ombor") and cutting ("Bichuv").
+-- Version 36: fabric warehouse ("Ombor") and cutting ("Bichuv").
 -- Every fabric roll gets a QR sticker with a company-unique code. The warehouse
 -- desktop weighs and registers rolls; cutters scan them on an Android TSD to take
 -- a roll into cutting and to return the leftover weight.
@@ -180,7 +180,7 @@ END
 $$;
 
 INSERT INTO schema_migrations(version, name)
-VALUES (35, 'deploy_warehouse_cutting_migration.sql')
+VALUES (36, 'deploy_warehouse_cutting_migration.sql')
 ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

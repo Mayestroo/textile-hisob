@@ -3,6 +3,8 @@
 // Pure reducer shared by server queries and the packaged desktop read contract.
 const numeric = (value) => Number(value || 0);
 const finiteRate = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+// 1% is withheld from piecework earnings only (oklad is not affected).
+const FOIZ_RATE = 0.01;
 const dateOnly = (value) => value == null ? null : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 
 function operationRates(models) {
@@ -30,7 +32,7 @@ function reducePayroll(period, workers, facts, adjustments, deductions, tariffBa
     staj: ledgerOnlyArchive ? 0 : Math.max(0, numeric(period?.is_closed
       ? (archivedWorkers.get(Number(w.worker_id))?.staj ?? w.staj) : w.staj)),
     legacyStaj: Math.max(0, numeric(w.staj)),
-    avans: 0, jarima: 0, oklad: 0, magazin: 0,
+    avans: 0, jarima: 0, oklad: 0, magazin: 0, foiz: 0,
     pieceworkGross: 0, gross: 0, net: 0, pieces: 0, rawQuantity: 0,
     unknownEntryCount: 0, unknownQuantity: 0, unresolvedAdjustmentCount: 0,
     accountingReasons: [], models_breakdown: {}, buckets: new Map()
@@ -114,7 +116,8 @@ function reducePayroll(period, workers, facts, adjustments, deductions, tariffBa
       w.pieceworkGross += amount || 0; w.pieces += payable; w.rawQuantity += b.raw;
     }
     w.gross = w.pieceworkGross + w.oklad;
-    w.net = w.gross - w.magazin - w.avans - w.jarima - w.staj;
+    w.foiz = Math.round(w.pieceworkGross * FOIZ_RATE);
+    w.net = w.gross - w.foiz - w.magazin - w.avans - w.jarima - w.staj;
     w.accountingStatus = !period ? 'UNAVAILABLE' : w.accountingReasons.length ? 'INCOMPLETE' : 'COMPLETE';
     w.syncStatus = 'CURRENT';
     w.earningsLabel = 'RESOLVED_SUBTOTAL';
@@ -131,4 +134,4 @@ function reducePayroll(period, workers, facts, adjustments, deductions, tariffBa
   syncStatus: 'CURRENT', workers: [...byWorker.values()] };
 }
 
-module.exports = { reducePayroll };
+module.exports = { reducePayroll, FOIZ_RATE };

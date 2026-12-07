@@ -94,10 +94,13 @@ describe('shared payroll service/query contract', () => {
     const profile = await f.profile();
     expect(profile.period_name).toContain('qayta hisoblangan');
     for (const result of [admin.workers[0], profile]) {
-      expect(result).toMatchObject({ gross: 84, pieces: 12, net: 76, accountingStatus: 'INCOMPLETE',
+      expect(result).toMatchObject({ gross: 84, pieces: 12, accountingStatus: 'INCOMPLETE',
         accountingReasons: expect.arrayContaining(['HISTORICAL_BASELINE_UNVERIFIED']) });
       expect(result.models_breakdown['deleted-model'].operations).toMatchObject([{ rate: 7, qty: 12, amount: 84 }]);
     }
+    // 1% of piecework (round(84 * 1%) = 1) is withheld from net everywhere.
+    expect(admin.workers[0]).toMatchObject({ foiz: 1, net: 75 });
+    expect(profile).toMatchObject({ foiz: 1, net: 75 });
     expect(admin.period).toMatchObject({ periodId: 'P', isClosed: true, restated: true });
     const q = fixture([entry('1', '9', 'Q')], [], { ...period, id: 'Q', name: 'October', is_closed: false }, 9);
     expect((await q.admin.getPayroll({ companyId: 'tenant', periodId: 'Q' })).workers[0]).toMatchObject({ gross: 9, pieces: 1 });
@@ -167,7 +170,7 @@ describe('shared payroll service/query contract', () => {
   it('separates rate buckets, preserves audit overdraw, and retains adjustment-only historical operations', async () => {
     const f = fixture([entry('10', '5'), entry('4', '9')], [adjustment('-3', '5')]);
     const row = (await f.admin.getPayroll({ companyId: 'tenant', periodId: 'P' })).workers[0];
-    expect(row).toMatchObject({ gross: 77, pieces: 11, net: 69 });
+    expect(row).toMatchObject({ gross: 77, pieces: 11, net: 68 });
     expect(row.models_breakdown['deleted-model'].operations).toMatchObject([
       { rate: 7, qty: 11, amount: 77 }
     ]);

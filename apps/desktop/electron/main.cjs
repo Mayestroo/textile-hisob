@@ -1007,12 +1007,30 @@ if (isSyncEnabled) {
       return ErrorResponse(err, 'WAREHOUSE_SCANNER_URL_FAILED');
     }
   });
+
+  // Salary payout marks ("Oylik berildi") live only on the server.
+  ipcMain.handle('payout-request', async (_event, args) => {
+    try {
+      const ready = assertRuntimeReady(args?.companyId);
+      const method = args?.method === 'POST' ? 'POST' : 'GET';
+      const result = await createSyncClient(ready.companyId).payoutRequest(method, args?.path, args?.body);
+      return { success: true, data: result };
+    } catch (err) {
+      const response = ErrorResponse(err, 'PAYOUT_REQUEST_FAILED');
+      return { ...response, transient: Boolean(err?.isTransient) };
+    }
+  });
 } else {
   ipcMain.handle('warehouse-scanner-url', () => ({ success: false, code: 'WAREHOUSE_REQUIRES_SERVER', error: 'Server rejimi kerak' }));
   ipcMain.handle('warehouse-request', () => ({
     success: false,
     code: 'WAREHOUSE_REQUIRES_SERVER',
     error: 'Ombor faqat server bilan ishlaydigan rejimda ochiladi'
+  }));
+  ipcMain.handle('payout-request', () => ({
+    success: false,
+    code: 'PAYOUT_REQUIRES_SERVER',
+    error: 'Oylik berilganini belgilash faqat server bilan ishlaydigan rejimda mumkin'
   }));
 }
 

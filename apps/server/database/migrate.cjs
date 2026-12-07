@@ -39,6 +39,7 @@ const MIGRATIONS = Object.freeze([
   'deploy_staj_debt_ledger_migration.sql',
   'deploy_party_patta_numbers_migration.sql',
   'deploy_company_profit_migration.sql',
+  'deploy_payroll_payouts_migration.sql',
   'deploy_warehouse_cutting_migration.sql'
 ]);
 

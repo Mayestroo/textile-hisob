@@ -2,7 +2,9 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
   ArrowUpRight,
+  CheckCircle2,
   Clock,
+  RefreshCw,
   Search,
   TrendingUp,
   Wallet,
@@ -15,6 +17,8 @@ import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
 import { formatUzbekDate } from '../../utils/formatters';
 import { getElectronApi, resolveElectronRuntimeMode } from '../../store/runtimeMode';
+import { ModelConfig, PayrollValuation, Worker } from '../../types/workbook';
+import { listPayouts, markPayout, PayoutError, WorkerPayout } from './payoutApi';
 
 const VIRTUAL_THRESHOLD = 30;
 const ROW_HEIGHT_STANDARD = 52;
@@ -42,6 +46,10 @@ interface WorkerSummaryRowProps {
   onOpenWorkerDetail: (workerId: number) => void;
   moneyReady: boolean;
   moneyIncomplete: boolean;
+  payout?: WorkerPayout;
+  payoutPending: boolean;
+  canMarkPaid: boolean;
+  onTogglePaid: (worker: WorkerPayrollSummary, paid: boolean) => void;
 }
 
 interface ManualMoneyCellProps {
@@ -228,7 +236,11 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
   onOpenWorkerManager,
   onOpenWorkerDetail,
   moneyReady,
-  moneyIncomplete
+  moneyIncomplete,
+  payout,
+  payoutPending,
+  canMarkPaid,
+  onTogglePaid
 }) => {
   const [avansDraft, setAvansDraft] = useState<string | null>(null);
   const [isAvansFocused, setIsAvansFocused] = useState(false);
@@ -283,7 +295,7 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
     onOpenWorkerDetail(w.workerId);
   }, [w.workerId, onOpenWorkerDetail]);
 
-  const formulaC = `=G${rowNum}-F${rowNum}-E${rowNum}-D${rowNum}-I${rowNum}`;
+  const formulaC = `=G${rowNum}-J${rowNum}-F${rowNum}-E${rowNum}-D${rowNum}-I${rowNum}`;
   const money = (value: number) => displayedMoney(value, moneyReady, moneyIncomplete);
   const cancelOkladDraft = useCallback(() => onCancelManualDraft('Oklad'), [onCancelManualDraft]);
   const cancelMagazinDraft = useCallback(() => onCancelManualDraft('Magazin'), [onCancelManualDraft]);
@@ -308,7 +320,7 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
 
   return (
     <tr
-      className={`umumiy-row ${isSelected ? 'selected' : ''}`}
+      className={`umumiy-row ${isSelected ? 'selected' : ''} ${payout ? 'paid' : ''}`}
       onClick={handleRowClick}
       onDoubleClick={handleDirectDoubleClick}
       style={{ height: `${rowHeight}px`, cursor: 'pointer' }}
@@ -362,6 +374,22 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
           <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: isCompact ? '15px' : '15px' }}>
             {money(w.umumiy)}
           </span>
+        ) : (
+          <span style={{ color: '#cbd5e1' }}>—</span>
+        )}
+      </td>
+
+      {/* Col 3b: 1% (ishbay summadan ushlanadi) */}
+      <td
+        style={{ textAlign: 'right', paddingRight: '12px' }}
+        onClick={() => {
+          onCellFocus(`J${rowNum}`, moneyReady ? String(w.foiz) : 'Noma’lum', 'Ishbay summadan 1%');
+          onSelectRow && onSelectRow(w.workerId, false);
+        }}
+        title="Ishbay summadan 1% ushlanadi"
+      >
+        {w.foiz > 0 ? (
+          <span style={{ color: '#7c3aed', fontWeight: 600 }}>{money(-w.foiz)}</span>
         ) : (
           <span style={{ color: '#cbd5e1' }}>—</span>
         )}
@@ -542,9 +570,80 @@ const WorkerSummaryRow = React.memo<WorkerSummaryRowProps>(({
           <span style={{ color: '#cbd5e1' }}>—</span>
         )}
       </td>
+
+      {/* Col 10: OYLIK OLDI */}
+      <td
+        className="umumiy-paid-cell"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        title={payout
+          ? `Oylik berildi: ${formatMoney(payout.amount)} so'm • ${formatUzbekDate(new Date(payout.paidAt).toLocaleDateString('en-CA'))}`
+            + (moneyReady && payout.amount !== w.sofFoyda ? ` • Hozirgi sof summa: ${formatMoney(w.sofFoyda)} so'm` : '')
+          : canMarkPaid && moneyReady ? 'Oylik berilganini belgilash' : 'Oylik berilmagan'}
+      >
+        <label className="umumiy-paid-toggle">
+          <input
+            type="checkbox"
+            aria-label={`Oylik berildi #${w.workerId}`}
+            checked={Boolean(payout)}
+            disabled={!canMarkPaid || payoutPending || (!payout && !moneyReady)}
+            onChange={(event) => onTogglePaid(w, event.target.checked)}
+          />
+          {payout && moneyReady && payout.amount !== w.sofFoyda && (
+            <AlertCircle size={13} strokeWidth={2.4} className="umumiy-paid-diff" />
+          )}
+        </label>
+      </td>
     </tr>
   );
 });
+
+const PERIOD_UNAVAILABLE: PayrollValuation = {
+  companyId: '', period: null, workers: [], accountingStatus: 'UNAVAILABLE',
+  accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN'
+};
+
+interface ClosedPeriodReport {
+  key: string;
+  models: ModelConfig[];
+  workers: Worker[];
+  valuation: PayrollValuation;
+}
+
+/**
+ * A closed month's report: its archive roster and tariffs when the archive can be
+ * read, otherwise the period's valuation over the current roster.
+ */
+async function readClosedPeriodReport(companyId: string, periodId: string, models: ModelConfig[]) {
+  const api = getElectronApi() as any;
+  const runtime = await resolveElectronRuntimeMode(api);
+  if (runtime.mode !== 'sync' || !runtime.success) throw new Error('O‘tgan oy hisobini faqat server rejimida ko‘rish mumkin.');
+  const valuedFor = (valuation: PayrollValuation | undefined) => valuation?.companyId === companyId
+    && valuation.period?.periodId === periodId && valuation.accountingStatus !== 'UNAVAILABLE' && Array.isArray(valuation.workers);
+  if (typeof api?.PeriodArchiveRead === 'function') {
+    try {
+      const archive = await api.PeriodArchiveRead({ companyId, filename: periodId });
+      if (archive?.success && valuedFor(archive.payrollValuation) && Array.isArray(archive.data?.workers)) {
+        return {
+          models: Array.isArray(archive.data.models) ? archive.data.models as ModelConfig[] : models,
+          workers: archive.data.workers as Worker[],
+          valuation: archive.payrollValuation as PayrollValuation
+        };
+      }
+    } catch { /* fall back to the period valuation below */ }
+  }
+  if (typeof api?.PayrollRead !== 'function') throw new Error('Hisobni o‘qib bo‘lmadi.');
+  const result = await api.PayrollRead(companyId, periodId);
+  if (!result?.success || !valuedFor(result.payrollValuation)) {
+    throw new Error(result?.error || 'Bu oy uchun hisob ma’lumoti topilmadi.');
+  }
+  const valuation = result.payrollValuation as PayrollValuation;
+  return {
+    models,
+    workers: valuation.workers.map((row) => ({ id: Number(row.workerId), name: String(row.name || `#${row.workerId}`), staj: Number(row.staj || 0) })),
+    valuation
+  };
+}
 
 export const UmumiyView: React.FC = () => {
   const workers = useWorkbookStore((s) => s.workers);
@@ -586,8 +685,32 @@ export const UmumiyView: React.FC = () => {
     try { window.sessionStorage.setItem(searchScopeKey, value); } catch { /* in-memory fallback */ }
   }, [searchScopeKey]);
 
-  // Filter Pill Mode: 'all' | 'avans' | 'jarima' | 'manfiy' | 'nol' | 'oklad' | 'magazin'
-  const [filterMode, setFilterMode] = useState<'all' | 'avans' | 'jarima' | 'manfiy' | 'nol' | 'oklad' | 'magazin'>('all');
+  // Filter Pill Mode: 'all' | 'avans' | 'jarima' | 'manfiy' | 'nol' | 'oklad' | 'magazin' | 'oldi' | 'olmadi'
+  const [filterMode, setFilterMode] = useState<'all' | 'avans' | 'jarima' | 'manfiy' | 'nol' | 'oklad' | 'magazin' | 'oldi' | 'olmadi'>('all');
+
+  // Which month is shown: the open period, or a closed one to look back at.
+  const [viewPeriodId, setViewPeriodId] = useState(currentPeriod.id);
+  useEffect(() => { setViewPeriodId(currentPeriod.id); }, [currentPeriod.id, companyId]);
+  const closedPeriods = useMemo(() => periods
+    .filter((period) => period.isClosed && period.id !== currentPeriod.id)
+    .sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || ''))), [periods, currentPeriod.id]);
+  const viewingClosed = viewPeriodId !== currentPeriod.id && closedPeriods.some((period) => period.id === viewPeriodId);
+  const viewedPeriodId = viewingClosed ? viewPeriodId : currentPeriod.id;
+  const viewedPeriod = viewingClosed ? closedPeriods.find((period) => period.id === viewPeriodId) : currentPeriod;
+  const [closedReport, setClosedReport] = useState<ClosedPeriodReport | null>(null);
+  const [closedReportError, setClosedReportError] = useState('');
+  const closedReportKey = `${companyId || ''}:${viewedPeriodId}`;
+
+  useEffect(() => {
+    if (!viewingClosed || !companyId) return;
+    let cancelled = false;
+    setClosedReportError('');
+    void readClosedPeriodReport(companyId, viewedPeriodId, useWorkbookStore.getState().models)
+      .then((report) => { if (!cancelled) setClosedReport({ key: closedReportKey, ...report }); })
+      .catch((error) => { if (!cancelled) setClosedReportError(error instanceof Error ? error.message : 'Hisobni o‘qib bo‘lmadi.'); });
+    return () => { cancelled = true; };
+  }, [viewingClosed, companyId, viewedPeriodId, closedReportKey]);
+  const activeClosedReport = viewingClosed && closedReport?.key === closedReportKey ? closedReport : null;
 
   // Compact View toggle
   const [isCompact, setIsCompact] = useState(() => {
@@ -626,8 +749,11 @@ export const UmumiyView: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const display = useMemo(() => payrollDisplay(models, workers, payrollValuation, companyId, currentPeriod.id),
-    [models, workers, payrollValuation, companyId, currentPeriod.id]);
+  const display = useMemo(() => viewingClosed
+    ? payrollDisplay(activeClosedReport?.models || [], activeClosedReport?.workers || [],
+      activeClosedReport?.valuation || PERIOD_UNAVAILABLE, companyId, viewedPeriodId)
+    : payrollDisplay(models, workers, payrollValuation, companyId, currentPeriod.id),
+  [viewingClosed, activeClosedReport, viewedPeriodId, models, workers, payrollValuation, companyId, currentPeriod.id]);
 
   // The workbook projection and payroll valuation are read together at startup, but a
   // legacy/partial projection can lack the latter. Once sync runtime is ready, retry
@@ -635,7 +761,7 @@ export const UmumiyView: React.FC = () => {
   // permanently at “Noma’lum”. Never use a result after the active company/period changes.
   useEffect(() => {
     const attemptKey = `${companyId || ''}:${currentPeriod.id}`;
-    if (!companyId || !currentPeriod.id || !isServerConnected || display.reportReady
+    if (!companyId || !currentPeriod.id || !isServerConnected || display.reportReady || viewingClosed
       || payrollReadAttempt.current === attemptKey) return;
     payrollReadAttempt.current = attemptKey;
 
@@ -662,16 +788,86 @@ export const UmumiyView: React.FC = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, [addNotification, companyId, currentPeriod.id, display.reportReady, isServerConnected]);
+  }, [addNotification, companyId, currentPeriod.id, display.reportReady, isServerConnected, viewingClosed]);
   const masterReport = display.masterReport;
   const money = (value: number) => displayedMoney(value, display.reportReady, display.incomplete);
   const selectedPeriodOpen = periods.some((period) => period.id === currentPeriod.id && !period.isClosed)
     && !currentPeriod.isClosed;
-  const canEditManualMoney = Boolean(companyId && canEditWorkerMoney && display.ready
+  const canEditManualMoney = !viewingClosed && Boolean(companyId && canEditWorkerMoney && display.ready
     && selectedPeriodOpen && !display.closed);
-  const canEditPayrollAdjustments = !companyId || Boolean(canEditWorkerMoney && display.ready
-    && selectedPeriodOpen && !display.closed);
-  const periodContextKey = `${companyId || 'unbound'}:${currentPeriod.id}`;
+  const canEditPayrollAdjustments = !viewingClosed && (!companyId || Boolean(canEditWorkerMoney && display.ready
+    && selectedPeriodOpen && !display.closed));
+  const periodContextKey = `${companyId || 'unbound'}:${viewedPeriodId}`;
+
+  // Salary payouts ("Oylik berildi") of the shown month. Closed months stay markable:
+  // salaries are usually handed out after the month is closed.
+  const [payoutState, setPayoutState] = useState<{ key: string; byWorker: Map<number, WorkerPayout> }>({ key: '', byWorker: new Map() });
+  const [payoutError, setPayoutError] = useState('');
+  const [payoutPending, setPayoutPending] = useState<Set<number>>(() => new Set());
+  const [payoutLoading, setPayoutLoading] = useState(false);
+  const payoutKey = `${companyId || ''}:${viewedPeriodId}`;
+  const payouts = payoutState.key === payoutKey ? payoutState.byWorker : null;
+  const canMarkPaid = Boolean(companyId && canEditWorkerMoney && payouts);
+
+  const loadPayouts = useCallback(async () => {
+    if (!companyId || !viewedPeriodId) return;
+    const key = `${companyId}:${viewedPeriodId}`;
+    setPayoutLoading(true);
+    try {
+      const rows = await listPayouts(companyId, viewedPeriodId);
+      const state = useWorkbookStore.getState();
+      if (state.licenseStatus?.companyId !== companyId) return;
+      setPayoutState({ key, byWorker: new Map(rows.map((row) => [row.workerId, row])) });
+      setPayoutError('');
+    } catch (error) {
+      setPayoutError(error instanceof PayoutError ? error.message : 'Oylik berilganlar ro‘yxatini o‘qib bo‘lmadi.');
+    } finally {
+      setPayoutLoading(false);
+    }
+  }, [companyId, viewedPeriodId]);
+
+  useEffect(() => {
+    if (!isServerConnected && companyId) return;
+    void loadPayouts();
+  }, [loadPayouts, isServerConnected, companyId]);
+
+  const handleTogglePaid = useCallback(async (w: WorkerPayrollSummary, paid: boolean) => {
+    if (!companyId || payoutState.key !== payoutKey) return;
+    const key = payoutKey;
+    setPayoutPending((prev) => new Set(prev).add(w.workerId));
+    try {
+      const payout = await markPayout(companyId, viewedPeriodId, w.workerId, paid, w.sofFoyda);
+      setPayoutState((prev) => {
+        if (prev.key !== key) return prev;
+        const byWorker = new Map(prev.byWorker);
+        if (paid && payout) byWorker.set(w.workerId, payout);
+        else byWorker.delete(w.workerId);
+        return { key, byWorker };
+      });
+    } catch (error) {
+      addNotification('error', paid ? 'Oylik berildi deb belgilanmadi' : 'Belgi olib tashlanmadi',
+        error instanceof PayoutError ? error.message : 'Server bilan aloqa yo‘q.');
+    } finally {
+      setPayoutPending((prev) => {
+        const next = new Set(prev);
+        next.delete(w.workerId);
+        return next;
+      });
+    }
+  }, [addNotification, companyId, payoutKey, payoutState.key, viewedPeriodId]);
+
+  // Amounts already handed out are taken off the total still to pay.
+  const payoutTotals = useMemo(() => {
+    let paidCount = 0;
+    let paidAmount = 0;
+    if (payouts) for (const row of masterReport.workers) {
+      const payout = payouts.get(row.workerId);
+      if (!payout) continue;
+      paidCount += 1;
+      paidAmount += payout.amount;
+    }
+    return { paidCount, paidAmount, remaining: masterReport.totalSofFoyda - paidAmount };
+  }, [payouts, masterReport]);
 
   // Filter workers based on search query and quick filter pills
   const filteredWorkers = useMemo(() => {
@@ -688,6 +884,10 @@ export const UmumiyView: React.FC = () => {
       list = list.filter((w) => w.oklad > 0);
     } else if (filterMode === 'magazin') {
       list = list.filter((w) => w.magazin > 0);
+    } else if (filterMode === 'oldi') {
+      list = list.filter((w) => payouts?.has(w.workerId));
+    } else if (filterMode === 'olmadi') {
+      list = list.filter((w) => !payouts?.has(w.workerId));
     }
 
     if (!searchQuery.trim()) return list;
@@ -695,7 +895,7 @@ export const UmumiyView: React.FC = () => {
     return list.filter(
       (w: WorkerPayrollSummary) => w.workerName.toLowerCase().includes(q) || String(w.workerId).includes(q)
     );
-  }, [masterReport.workers, filterMode, searchQuery]);
+  }, [masterReport.workers, filterMode, searchQuery, payouts]);
 
   const handleAvansChange = useCallback((workerId: number, val: string) => {
     const num = Number(val.replace(/\s+/g, '').replace(/,/g, '')) || 0;
@@ -769,19 +969,51 @@ export const UmumiyView: React.FC = () => {
   const virtualItems = rowVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
   const paddingBottom = virtualItems.length > 0 ? (rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end) : 0;
-  const totalCols = 9;
+  const totalCols = 11;
 
   return (
     <div className="umumiy-page">
       {/* 1. Header Title & Subtitle */}
-      <div className="umumiy-heading">
-        <h1>Umumiy oylik hisobot</h1>
-        <p>
-          {filteredWorkers.length === masterReport.workers.length
-            ? `${masterReport.workers.length} ishchi • ${formatUzbekDate(currentPeriod.startDate)} dan`
-            : `${filteredWorkers.length} / ${masterReport.workers.length} ishchi • ${formatUzbekDate(currentPeriod.startDate)} dan`}
-        </p>
+      <div className="umumiy-heading umumiy-heading-row">
+        <div className="umumiy-heading-copy">
+          <h1>Umumiy oylik hisobot</h1>
+          <p>
+            {(() => {
+              const count = filteredWorkers.length === masterReport.workers.length
+                ? `${masterReport.workers.length} ishchi`
+                : `${filteredWorkers.length} / ${masterReport.workers.length} ishchi`;
+              const range = viewingClosed && viewedPeriod
+                ? `${formatUzbekDate(viewedPeriod.startDate)} – ${formatUzbekDate(viewedPeriod.endDate)} • yopilgan oy`
+                : `${formatUzbekDate(currentPeriod.startDate)} dan`;
+              return `${count} • ${range}`;
+            })()}
+          </p>
+        </div>
+        <label className="umumiy-period-picker">
+          <span>Oy:</span>
+          <select
+            aria-label="Hisobot oyi"
+            value={viewingClosed ? viewPeriodId : currentPeriod.id}
+            onChange={(event) => { setViewPeriodId(event.target.value); setSelectedWorkerId(null); }}
+          >
+            <option value={currentPeriod.id}>{currentPeriod.name || 'Joriy oy'} (joriy)</option>
+            {closedPeriods.map((period) => (
+              <option key={period.id} value={period.id}>
+                {period.name || formatUzbekDate(period.startDate)} — yopilgan
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+
+      {viewingClosed && (
+        <div className="umumiy-closed-banner">
+          {closedReportError
+            ? `Yopilgan oy hisobini o‘qib bo‘lmadi: ${closedReportError}`
+            : 'Yopilgan oy: summalarni o‘zgartirib bo‘lmaydi, faqat oylik berilganini belgilash mumkin.'}
+          <button type="button" onClick={() => setViewPeriodId(currentPeriod.id)}>Joriy oyga qaytish</button>
+        </div>
+      )}
 
       {/* 2. KPI Stat Cards (4 cards matching design screenshot 1:1) */}
       <div className="umumiy-kpi-grid">
@@ -791,11 +1023,16 @@ export const UmumiyView: React.FC = () => {
             <Wallet size={20} strokeWidth={2.2} />
           </div>
           <div className="umumiy-kpi-copy">
-            <span className="umumiy-kpi-label">Sof to'lanadigan foyda</span>
+            <span className="umumiy-kpi-label">{payouts ? 'Qolgan to‘lanadigan summa' : "Sof to'lanadigan foyda"}</span>
             <div className="umumiy-kpi-value" style={{ color: '#059669' }}>
-              {money(masterReport.totalSofFoyda)}
+              {money(payouts ? payoutTotals.remaining : masterReport.totalSofFoyda)}
               <span className="umumiy-kpi-unit">so'm</span>
             </div>
+            {payouts && (
+              <span className="umumiy-kpi-sub" title={`Jami sof: ${money(masterReport.totalSofFoyda)} so'm`}>
+                Berildi: {money(payoutTotals.paidAmount)} • {payoutTotals.paidCount}/{masterReport.workers.length} ishchi
+              </span>
+            )}
           </div>
         </div>
 
@@ -917,6 +1154,24 @@ export const UmumiyView: React.FC = () => {
             >
               Magazinli
             </button>
+            <button
+              type="button"
+              className={`umumiy-pill-btn ${filterMode === 'oldi' ? 'active' : ''}`}
+              onClick={() => setFilterMode('oldi')}
+              disabled={!payouts}
+              title="Oylikni olgan ishchilar"
+            >
+              Oldi
+            </button>
+            <button
+              type="button"
+              className={`umumiy-pill-btn ${filterMode === 'olmadi' ? 'active' : ''}`}
+              onClick={() => setFilterMode('olmadi')}
+              disabled={!payouts}
+              title="Oylikni hali olmagan ishchilar"
+            >
+              Olmadi
+            </button>
           </div>
         </div>
 
@@ -938,12 +1193,14 @@ export const UmumiyView: React.FC = () => {
             <col style={{ width: '50px' }} />
             <col style={{ width: '220px' }} />
             <col style={{ width: '140px' }} />
+            <col style={{ width: '90px' }} />
             <col style={{ width: '110px' }} />
             <col style={{ width: '100px' }} />
             <col style={{ width: '110px' }} />
             <col style={{ width: '100px' }} />
             <col style={{ width: '110px' }} />
             <col style={{ width: '140px' }} />
+            <col style={{ width: '96px' }} />
           </colgroup>
 
           <thead>
@@ -956,6 +1213,9 @@ export const UmumiyView: React.FC = () => {
               </th>
               <th className="umumiy-th" style={{ width: '140px', textAlign: 'right', paddingRight: '14px' }}>
                 UMUMIY ISH HAQI
+              </th>
+              <th className="umumiy-th" style={{ width: '90px', textAlign: 'right', paddingRight: '12px' }} title="Ishbay summadan 1%">
+                1%
               </th>
               <th className="umumiy-th" style={{ width: '110px', textAlign: 'right', paddingRight: '12px' }}>
                 OKLAD
@@ -974,6 +1234,25 @@ export const UmumiyView: React.FC = () => {
               </th>
               <th className="umumiy-th" style={{ width: '140px', textAlign: 'right', paddingRight: '16px' }}>
                 SOF FOYDA
+              </th>
+              <th
+                className="umumiy-th"
+                style={{ width: '96px', textAlign: 'center' }}
+                title={payoutError || 'Oylikni olgan ishchilarni belgilang'}
+              >
+                <span className="umumiy-paid-th">
+                  OLDI
+                  <button
+                    type="button"
+                    className={`umumiy-paid-refresh ${payoutError ? 'error' : ''}`}
+                    onClick={() => void loadPayouts()}
+                    disabled={payoutLoading}
+                    aria-label="Oylik berilganlarni yangilash"
+                    title={payoutError || 'Yangilash'}
+                  >
+                    {payoutError ? <AlertCircle size={12} /> : <RefreshCw size={12} className={payoutLoading ? 'spin' : ''} />}
+                  </button>
+                </span>
               </th>
             </tr>
           </thead>
@@ -1011,6 +1290,10 @@ export const UmumiyView: React.FC = () => {
                       onOpenWorkerDetail={handleOpenWorkerDetail}
                       moneyReady={display.workerMoneyReady.has(w.workerId)}
                       moneyIncomplete={display.incomplete}
+                      payout={payouts?.get(w.workerId)}
+                      payoutPending={payoutPending.has(w.workerId)}
+                      canMarkPaid={canMarkPaid}
+                      onTogglePaid={handleTogglePaid}
                     />
                   );
                 })}
@@ -1046,6 +1329,10 @@ export const UmumiyView: React.FC = () => {
                       onOpenWorkerDetail={handleOpenWorkerDetail}
                       moneyReady={display.workerMoneyReady.has(w.workerId)}
                       moneyIncomplete={display.incomplete}
+                      payout={payouts?.get(w.workerId)}
+                      payoutPending={payoutPending.has(w.workerId)}
+                      canMarkPaid={canMarkPaid}
+                      onTogglePaid={handleTogglePaid}
                     />
                   );
                 })}
@@ -1119,6 +1406,22 @@ export const UmumiyView: React.FC = () => {
                 onClick={() => handleCellFocus(`G${workers.length + 3}`, display.reportReady ? String(masterReport.totalUmumiy) : 'Noma’lum', 'piecework + Oklad')}
               >
                 {money(masterReport.totalUmumiy)}
+              </td>
+              <td
+                style={{
+                  textAlign: 'right',
+                  fontWeight: 700,
+                  fontSize: '15px',
+                  paddingRight: '12px',
+                  color: '#7c3aed',
+                  cursor: 'pointer',
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 20
+                }}
+                onClick={() => handleCellFocus(`J${workers.length + 3}`, display.reportReady ? String(masterReport.totalFoiz) : 'Noma’lum', 'Ishbay summadan 1%')}
+              >
+                {masterReport.totalFoiz > 0 ? money(-masterReport.totalFoiz) : '—'}
               </td>
               <td
                 style={{
@@ -1212,9 +1515,29 @@ export const UmumiyView: React.FC = () => {
                   bottom: 0,
                   zIndex: 20
                 }}
-                onClick={() => handleCellFocus(`C${workers.length + 3}`, display.reportReady ? String(masterReport.totalSofFoyda) : 'Noma’lum', `=G${workers.length + 3}-F${workers.length + 3}-E${workers.length + 3}-D${workers.length + 3}-I${workers.length + 3}`)}
+                onClick={() => handleCellFocus(`C${workers.length + 3}`, display.reportReady ? String(masterReport.totalSofFoyda) : 'Noma’lum', `=G${workers.length + 3}-J${workers.length + 3}-F${workers.length + 3}-E${workers.length + 3}-D${workers.length + 3}-I${workers.length + 3}`)}
               >
                 {money(masterReport.totalSofFoyda)}
+              </td>
+              <td
+                style={{
+                  textAlign: 'center',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  color: '#065f46',
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 20,
+                  whiteSpace: 'nowrap'
+                }}
+                title={payouts ? `Berildi: ${money(payoutTotals.paidAmount)} so'm` : payoutError || 'Yuklanmoqda'}
+              >
+                {payouts ? (
+                  <span className="umumiy-paid-total">
+                    <CheckCircle2 size={14} strokeWidth={2.4} />
+                    {payoutTotals.paidCount}/{masterReport.workers.length}
+                  </span>
+                ) : '—'}
               </td>
             </tr>
           </tfoot>

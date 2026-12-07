@@ -478,6 +478,7 @@ export const WorkerDetailModal: React.FC = () => {
       toCsvCell(`Piecework ish haqi: ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.pieceworkGross, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Oklad (piecework ustiga qo‘shilgan): ${payrollWorker && manualMoneyReady ? displayedMoney(payrollWorker.oklad, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Jami ish haqi (piecework + Oklad): ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.umumiy, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
+      toCsvCell(`1% (ishbay summadan ushlanadi): ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.foiz, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Magazin (sof to‘lovdan ayriladi): ${payrollWorker && manualMoneyReady ? displayedMoney(payrollWorker.magazin, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Avans: ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.avans, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Jarima: ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.jarima, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
@@ -508,8 +509,9 @@ export const WorkerDetailModal: React.FC = () => {
   const pieceworkGross = payrollWorker?.pieceworkGross ?? totals.totalSumma;
   const oklad = payrollWorker?.oklad ?? 0;
   const magazin = payrollWorker?.magazin ?? 0;
+  const foiz = payrollWorker?.foiz ?? Math.round(totals.totalSumma * 0.01);
   const gross = payrollWorker ? payrollWorker.umumiy : totals.totalSumma;
-  const sofFoyda = payrollWorker ? payrollWorker.sofFoyda : (totals.totalSumma + staj - avans - jarima);
+  const sofFoyda = payrollWorker ? payrollWorker.sofFoyda : (totals.totalSumma - foiz + staj - avans - jarima);
 
   const formatKpiAmount = (val: number) => {
     if (payrollValuation.accountingStatus === 'UNAVAILABLE') return 'Noma’lum';
@@ -634,6 +636,17 @@ export const WorkerDetailModal: React.FC = () => {
               </>
             )}
 
+            {foiz > 0 && (
+              <>
+                <div className="e3-detail-kpi-divider" />
+                <div className="kpi-card e3-detail-kpi-col">
+                  <div className="kpi-label">1% ushlanma</div>
+                  <div className="kpi-value">
+                    {formatKpiAmount(foiz)} <span className="kpi-unit">so'm</span>
+                  </div>
+                </div>
+              </>
+            )}
             {magazin > 0 && (
               <>
                 <div className="e3-detail-kpi-divider" />
