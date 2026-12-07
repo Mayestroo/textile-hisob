@@ -8,7 +8,7 @@ const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
 const script = readFileSync(join(__dirname, '../scripts/worker.js'), 'utf8');
 const profile = () => ({ worker_id: 27, company_id: 'tenant-a', worker_name: 'Server Worker',
   period_name: 'Current server period', period: { periodId: 'P', isClosed: false },
-  gross: 900, pieceworkGross: 800, oklad: 100, magazin: 50, avans: 70, jarima: 20, staj: 10,
+  gross: 900, pieceworkGross: 800, oklad: 100, magazin: 50, avans: 70, jarima: 20, staj: 10, foiz: 8,
   net: 750, pieces: 8, accountingStatus: 'COMPLETE', models_breakdown: {
     m: { name: 'Server Model', operations: [{ name: 'Server operation', qty: 8, rate: 100, amount: 800 }] }
   } });
@@ -65,6 +65,9 @@ describe('worker server data rendering', () => {
   it('renders server identity, payroll, operations, issued quantity and personal work without demo replacements', async () => {
     const app = await boot();
     expect(document.getElementById('workerNameHeader')!.textContent).toBe('Server Worker');
+    for (const [id, value] of [['okladAmount', '100'], ['magazinAmount', '50'], ['stajAmount', '10'], ['foizAmount', '8']]) {
+      expect(document.getElementById(id)!.textContent, id).toBe(value);
+    }
     expect(document.getElementById('netPayAmount')!.textContent).toContain('750');
     expect(document.getElementById('modelsBreakdownList')!.textContent).toContain('Server operation');
     expect(document.getElementById('ticketsList')!.textContent).toContain('Server Model');

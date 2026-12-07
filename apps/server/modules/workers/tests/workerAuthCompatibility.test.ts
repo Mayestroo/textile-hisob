@@ -92,9 +92,9 @@ describe('worker web authentication compatibility', () => {
     const script = fs.readFileSync(path.join(ROOT, 'apps', 'webapps', 'worker', 'scripts', 'worker.js'), 'utf8');
 
     expect(webApp).toContain('id="stajAmount"');
-    expect(webApp).toContain('Sof = Jami - Avans - Jarima - Staj');
+    expect(webApp).toContain('Sof = Ishbay - 1% + Oklad - Magazin - Avans - Jarima - Staj');
     expect(script).toContain("staj: Number(profile.staj)");
-    expect(script).toContain("getElementById('stajAmount').textContent = formatMoney(c.staj)");
+    expect(script).toContain("stajEl.textContent = c.staj ? formatNumber(c.staj) : '—'");
   });
 
   it('keeps Firebase and IELTS out of the VPS worker runtime', () => {
