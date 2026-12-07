@@ -1000,6 +1000,7 @@
     deduction('companyDetailFine', worker.jarima);
     const notes = [];
     if (payrollIncomplete(worker)) notes.push(`Hisob to‘liq emas: ${number(worker.unknownEntryCount || 0)} ta ish narxi noma’lum. Summa yakuniy emas.`);
+    if (Number(worker.foiz || 0) > 0) notes.push(`Ishbay summadan 1% ushlanma: ${coMoney(worker.foiz)} so‘m.`);
     if (Number(worker.staj || 0) > 0) notes.push(`Doimiy staj ushlanmasi: ${coMoney(worker.staj)} so‘m.`);
     const notice = byId('companyDetailNotice');
     notice.textContent = notes.join(' ');
@@ -1056,10 +1057,10 @@
   function downloadCompanyCsv(onlySelected = false) {
     const payrollRows = onlySelected && companyPanel.selectedWorker ? [companyPanel.selectedWorker] : companyPanel.workers;
     if (!payrollRows.length) return coToast('Yuklash uchun ma’lumot yo‘q.');
-    const rows = [['ID', 'Ishchi', 'Holat', 'Telegram', 'Ish soni', 'Hisoblangan', 'Avans', 'Jarima', 'Staj', 'Sof summa', 'Hisob holati', 'Narxi noma’lum ishlar'],
+    const rows = [['ID', 'Ishchi', 'Holat', 'Telegram', 'Ish soni', 'Hisoblangan', '1%', 'Avans', 'Jarima', 'Staj', 'Sof summa', 'Hisob holati', 'Narxi noma’lum ishlar'],
       ...payrollRows.map((worker) => [worker.workerId, worker.name, worker.status === 'ACTIVE' ? 'Faol' : 'Nofaol',
         worker.binding ? (worker.binding.username ? `@${worker.binding.username}` : worker.binding.telegramId) : '',
-        worker.pieces || 0, worker.gross || 0, worker.avans || 0, worker.jarima || 0, worker.staj || 0, worker.net || 0,
+        worker.pieces || 0, worker.gross || 0, worker.foiz || 0, worker.avans || 0, worker.jarima || 0, worker.staj || 0, worker.net || 0,
         payrollIncomplete(worker) ? 'Hisob to‘liq emas; yakuniy oylik emas' : 'To‘liq', worker.unknownEntryCount || 0])];
     const csv = '﻿' + rows.map((row) => row.map((cellValue) => `"${String(cellValue ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const link = document.createElement('a');
@@ -1352,6 +1353,7 @@
     setText('companyProfitGross', profitMoney(totals?.grossProfit));
     setText('companyProfitOklad', totals ? `−${coMoney(totals.oklad)}` : '—');
     setText('companyProfitFine', totals ? `+${coMoney(totals.jarima)}` : '—');
+    setText('companyProfitFoiz', totals ? `+${coMoney(totals.foiz || 0)}` : '—');
     setText('companyProfitExpenses', totals ? `−${coMoney(totals.expenses)}` : '—');
     setText('companyProfitNetRow', totals ? `${signedMoney(net)} so‘m` : '—');
 

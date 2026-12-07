@@ -98,11 +98,11 @@ describe('payroll XLSX export uses shared valuation evidence', () => {
     const reopened = XLSX.readFile(generatedFile);
     const umumiy = XLSX.utils.sheet_to_json(reopened.Sheets.Umumiy, { header: 1, defval: '' }) as unknown[][];
     const hisob = XLSX.utils.sheet_to_json(reopened.Sheets.Hisob, { header: 1, defval: '' }) as unknown[][];
-    expect(umumiy[0].slice(0, 9)).toEqual([
-      '№', 'Исм фамилия', 'Соф фойда', 'Стаж', 'Аванс', 'Jarima', 'Jami ish haqi (ish + Oklad)', 'Oklad', 'Magazin'
+    expect(umumiy[0].slice(0, 10)).toEqual([
+      '№', 'Исм фамилия', 'Соф фойда', 'Стаж', 'Аванс', 'Jarima', 'Jami ish haqi (ish + Oklad)', 'Oklad', 'Magazin', '1%'
     ]);
-    expect(umumiy[1].slice(0, 10)).toEqual([7, 'Local worker', 2125000, 25000, 200000, 50000, 2500000, 2000000, 100000, 500000]);
-    expect(umumiy[2].slice(2, 9)).toEqual([2125000, 25000, 200000, 50000, 2500000, 2000000, 100000]);
+    expect(umumiy[1].slice(0, 11)).toEqual([7, 'Local worker', 2125000, 25000, 200000, 50000, 2500000, 2000000, 100000, 5000, 500000]);
+    expect(umumiy[2].slice(2, 10)).toEqual([2125000, 25000, 200000, 50000, 2500000, 2000000, 100000, 5000]);
     expect(hisob[2][2]).toBe(500000);
     expect(hisob[3][2]).toBe(500000);
   });

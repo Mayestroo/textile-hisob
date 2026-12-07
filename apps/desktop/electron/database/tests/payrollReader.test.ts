@@ -94,8 +94,8 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
     expect(readPeriodPayrollProjection(db, tenant, 'P', { ...persisted, models: [
       { id: 'm', operations: [{ name: 'Sew', rate: 99 }] }] }).workers[0].gross).toBe(84);
     expect(readPeriodPayrollProjection(db, tenant, 'P', { ...persisted,
-      workers: [{ id: 7, name: 'Worker', staj: 99 }] }).workers[0].net).toBe(74);
-    expect(readPeriodPayrollProjection(db, tenant, 'P', persisted).workers[0]).toMatchObject({ gross: 84, net: 74 });
+      workers: [{ id: 7, name: 'Worker', staj: 99 }] }).workers[0].net).toBe(73);
+    expect(readPeriodPayrollProjection(db, tenant, 'P', persisted).workers[0]).toMatchObject({ gross: 84, net: 73 });
   });
   function parity(p = 'P') {
     const period = db.prepare('SELECT id, name, start_date, end_date, is_closed FROM periods WHERE company_id = ? AND id = ?').get(tenant, p);
@@ -129,10 +129,10 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
   }
   it('values P at frozen 5, Q independently at 9; reversal and closed baseline', () => {
     ticket('p', 10, 5); ticket('q', 2, 9, 'Q'); adjustment('add', 2);
-    expect(parity()).toMatchObject({ gross: 84, pieces: 12, net: 76, syncStatus: 'UNKNOWN', accountingStatus: 'INCOMPLETE' });
+    expect(parity()).toMatchObject({ gross: 84, pieces: 12, net: 75, syncStatus: 'UNKNOWN', accountingStatus: 'INCOMPLETE' });
     expect(parity('Q')).toMatchObject({ gross: 14, pieces: 2, net: 13 });
     adjustment('rev', -2, 5, 'P', 'APPROVED', 'add');
-    expect(parity()).toMatchObject({ gross: 70, net: 62 });
+    expect(parity()).toMatchObject({ gross: 70, net: 61 });
     db.prepare("UPDATE production_adjustments SET status='REVERSED' WHERE adjustment_id='add'").run();
     expect(parity().gross).toBe(70);
     db.prepare("UPDATE production_adjustments SET status='REVERSED' WHERE adjustment_id='rev'").run();
@@ -155,7 +155,7 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
     `).run(tenant, now, tenant, now, tenant, now, tenant, now, tenant, now, tenant, now);
     expect(read('P').workers[0]).toMatchObject({
       pieceworkGross: 500000, oklad: 2000000, magazin: 100000, avans: 200000,
-      jarima: 50000, staj: 25000, gross: 2500000, net: 2125000, pieces: 10
+      jarima: 50000, staj: 25000, gross: 2500000, net: 2120000, pieces: 10
     });
     expect(read('Q').workers[0]).toMatchObject({ pieceworkGross: 0, oklad: 9000000, magazin: 0, gross: 9000000 });
     expect(read('P').workers[0].models_breakdown.m.operations[0]).toMatchObject({ qty: 10, amount: 500000 });
@@ -176,24 +176,24 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
       { adjustmentId: 'local-magazin', type: 'MAGAZIN', amountDelta: 100000, periodId: 'P' }
     ] };
     outbox('worker-money-op', 'UpsertWorker', '7', 'PENDING', payload, 'worker');
-    expect(read('P').workers[0]).toMatchObject({ gross: 2500000, net: 2125000,
+    expect(read('P').workers[0]).toMatchObject({ gross: 2500000, net: 2120000,
       syncStatus: 'UNSYNCED', accountingStatus: 'INCOMPLETE' });
 
     db.prepare("UPDATE local_outbox SET status='CONFLICT' WHERE operation_id='worker-money-op'").run();
-    expect(read('P').workers[0]).toMatchObject({ pieceworkGross: 500000, gross: 500000, net: 225000,
+    expect(read('P').workers[0]).toMatchObject({ pieceworkGross: 500000, gross: 500000, net: 220000,
       syncStatus: 'UNKNOWN', accountingStatus: 'INCOMPLETE',
       accountingReasons: expect.arrayContaining(['WORKER_ADJUSTMENT_CONFLICT']) });
 
     db.prepare(`UPDATE local_outbox SET status='SYNCED', accepted_payload_hash=payload_hash, accepted_server_revision=2
       WHERE operation_id='worker-money-op'`).run();
     db.prepare('UPDATE workers SET server_revision=2 WHERE company_id=? AND id=7').run(tenant);
-    expect(read('P').workers[0]).toMatchObject({ gross: 2500000, net: 2125000,
+    expect(read('P').workers[0]).toMatchObject({ gross: 2500000, net: 2120000,
       syncStatus: 'UNKNOWN', accountingStatus: 'INCOMPLETE',
       accountingReasons: expect.arrayContaining(['SYNC_FRESHNESS_UNVERIFIED']) });
   });
   it('independent buckets, floor, zero/null, unresolved and adjustment-only', () => {
     ticket('a', 10, 5); ticket('b', 4, 9); adjustment('minus', -3);
-    expect(parity()).toMatchObject({ gross: 77, pieces: 11, net: 69 });
+    expect(parity()).toMatchObject({ gross: 77, pieces: 11, net: 68 });
     db.prepare("UPDATE production_adjustments SET delta_qty=-12 WHERE adjustment_id='minus'").run();
     expect(parity()).toMatchObject({ gross: 14, pieces: 2, rawQuantity: 2 });
     db.prepare("DELETE FROM production_adjustments WHERE adjustment_id='minus'").run();
@@ -295,7 +295,7 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
     });
     expect(archived.period).toMatchObject({ periodId: 'Q', isClosed: true });
     expect(archived.tariffs?.[0].operations[0]).toEqual({ name: 'Sew', rate: 7 });
-    expect(archived.workers[0]).toMatchObject({ workerId: 7, name: 'Archived worker', gross: 84, net: 76, pieces: 12 });
+    expect(archived.workers[0]).toMatchObject({ workerId: 7, name: 'Archived worker', gross: 84, net: 75, pieces: 12 });
 
     db.prepare("DELETE FROM period_archives WHERE company_id=? AND period_id='Q'").run(tenant);
     const missingArchive = loadPayrollValuationFromSqlite(db, tenant, 'Q', { workers: archiveWorkers });
@@ -319,7 +319,7 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
     expect(JSON.parse(stored.archive_json)).toMatchObject({ period: { id: 'P', companyId: tenant }, models: [{ id: 'm', operations: [{ name: 'Sew', rate: 7 }] }] });
     const result = readPeriodPayrollProjection(db, tenant, 'P');
     expect(result).toMatchObject({ companyId: tenant, period: { periodId: 'P', isClosed: true }, tariffs: [{ id: 'm', operations: [{ name: 'Sew', rate: 7 }] }] });
-    expect(result.workers[0]).toMatchObject({ gross: 70, pieces: 10, net: 62,
+    expect(result.workers[0]).toMatchObject({ gross: 70, pieces: 10, net: 61,
       accountingStatus: 'INCOMPLETE', accountingReasons: expect.arrayContaining(['HISTORICAL_BASELINE_UNVERIFIED']) });
 
     db.prepare('UPDATE period_archives SET archive_json=? WHERE company_id=? AND period_id=?')
@@ -374,13 +374,13 @@ describe('desktop SQLite saved-rate reader and shared server reducer', () => {
     ]);
 
     const closed = readPeriodPayrollProjection(db, tenant, 'P');
-    expect(closed.workers[0]).toMatchObject({ gross: 63, pieces: 9, net: 55,
+    expect(closed.workers[0]).toMatchObject({ gross: 63, pieces: 9, net: 54,
       accountingStatus: 'INCOMPLETE', accountingReasons: expect.arrayContaining(['HISTORICAL_BASELINE_UNVERIFIED', 'LOCAL_MUTATION_PENDING']) });
     expect(closed.workers[0].accountingReasons).not.toContain('UNKNOWN_ORIGINAL_PERIOD');
     const view = payrollDisplay([{ id: 'm', name: 'M', operations: [{ id: 'sew', name: 'Sew', rate: 9 }], hisobQuantities: {} }] as any,
       [{ id: 7, name: 'Worker', avans: 4, jarima: 3, staj: 1 }] as any, closed as any, tenant, 'P');
     expect(view.cellAmounts[JSON.stringify(['m', 7, 'Sew'])]).toBe(63);
-    expect(view.masterReport.workers[0]).toMatchObject({ umumiy: 63, sofFoyda: 55 });
+    expect(view.masterReport.workers[0]).toMatchObject({ umumiy: 63, sofFoyda: 54 });
 
     expect(post('unattributed', 50)).toMatchObject({ committed: true });
     expect(db.prepare(`SELECT original_period_id, original_rate_snapshot, attribution_status
