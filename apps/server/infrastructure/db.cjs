@@ -97,6 +97,18 @@ async function resetServerDatabase(options = {}) {
       { code: 'DISPOSABLE_POSTGRES_REQUIRED' });
   }
   await p.query(`
+    DROP TABLE IF EXISTS worker_payout_events CASCADE;
+    DROP TABLE IF EXISTS worker_payouts CASCADE;
+    DROP TABLE IF EXISTS roll_movements CASCADE;
+    DROP TABLE IF EXISTS cutter_login_attempts CASCADE;
+    DROP TABLE IF EXISTS cutter_sessions CASCADE;
+    DROP TABLE IF EXISTS cutting_scanners CASCADE;
+    DROP TABLE IF EXISTS cutting_scanner_pairings CASCADE;
+    DROP TABLE IF EXISTS cutters CASCADE;
+    DROP TABLE IF EXISTS fabric_rolls CASCADE;
+    DROP TABLE IF EXISTS company_roll_sequences CASCADE;
+    DROP TABLE IF EXISTS fabric_receipts CASCADE;
+    DROP TABLE IF EXISTS fabric_types CASCADE;
     DROP TABLE IF EXISTS company_expenses CASCADE;
     DROP TABLE IF EXISTS party_order_prices CASCADE;
     DROP TABLE IF EXISTS model_order_prices CASCADE;

@@ -21,6 +21,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setLicenseValidation: (requireTicketValidation) => ipcRenderer.invoke('license-set-validation', requireTicketValidation),
   getDataDir: () => ipcRenderer.invoke('get-data-dir'),
   printHtml: (options) => ipcRenderer.invoke('print-html', options),
+  listPrinters: () => ipcRenderer.invoke('list-printers'),
+  printLabel: (options) => ipcRenderer.invoke('print-label', options),
+  WarehouseRequest: (args) => ipcRenderer.invoke('warehouse-request', args),
+  WarehouseScannerUrl: () => ipcRenderer.invoke('warehouse-scanner-url'),
+  onSerialPortList: (callback) => {
+    const handler = (_event, ports) => callback(ports);
+    ipcRenderer.on('serial-port-list', handler);
+    return () => ipcRenderer.removeListener('serial-port-list', handler);
+  },
+  chooseSerialPort: (portId) => ipcRenderer.invoke('serial-port-choose', portId),
+  PayoutRequest: (args) => ipcRenderer.invoke('payout-request', args),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   downloadAppUpdate: (options) => ipcRenderer.invoke('download-app-update', options),
   installAppUpdate: (options) => ipcRenderer.invoke('install-app-update', options),

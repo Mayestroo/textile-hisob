@@ -17,6 +17,7 @@ import {
   Table,
   Tag,
   Trash2,
+  Warehouse,
   X
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -532,6 +533,18 @@ export const SheetTabs: React.FC = () => {
                   {reviewCount}
                 </span>
               )}
+            </button>
+
+            {/* 3c. Ombor — mato rulonlari va bichuv */}
+            <button
+              type="button"
+              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.OMBOR ? 'active' : ''}`}
+              onClick={() => handleSheetClick(SYSTEM_SHEETS.OMBOR)}
+              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.OMBOR)}
+              title="Mato rulonlari: tortish, QR stiker, qoldiq va bichuv"
+            >
+              <Warehouse size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+              <span className="excel-sidebar-nav-label">Ombor</span>
             </button>
 
             {/* 4. Konveyer */}
