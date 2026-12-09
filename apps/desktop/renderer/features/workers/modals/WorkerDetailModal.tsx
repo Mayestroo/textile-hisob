@@ -1,5 +1,5 @@
-import { Download, Layers, RotateCcw, Search, X } from 'lucide-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Layers, Pencil, RotateCcw, Search, X } from 'lucide-react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { CustomSelect } from '../../../components/ui/CustomSelect';
 import { formatMoney } from '../../../engine/formulaEngine';
 import { displayedMoney, payrollDisplay } from '../../../engine/payrollDisplay';
@@ -501,6 +501,21 @@ export const WorkerDetailModal: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const focusSearch = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, [isOpen]);
+
   if (!isOpen || !worker) return null;
 
   const staj = payrollWorker?.staj ?? worker.staj ?? 0;
@@ -529,42 +544,104 @@ export const WorkerDetailModal: React.FC = () => {
     return "Noma'lum";
   };
 
+  const splitDateTime = (value: string) => {
+    if (!value || value.startsWith('Davr:')) return { date: value, time: '' };
+    const space = value.indexOf(' ');
+    return space > 0 ? { date: value.slice(0, space), time: value.slice(space + 1) } : { date: value, time: '' };
+  };
+
+  const sizeColorLabel = (r: WorkerOperationRecord) => [r.size, r.color].filter((part) => part && part !== '—').join(' · ') || '—';
+
+  const initials = worker.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '#';
+  const periodLabel = selectedArchiveFilename
+    ? `Arxiv: ${selectedArchiveData?.period?.name || selectedArchiveFilename}`
+    : `Davr: ${currentPeriod.name}`;
+  const showOpStrip = displayOp !== '—' && !displayOp.startsWith('Barcha operatsiyalar');
+  const filteredEmpty = filteredRecords.length === 0 && allRecords.length > 0 && hasActiveFilters;
+
+  type SortKey = 'date' | 'qty' | 'sum';
+  const sortState = (key: SortKey): 'ascending' | 'descending' | 'none' => {
+    if (key === 'date') return sortBy === 'date_asc' ? 'ascending' : sortBy === 'date_desc' ? 'descending' : 'none';
+    if (key === 'qty') return sortBy === 'qty_desc' ? 'descending' : 'none';
+    return sortBy === 'sum_desc' ? 'descending' : 'none';
+  };
+  const toggleSort = (key: SortKey) => {
+    if (key === 'date') updateDetailFilters({ sortBy: sortBy === 'date_desc' ? 'date_asc' : 'date_desc' });
+    else if (key === 'qty') updateDetailFilters({ sortBy: sortBy === 'qty_desc' ? 'date_desc' : 'qty_desc' });
+    else updateDetailFilters({ sortBy: sortBy === 'sum_desc' ? 'date_desc' : 'sum_desc' });
+  };
+  const sortHeader = (label: string, key: SortKey, className: string) => {
+    const state = sortState(key);
+    const Icon = state === 'ascending' ? ArrowUp : state === 'descending' ? ArrowDown : ArrowUpDown;
+    return (
+      <th className={className} aria-sort={state}>
+        <button
+          type="button"
+          className={`e3-sort-btn${state !== 'none' ? ' is-active' : ''}`}
+          onClick={() => toggleSort(key)}
+          title={`${label} bo‘yicha tartiblash`}
+        >
+          <span>{label}</span>
+          <Icon size={13} />
+        </button>
+      </th>
+    );
+  };
+
+  const breakdown: { label: string; value: string; unit?: string; tone?: 'plus' | 'minus'; muted?: boolean }[] = [
+    { label: 'Hisoblangan ish haqi', value: formatKpiAmount(gross), unit: "so'm" },
+    { label: 'Jami ish soni', value: totals.unknownPayroll ? 'Noma’lum' : totals.totalQty.toLocaleString(), unit: 'dona' },
+    { label: "Staj qo'shimchasi", value: staj > 0 ? formatKpiAmount(staj) : '—', unit: staj > 0 ? "so'm" : undefined, tone: 'plus', muted: staj <= 0 },
+    { label: 'Avans', value: avans > 0 ? formatKpiAmount(avans) : '—', unit: avans > 0 ? "so'm" : undefined, tone: 'minus', muted: avans <= 0 },
+    { label: 'Jarima', value: jarima > 0 ? formatKpiAmount(jarima) : '—', unit: jarima > 0 ? "so'm" : undefined, tone: 'minus', muted: jarima <= 0 }
+  ];
+  if (oklad > 0) breakdown.push({ label: 'Oklad qo‘shimchasi', value: formatKpiAmount(oklad), unit: "so'm", tone: 'plus' });
+  if (foiz > 0) breakdown.push({ label: '1% ushlanma', value: formatKpiAmount(foiz), unit: "so'm", tone: 'minus' });
+  if (magazin > 0) breakdown.push({ label: 'Magazin ushlanmasi', value: formatKpiAmount(magazin), unit: "so'm", tone: 'minus' });
+
   return (
     <div className="modal-overlay phase-c-modal phase-c-worker-detail" onClick={closeModal} style={{ zIndex: 1100 }}>
       <div
         className="modal-card e3-detail-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="worker-detail-title"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
+        {/* Header */}
         <div className="modal-header e3-detail-header">
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h2 className="e3-detail-name">
-                {worker.name}
-              </h2>
-              <span className="e3-detail-id-pill">
-                ID {worker.id}
-              </span>
+          <div className="e3-detail-identity">
+            <div className="e3-detail-avatar" aria-hidden="true">{initials}</div>
+            <div className="e3-detail-identity-text">
+              <div className="e3-detail-title-row">
+                <h2 id="worker-detail-title" className="e3-detail-name">{worker.name}</h2>
+                <span className="e3-detail-id-pill">ID {worker.id}</span>
+              </div>
+              <div className="e3-detail-subtitle">
+                <span className="e3-detail-period-chip">{periodLabel}</span>
+                {(currentPeriod.isClosed || selectedArchiveFilename) && (
+                  <span className="e3-detail-closed-chip">Faqat ko‘rish</span>
+                )}
+                <span>Bajarilgan operatsiyalar, pattalar va ish haqi tafsilotlari</span>
+              </div>
             </div>
-            <p className="e3-detail-subtitle">
-              Bajarilgan operatsiyalar, pattalar va ish haqi tafsilotlari
-            </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="e3-detail-header-actions">
             {filteredRecords.length > 0 && (
               <button
                 onClick={handleExportCSV}
                 className="soft-btn e3-detail-excel-btn"
-                title="Excel (CSV) fayl sifatida yuklab olish"
+                title="Ko‘rsatilgan qatorlarni Excel (CSV) fayl sifatida yuklab olish"
               >
-                <Download size={14} />
+                <Download size={15} />
                 <span>Excel</span>
                 <span style={{ display: 'none' }}>ga eksport</span>
               </button>
             )}
             <button
               aria-label="Oynani yopish"
+              title="Yopish (Esc)"
               onClick={closeModal}
               className="e3-detail-close-btn"
             >
@@ -573,91 +650,33 @@ export const WorkerDetailModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Financial KPI Summary Cards */}
+        {/* Financial summary */}
         <div className="e3-detail-stats">
-          {/* Sof Foyda (Prominent Green Card) */}
           <div className="kpi-card e3-detail-kpi-sof">
             <div className="kpi-label">Sof foyda</div>
             <div className="kpi-value">
               {formatKpiAmount(sofFoyda)}{' '}
               <span className="kpi-unit">so'm</span>
             </div>
+            <div className="e3-detail-kpi-hint">Ish haqi + qo‘shimchalar − ushlanmalar</div>
           </div>
 
-          <div className="e3-detail-kpi-divider" />
-
-          {/* Metric columns */}
-          <div className="e3-detail-kpi-columns">
-            <div className="kpi-card e3-detail-kpi-col">
-              <div className="kpi-label">Hisoblangan ish haqi</div>
-              <div className="kpi-value">
-                {formatKpiAmount(gross)}{' '}
-                <span className="kpi-unit">so'm</span>
-              </div>
-            </div>
-
-            <div className="e3-detail-kpi-divider" />
-
-            <div className="kpi-card e3-detail-kpi-col">
-              <div className="kpi-label">Jami ish soni</div>
-              <div className="kpi-value">
-                {totals.unknownPayroll ? 'Noma’lum' : totals.totalQty.toLocaleString()}{' '}
-                <span className="kpi-unit">dona</span>
-              </div>
-            </div>
-
-            <div className="e3-detail-kpi-divider" />
-
-            <div className="kpi-card e3-detail-kpi-col">
-              <div className="kpi-label">Staj qo'shimchasi</div>
-              <div className="kpi-value">
-                {staj > 0 ? `${formatKpiAmount(staj)} so'm` : '—'}
-              </div>
-            </div>
-
-            <div className="e3-detail-kpi-divider" />
-
-            <div className="kpi-card e3-detail-kpi-col">
-              <div className="kpi-label">Avans / Jarima</div>
-              <div className="kpi-value">
-                {(avans === 0 && jarima === 0) ? '—' : `${formatKpiAmount(avans)} / ${formatKpiAmount(jarima)}`}
-              </div>
-            </div>
-
-            {oklad > 0 && (
-              <>
-                <div className="e3-detail-kpi-divider" />
-                <div className="kpi-card e3-detail-kpi-col">
-                  <div className="kpi-label">Oklad qo‘shimchasi</div>
-                  <div className="kpi-value">
-                    {formatKpiAmount(oklad)} <span className="kpi-unit">so'm</span>
-                  </div>
+          <div className="e3-detail-kpi-grid">
+            {breakdown.map((item) => (
+              <div
+                key={item.label}
+                className={`kpi-card e3-detail-kpi-col${item.tone ? ` is-${item.tone}` : ''}${item.muted ? ' is-muted' : ''}`}
+              >
+                <div className="kpi-label" title={item.label}>
+                  {item.tone && !item.muted && <span className="e3-detail-kpi-sign">{item.tone === 'plus' ? '+' : '−'}</span>}
+                  {item.label}
                 </div>
-              </>
-            )}
-
-            {foiz > 0 && (
-              <>
-                <div className="e3-detail-kpi-divider" />
-                <div className="kpi-card e3-detail-kpi-col">
-                  <div className="kpi-label">1% ushlanma</div>
-                  <div className="kpi-value">
-                    {formatKpiAmount(foiz)} <span className="kpi-unit">so'm</span>
-                  </div>
+                <div className="kpi-value">
+                  {item.value}
+                  {item.unit && <span className="kpi-unit">{item.unit}</span>}
                 </div>
-              </>
-            )}
-            {magazin > 0 && (
-              <>
-                <div className="e3-detail-kpi-divider" />
-                <div className="kpi-card e3-detail-kpi-col">
-                  <div className="kpi-label">Magazin ushlanmasi</div>
-                  <div className="kpi-value">
-                    {formatKpiAmount(magazin)} <span className="kpi-unit">so'm</span>
-                  </div>
-                </div>
-              </>
-            )}
+              </div>
+            ))}
           </div>
 
           {/* Hidden cards for test harness compatibility */}
@@ -665,25 +684,13 @@ export const WorkerDetailModal: React.FC = () => {
             <div className="kpi-label">Piecework ish haqi</div>
             <div className="kpi-value">{workerHasUnknownMoney ? 'Noma’lum' : displayedMoney(pieceworkGross, display.ready, display.incomplete)} so'm</div>
           </div>
-          <div className="kpi-card" style={{ display: oklad > 0 ? undefined : 'none' }}>
+          <div className="kpi-card" style={{ display: 'none' }}>
             <div className="kpi-label">Oklad qo‘shimchasi</div>
             <div className="kpi-value">{!manualMoneyReady ? 'Noma’lum' : displayedMoney(oklad, display.ready, display.incomplete)} so'm</div>
           </div>
-          <div className="kpi-card" style={{ display: magazin > 0 ? undefined : 'none' }}>
+          <div className="kpi-card" style={{ display: 'none' }}>
             <div className="kpi-label">Magazin ushlanmasi</div>
             <div className="kpi-value">{!manualMoneyReady ? 'Noma’lum' : displayedMoney(magazin, display.ready, display.incomplete)} so'm</div>
-          </div>
-        </div>
-
-        {/* Operation & Rate Strip */}
-        <div className="e3-detail-op-strip">
-          <div className="e3-detail-op-item">
-            <span className="e3-detail-op-label">Operatsiya</span>
-            <strong className="e3-detail-op-value">{displayOp}</strong>
-          </div>
-          <div className="e3-detail-op-item">
-            <span className="e3-detail-op-label">Dona narxi</span>
-            <strong className="e3-detail-op-value">{displayRate}</strong>
           </div>
         </div>
 
@@ -693,53 +700,82 @@ export const WorkerDetailModal: React.FC = () => {
           </div>
         )}
 
-        {/* Filter Controls Bar */}
+        {/* Filters */}
         <div className="e3-detail-filters">
-          {/* Search Box */}
-          <div className="e3-detail-search">
-            <Search size={15} className="e3-detail-search-icon" />
-            <input
-              type="text"
-              placeholder="Qidirish (patta, sana, model)..."
-              value={searchQuery}
-              onChange={(e) => updateDetailFilters({ searchQuery: e.target.value })}
-              className="e3-detail-search-input"
-            />
+          <div className="e3-detail-filters-row">
+            <div className="e3-detail-search">
+              <Search size={15} className="e3-detail-search-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Qidirish: patta, partiya, model, operatsiya, sana..."
+                title="Qidirish (Ctrl+F)"
+                value={searchQuery}
+                onChange={(e) => updateDetailFilters({ searchQuery: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && searchQuery) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    updateDetailFilters({ searchQuery: '' });
+                  }
+                }}
+                className="e3-detail-search-input"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="e3-detail-search-clear"
+                  aria-label="Qidiruvni tozalash"
+                  onClick={() => { updateDetailFilters({ searchQuery: '' }); searchInputRef.current?.focus(); }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="e3-detail-filters-meta">
+              <span className="e3-detail-count">
+                Topildi: <strong>{filteredRecords.length}</strong>
+                {hasActiveFilters && allRecords.length !== filteredRecords.length && <> / {allRecords.length}</>} ta operatsiya
+              </span>
+              {hasActiveFilters && (
+                <button type="button" onClick={resetAllFilters} className="e3-detail-reset-btn" title="Barcha filtrlarni tozalash">
+                  <RotateCcw size={13} />
+                  <span>Tozalash</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Model, Operation, Date, Party, Konveyer & Sort Select Filters */}
           <div className="e3-detail-selects-container">
-            {/* Model Filter */}
             <CustomSelect
               value={selectedModel}
-              onChange={(val) => updateDetailFilters({ selectedModel: val })}
+              onChange={(val) => updateDetailFilters({ selectedModel: val, selectedOp: 'all' })}
               title="Model bo'yicha filter"
-              minWidth="160px"
+              minWidth="170px"
               options={[
                 { value: 'all', label: `Barcha modellar ${uniqueModels.length > 0 ? `(${uniqueModels.length})` : ''}` },
                 ...uniqueModels.map((m) => ({ value: m, label: m }))
               ]}
             />
 
-            {/* Operation Filter */}
             <CustomSelect
               value={selectedOp}
               onChange={(val) => updateDetailFilters({ selectedOp: val })}
               title="Operatsiya bo'yicha filter"
-              minWidth="170px"
+              minWidth="190px"
               options={[
                 { value: 'all', label: `Barcha operatsiyalar ${uniqueOperations.length > 0 ? `(${uniqueOperations.length})` : ''}` },
                 ...uniqueOperations.map((op) => ({ value: op, label: op }))
               ]}
             />
 
-            {/* Date Filter */}
             {uniqueDates.length > 0 && (
               <CustomSelect
                 value={selectedDate}
                 onChange={(val) => updateDetailFilters({ selectedDate: val })}
                 title="Sana bo'yicha filter"
-                minWidth="130px"
+                minWidth="140px"
                 options={[
                   { value: 'all', label: `Barcha sanalar ${uniqueDates.length > 1 ? `(${uniqueDates.length})` : ''}` },
                   ...uniqueDates.map((d) => ({ value: d, label: d }))
@@ -747,13 +783,12 @@ export const WorkerDetailModal: React.FC = () => {
               />
             )}
 
-            {/* Party Filter */}
             {uniqueParties.length > 0 && (
               <CustomSelect
                 value={selectedParty}
                 onChange={(val) => updateDetailFilters({ selectedParty: val })}
                 title="Partiya bo'yicha filter"
-                minWidth="135px"
+                minWidth="150px"
                 options={[
                   { value: 'all', label: `Barcha partiyalar ${uniqueParties.length > 1 ? `(${uniqueParties.length})` : ''}` },
                   ...uniqueParties.map((p) => ({ value: p, label: `Partiya #${p}` }))
@@ -761,13 +796,12 @@ export const WorkerDetailModal: React.FC = () => {
               />
             )}
 
-            {/* Konveyer Filter */}
             {uniqueKonveyers.length > 0 && (
               <CustomSelect
                 value={selectedKonveyer}
                 onChange={(val) => updateDetailFilters({ selectedKonveyer: val })}
                 title="Konveyer bo'yicha filter"
-                minWidth="150px"
+                minWidth="160px"
                 options={[
                   { value: 'all', label: 'Barcha konveyerlar' },
                   ...uniqueKonveyers.map((k) => ({ value: k, label: k }))
@@ -775,12 +809,11 @@ export const WorkerDetailModal: React.FC = () => {
               />
             )}
 
-            {/* Sort Selector */}
             <CustomSelect
               value={sortBy}
               onChange={(val) => updateDetailFilters({ sortBy: val as any })}
               title="Tartiblash"
-              minWidth="175px"
+              minWidth="190px"
               options={[
                 { value: 'date_desc', label: 'Sana: Yangilari oldin' },
                 { value: 'date_asc', label: 'Sana: Eskilari oldin' },
@@ -789,48 +822,57 @@ export const WorkerDetailModal: React.FC = () => {
               ]}
             />
 
-            {/* Reset Button */}
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="e3-detail-reset-btn"
-                title="Filtrlarni tozalash"
-              >
-                <RotateCcw size={13} />
-                <span>Tozalash</span>
-              </button>
+            {showOpStrip && (
+              <div className="e3-detail-op-strip">
+                <span className="e3-detail-op-item">
+                  <span className="e3-detail-op-label">Operatsiya</span>
+                  <span className="e3-detail-op-value">{displayOp}</span>
+                </span>
+                <span className="e3-detail-op-item">
+                  <span className="e3-detail-op-label">Dona narxi</span>
+                  <span className="e3-detail-op-value">{displayRate}</span>
+                </span>
+              </div>
             )}
-
-            <span className="e3-detail-count">
-              Topildi: <strong style={{ color: 'var(--text-primary)' }}>{filteredRecords.length}</strong> ta operatsiya
-            </span>
           </div>
         </div>
 
-        {/* Operations Table */}
         {jumpError && <div role="alert" className="e3-detail-jump-error">{jumpError}</div>}
+
+        {/* Operations table */}
         <div className="e3-detail-table">
           {filteredRecords.length === 0 ? (
             <div className="e3-detail-empty">
-              <Layers size={36} style={{ margin: '0 auto 10px', display: 'block', opacity: 0.5 }} />
-              <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
-                Hozircha birorta bajarilgan ish topilmadi
-              </div>
-              <div>
-                Ushbu ishchi ishtirok etgan pattalar kiritilganda barcha ma'lumotlar bu yerda avtomatik jamlanadi.
-              </div>
+              <Layers size={36} className="e3-detail-empty-icon" />
+              {filteredEmpty ? (
+                <>
+                  <div className="e3-detail-empty-title">Filtrga mos ish topilmadi</div>
+                  <div>Qidiruv so‘zini yoki tanlangan filtrlarni o‘zgartirib ko‘ring.</div>
+                  <button type="button" onClick={resetAllFilters} className="e3-detail-reset-btn e3-detail-empty-reset">
+                    <RotateCcw size={13} />
+                    <span>Filtrlarni tozalash</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="e3-detail-empty-title">Hozircha birorta bajarilgan ish topilmadi</div>
+                  <div>Ushbu ishchi ishtirok etgan pattalar kiritilganda barcha ma'lumotlar bu yerda avtomatik jamlanadi.</div>
+                </>
+              )}
             </div>
           ) : (
             <table className="excel-table e3-table-inner">
               <thead>
                 <tr>
-                  <th style={{ width: '45px', textAlign: 'left', paddingLeft: '16px' }}>№</th>
-                  <th style={{ width: '150px', textAlign: 'left' }}>SANA VA VAQT</th>
-                  <th style={{ width: '150px', textAlign: 'left' }}>PARTIYA / PATTA</th>
-                  <th style={{ textAlign: 'left' }}>MODEL</th>
-                  <th style={{ width: '90px', textAlign: 'right' }}>DONA</th>
-                  <th style={{ width: '130px', textAlign: 'right', paddingRight: '20px' }}>JAMI SUMMA</th>
+                  <th className="e3-col-num">№</th>
+                  {sortHeader('Sana va vaqt', 'date', 'e3-col-date')}
+                  <th className="e3-col-party">Partiya / Patta</th>
+                  <th className="e3-col-model">Model</th>
+                  <th className="e3-col-op">Operatsiya</th>
+                  <th className="e3-col-size">Razmer · Rang</th>
+                  <th className="e3-col-rate">Narx</th>
+                  {sortHeader('Dona', 'qty', 'e3-col-qty')}
+                  {sortHeader('Summa', 'sum', 'e3-col-sum')}
                 </tr>
               </thead>
               <tbody>
@@ -839,48 +881,46 @@ export const WorkerDetailModal: React.FC = () => {
                   const isPayroll = r.kind === 'PAYROLL';
                   const canEdit = !isPayroll && canEditTickets && r.periodId === detailPeriodId && !selectedArchiveFilename && !currentPeriod.isClosed;
                   const lineSum = isPayroll ? r.summa : (r.summa ?? (r.qty && r.rate ? r.qty * r.rate : null));
+                  const when = splitDateTime(r.submittedAt);
 
                   return (
-                    <tr key={r.id}>
-                      <td style={{ textAlign: 'left', paddingLeft: '16px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                        {idx + 1}
+                    <tr key={r.id} className={isPayroll ? 'is-payroll' : undefined}>
+                      <td className="e3-col-num">{idx + 1}</td>
+
+                      <td className="e3-col-date">
+                        <span className="e3-cell-date">{when.date}</span>
+                        {when.time && <span className="e3-cell-time">{when.time}</span>}
                       </td>
 
-                      <td style={{ textAlign: 'left', color: 'var(--text-primary)', fontSize: '15px' }}>
-                        {r.submittedAt}
-                      </td>
-
-                      <td style={{ textAlign: 'left', fontSize: '15px' }}>
+                      <td className="e3-col-party">
                         {isPayroll ? (
-                          <span style={{ color: 'var(--text-secondary)' }}>
-                            Davr hisobi (davr ish haqi)
-                          </span>
+                          <span className="e3-payroll-badge" title="Davr hisobidan olingan ish haqi">Davr ish haqi</span>
                         ) : canEdit ? (
                           <button
                             type="button"
                             className="e3-ticket-edit-btn"
                             aria-label={`Patta #${r.pattaNumber}, partiya ${r.partyNumber} tahrirlash`}
+                            title="Pattani tahrirlash"
                             data-ticket-edit-link={r.ticketId}
                             onClick={() => openTicketForEdit(r.ticketId)}
                           >
-                            {partyPattaText}
+                            <span>{partyPattaText}</span>
+                            <Pencil size={12} className="e3-ticket-edit-icon" />
                           </button>
                         ) : (
-                          <span style={{ color: partyPattaText === "Noma'lum" ? 'var(--text-muted)' : 'var(--text-primary)' }}>
-                            {partyPattaText}
-                          </span>
+                          <span className={partyPattaText === "Noma'lum" ? 'e3-cell-muted' : undefined}>{partyPattaText}</span>
                         )}
                       </td>
 
-                      <td style={{ textAlign: 'left', fontWeight: 600, color: 'var(--text-primary)', fontSize: '15px' }}>
-                        {r.modelName}
+                      <td className="e3-col-model" title={r.modelName}>{r.modelName}</td>
+                      <td className="e3-col-op" title={r.opName}>{r.opName || '—'}</td>
+                      <td className="e3-col-size">
+                        <span className={sizeColorLabel(r) === '—' ? 'e3-cell-muted' : undefined}>{sizeColorLabel(r)}</span>
+                        {r.konveyer && r.konveyer !== '—' && <span className="e3-cell-time">{r.konveyer}</span>}
                       </td>
-
-                      <td style={{ textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)', fontSize: '15px' }}>
-                        {r.qty === null ? '—' : r.qty.toLocaleString()}
-                      </td>
-
-                      <td style={{ textAlign: 'right', paddingRight: '20px', fontWeight: 800, color: 'var(--text-primary)', fontSize: '15px' }}>
+                      <td className="e3-col-rate">{r.rate === null ? '—' : formatMoney(r.rate)}</td>
+                      <td className="e3-col-qty">{r.qty === null ? '—' : r.qty.toLocaleString()}</td>
+                      <td className="e3-col-sum">
                         {!isPayroll && <span style={{ display: 'none' }}>Ish haqiga qo‘shilmaydi</span>}
                         {lineSum === null ? '—' : formatMoney(lineSum)}
                       </td>
@@ -892,18 +932,17 @@ export const WorkerDetailModal: React.FC = () => {
           )}
         </div>
 
-        {/* Modal Footer Summary */}
+        {/* Footer */}
         <div className="e3-detail-footer">
           <div className="e3-detail-footer-left">
             <span>Operatsiyalar <strong>{totals.totalOperations} ta</strong></span>
             <span>Ish soni <strong>{totals.totalQty.toLocaleString()} dona</strong></span>
+            {hasActiveFilters && <span className="e3-detail-footer-note">Filtr bo‘yicha</span>}
           </div>
 
           <div className="e3-detail-footer-right">
             <span className="e3-detail-footer-label">Jami ish haqi</span>
-            <span className="e3-detail-footer-value">
-              {formatMoney(totals.totalSumma)} so'm
-            </span>
+            <span className="e3-detail-footer-value">{formatMoney(totals.totalSumma)} so'm</span>
           </div>
         </div>
       </div>
