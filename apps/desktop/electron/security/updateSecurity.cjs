@@ -2,18 +2,10 @@ const TRUSTED_UPDATE_HOSTS = new Set([
   'github.com',
   'api.github.com',
   'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
   'raw.githubusercontent.com',
   'release.novda.uz'
 ]);
-
-function blockUnverifiedUpdate(runtimeMode) {
-  if (runtimeMode !== 'sync') return null;
-  return {
-    success: false,
-    code: 'UPDATE_AUTHENTICITY_REQUIRED',
-    error: ' updates require a verified release manifest; executable installation is disabled.'
-  };
-}
 
 function isAllowedUpdateUrl(rawUrl) {
   try {
@@ -34,4 +26,4 @@ function resolveAllowedRedirect(rawUrl, location) {
   return isAllowedUpdateUrl(nextUrl) ? nextUrl : null;
 }
 
-module.exports = { isAllowedUpdateUrl, resolveAllowedRedirect, blockUnverifiedUpdate, TRUSTED_UPDATE_HOSTS };
+module.exports = { isAllowedUpdateUrl, resolveAllowedRedirect, TRUSTED_UPDATE_HOSTS };

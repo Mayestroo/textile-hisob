@@ -4,11 +4,8 @@ const fs = require('fs');
 const recordDiagnostic = require('./runtime/diagnostics.cjs').installRuntimeDiagnostics({
   app, directory: path.join(app.getPath('userData'), 'logs')
 });
-const https = require('https');
-const http = require('http');
-const child_process = require('child_process');
 const license = require('./license/license.cjs');
-const { isAllowedUpdateUrl, resolveAllowedRedirect, blockUnverifiedUpdate } = require('./security/updateSecurity.cjs');
+const { createAppUpdater } = require('./updater/appUpdater.cjs');
 const { configureSecureWebContents } = require('./security/windowSecurity.cjs');
 const { configureSerialPortAccess } = require('./security/serialPortAccess.cjs');
 const { isValidCompanyId, validateRequestedCompanyId } = require('./auth/companyAuthority.cjs');
@@ -1393,135 +1390,40 @@ ipcMain.handle('print-html', async (event, { html, title }) => {
 });
 
 // ==================== AUTO UPDATER ====================
-function downloadFile(url, destPath, onProgress, maxRedirects = 5) {
-  return new Promise((resolve, reject) => {
-    if (maxRedirects <= 0) return reject(new Error('Too many redirects while downloading update'));
-
-    let parsedUrl;
-    try {
-      parsedUrl = new URL(url);
-    } catch (e) {
-      return reject(new Error('Noto\'g\'ri URL formati: ' + url));
-    }
-
-    const client = parsedUrl.protocol === 'https:' ? https : http;
-
-    const req = client.get(url, (res) => {
-      // Handle HTTP redirects (301, 302, 303, 307, 308)
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        const nextUrl = resolveAllowedRedirect(url, res.headers.location);
-        res.resume();
-        if (!nextUrl) return reject(new Error('Xavfsizlik xatosi: Ishonchsiz redirect manzili'));
-        return downloadFile(nextUrl, destPath, onProgress, maxRedirects - 1)
-          .then(resolve)
-          .catch(reject);
-      }
-
-      if (res.statusCode !== 200) {
-        return reject(new Error(`Yuklab olishda xatolik: HTTP ${res.statusCode}`));
-      }
-
-      const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
-      let downloadedBytes = 0;
-      const fileStream = fs.createWriteStream(destPath);
-
-      res.on('data', (chunk) => {
-        downloadedBytes += chunk.length;
-        if (onProgress) {
-          const percent = totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
-          onProgress({ downloadedBytes, totalBytes, percent });
-        }
-      });
-
-      res.pipe(fileStream);
-
-      fileStream.on('finish', () => {
-        fileStream.close(() => resolve(destPath));
-      });
-
-      fileStream.on('error', (err) => {
-        try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
-        reject(err);
-      });
-    });
-
-    req.on('error', (err) => {
-      try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
-      reject(err);
-    });
-
-    req.setTimeout(60000, () => {
-      req.destroy();
-      reject(new Error('Yuklab olish vaqti tugadi (Timeout)'));
-    });
-  });
-}
+// Packaged Windows builds check the GitHub release feed, download and verify the
+// installer in the background, and install only when the user agrees.
+const appUpdater = createAppUpdater({
+  currentVersion: app.getVersion(),
+  downloadDir: path.join(app.getPath('temp'), 'novda-updates'),
+  enabled: app.isPackaged === true && process.platform === 'win32',
+  notify: (channel, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  },
+  quit: () => app.quit(),
+  log: (message, detail) => console.warn('[Updater]', message, detail ?? '')
+});
 
 ipcMain.handle('get-app-version', () => {
   return app.getVersion();
 });
 
-let lastDownloadedUpdatePath = null;
+ipcMain.handle('app-update-check', () => appUpdater.check());
 
-ipcMain.handle('download-app-update', async (event, { url, version }) => {
-  const blocked = blockUnverifiedUpdate(selectedRuntimeMode);
-  if (blocked) return blocked;
-  if (!url) return { success: false, error: 'URL kiritilmagan' };
-  if (!isAllowedUpdateUrl(url)) {
-    return {
-      success: false,
-      error: 'Xavfsizlik xatosi: Ishonchsiz yangilanish serveri yoki protokol (Faqat ruxsat berilgan HTTPS qabul qilinadi)'
-    };
-  }
-  const tempDir = app.getPath('temp');
-  const safeVer = (version || 'latest').replace(/[^a-zA-Z0-9.-]/g, '_');
-  const destPath = path.join(tempDir, `Novda-Update-${safeVer}.exe`);
-
+ipcMain.handle('download-app-update', async () => {
   try {
-    await downloadFile(url, destPath, (progress) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('app-update-progress', progress);
-      }
-    });
-    lastDownloadedUpdatePath = destPath;
-    return { success: true, filePath: destPath };
+    await appUpdater.download();
+    return { success: true };
   } catch (err) {
-    console.error('Update download error:', err);
-    return { success: false, error: err.message };
+    return { success: false, code: err?.code || 'UPDATE_DOWNLOAD_FAILED', error: err?.message };
   }
 });
 
-ipcMain.handle('install-app-update', async (event, { filePath }) => {
-  const blocked = blockUnverifiedUpdate(selectedRuntimeMode);
-  if (blocked) return blocked;
-  const tempDir = app.getPath('temp');
-  const resolvedPath = path.resolve(filePath || '');
-  const resolvedTemp = path.resolve(tempDir);
-
-  if (
-    !filePath ||
-    !resolvedPath.startsWith(resolvedTemp + path.sep) ||
-    !resolvedPath.toLowerCase().endsWith('.exe') ||
-    (lastDownloadedUpdatePath && resolvedPath !== path.resolve(lastDownloadedUpdatePath)) ||
-    !fs.existsSync(resolvedPath)
-  ) {
-    return { success: false, error: 'Xavfsizlik xatosi: Noto\'g\'ri yoki tekshirilmagan o\'rnatuvchi fayli' };
-  }
+ipcMain.handle('install-app-update', async () => {
   try {
-    const child = child_process.spawn(resolvedPath, [], {
-      detached: true,
-      stdio: 'ignore'
-    });
-    child.unref();
-
-    setTimeout(() => {
-      app.quit();
-    }, 400);
-
-    return { success: true };
+    return await appUpdater.install();
   } catch (err) {
     console.error('Update install error:', err);
-    return { success: false, error: err.message };
+    return { success: false, code: err?.code || 'UPDATE_INSTALL_FAILED', error: err?.message };
   }
 });
 
@@ -1593,6 +1495,7 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    appUpdater.start();
   });
 
   mainWindow.on('closed', () => { mainWindow = null; });

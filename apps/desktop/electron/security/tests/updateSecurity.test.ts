@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { blockUnverifiedUpdate, isAllowedUpdateUrl, resolveAllowedRedirect } from '../updateSecurity.cjs';
+import { isAllowedUpdateUrl, resolveAllowedRedirect } from '../updateSecurity.cjs';
 
 describe('updater URL security', () => {
   it('requires HTTPS and an exact trusted host', () => {
@@ -21,18 +21,12 @@ describe('updater URL security', () => {
     expect(resolveAllowedRedirect('https://github.com/org/a.exe', '../b.exe')).toBe('https://github.com/b.exe');
   });
 
-  it('blocks  executable download and installation until a verified manifest exists', () => {
-    expect(blockUnverifiedUpdate('sync')).toMatchObject({
-      success: false,
-      code: 'UPDATE_AUTHENTICITY_REQUIRED'
-    });
-    expect(blockUnverifiedUpdate('legacy')).toBeNull();
-
+  it('derives update downloads from the verified manifest, never from renderer input', () => {
+    expect(isAllowedUpdateUrl('https://release-assets.githubusercontent.com/github-production-release-asset/1/a')).toBe(true);
     const mainSource = fs.readFileSync(path.resolve(__dirname, '..', '../main.cjs'), 'utf8');
-    const downloadHandler = mainSource.slice(mainSource.indexOf("ipcMain.handle('download-app-update'"), mainSource.indexOf("ipcMain.handle('install-app-update'"));
-    const installHandler = mainSource.slice(mainSource.indexOf("ipcMain.handle('install-app-update'"), mainSource.indexOf('// ==================== WINDOW ===================='));
-    expect(downloadHandler).toContain('blockUnverifiedUpdate(selectedRuntimeMode)');
-    expect(installHandler).toContain('blockUnverifiedUpdate(selectedRuntimeMode)');
-    expect(installHandler.indexOf('blockUnverifiedUpdate')).toBeLessThan(installHandler.indexOf('child_process.spawn'));
+    const updaterBlock = mainSource.slice(mainSource.indexOf('// ==================== AUTO UPDATER'), mainSource.indexOf('// ==================== WINDOW ===================='));
+    expect(updaterBlock).toContain("ipcMain.handle('download-app-update', async () =>");
+    expect(updaterBlock).toContain("ipcMain.handle('install-app-update', async () =>");
+    expect(updaterBlock).not.toMatch(/child_process|\.spawn\(|url\b/);
   });
 });

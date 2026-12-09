@@ -1,7 +1,7 @@
 {
   "name": "novda-hisob-kitob",
   "private": true,
-  "version": "2.1.3",
+  "version": "2.1.4",
   "main": "apps/desktop/electron/main.cjs",
   "author": "Novda",
   "description": "Novda Hisob-Kitob Tizimi",
@@ -21,6 +21,7 @@
     "preview": "vite preview",
     "dist:local": "tsc && vite build && electron-builder --win nsis --publish never",
     "dist:rc": "node scripts/build/build-rc.cjs",
+    "release": "node scripts/build/release.cjs",
     "verify:protected-integrity": "node scripts/verify/security/verify-protected-file-integrity.cjs",
     "verify:secrets": "node scripts/verify/security/secret-scan.cjs",
     "lint": "eslint .",
@@ -33,7 +34,8 @@
       {
         "provider": "github",
         "owner": "Mayestroo",
-        "repo": "hisob-releases"
+        "repo": "hisob-releases",
+        "releaseType": "release"
       }
     ],
     "electronVersion": "44.10.2",

@@ -33,8 +33,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chooseSerialPort: (portId) => ipcRenderer.invoke('serial-port-choose', portId),
   PayoutRequest: (args) => ipcRenderer.invoke('payout-request', args),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
-  downloadAppUpdate: (options) => ipcRenderer.invoke('download-app-update', options),
-  installAppUpdate: (options) => ipcRenderer.invoke('install-app-update', options),
+  checkAppUpdate: () => ipcRenderer.invoke('app-update-check'),
+  downloadAppUpdate: () => ipcRenderer.invoke('download-app-update'),
+  installAppUpdate: () => ipcRenderer.invoke('install-app-update'),
+  onUpdateAvailable: (callback) => {
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on('app-update-available', handler);
+    return () => ipcRenderer.removeListener('app-update-available', handler);
+  },
   onUpdateProgress: (callback) => {
     const handler = (event, progress) => callback(progress);
     ipcRenderer.on('app-update-progress', handler);

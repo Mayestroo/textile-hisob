@@ -30,6 +30,7 @@ const AppUpdateModal = React.lazy(() => import('./features/system/modals/AppUpda
 const EditSubmittedTicketModal = React.lazy(() => import('./features/patta/modals/EditSubmittedTicketModal').then(m => ({ default: m.EditSubmittedTicketModal })));
 
 import { NotificationToast } from './components/ui/NotificationToast';
+import { watchForAppUpdates } from './services/updateService';
 import { LoadingOverlay } from './components/ui/LoadingOverlay';
 import { ConfirmModal } from './features/system/modals/ConfirmModal';
 import { useWorkbookStore } from './store/workbookStore';
@@ -52,6 +53,9 @@ export const App: React.FC = () => {
   const canViewWorkers = useAuthStore((s) => s.permissions.includes('view:workers') || s.role === 'admin' || s.permissions.length === 0);
   const canViewWorkerDetail = useAuthStore((s) => s.permissions.includes('view:umumiy') || s.permissions.includes('edit:hisob') || s.role === 'admin' || s.permissions.length === 0);
   const initializedActivation = useRef<string | null>(null);
+
+  // Packaged app: main process checks the release feed; show the title-bar update button when a newer version exists.
+  useEffect(() => watchForAppUpdates((update) => useWorkbookStore.getState().setAvailableUpdate(update)), []);
 
   // Universally disable mouse wheel value increment/decrement on all number inputs
   useEffect(() => {

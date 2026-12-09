@@ -43,7 +43,7 @@ export const AppUpdateModal: React.FC = () => {
     setProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0 });
 
     try {
-      const res = await startDownloadAndInstall(availableUpdate, (p) => {
+      const res = await startDownloadAndInstall((p) => {
         setProgress(p);
       });
 
