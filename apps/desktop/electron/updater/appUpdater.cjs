@@ -6,8 +6,8 @@
  * Flow: read latest.yml that electron-builder publishes to the GitHub release
  * feed -> if its version is newer, download the NSIS installer in the
  * background and verify its sha512 against the manifest -> when the user
- * agrees, wait for this process to exit and run the installer silently
- * (/S --updated --force-run), which relaunches the app.
+ * agrees, start the installer silently (/S --updated --force-run) and quit;
+ * the installer closes the app, installs, and relaunches it.
  *
  * The renderer never supplies a URL or a file path: everything is derived
  * here from the manifest and the fixed release feed.
@@ -184,26 +184,30 @@ function downloadVerified(stream, manifest, destPath, onProgress) {
   });
 }
 
-function defaultLaunchInstaller(installerPath, pid, spawn) {
-  if (!Number.isInteger(pid) || pid <= 0) throw updateError('UPDATE_INSTALL_FAILED', 'Invalid process id');
-  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
-  const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  // The installer aborts silently if the app is still running, so wait for this
-  // process (and its helpers) to exit first. The path travels in an environment
-  // variable so it never has to be quoted into the script.
-  const script = [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    `Wait-Process -Id ${pid} -Timeout 120`,
-    'Start-Sleep -Seconds 2',
-    "Start-Process -FilePath $env:NOVDA_UPDATE_INSTALLER -ArgumentList '/S','--updated','--force-run'"
-  ].join('; ');
-  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    env: { ...process.env, NOVDA_UPDATE_INSTALLER: installerPath }
+/**
+ * Starts the NSIS installer as its own detached process and resolves once it is
+ * running. With /S --updated it closes what is left of the app, installs
+ * silently, and --force-run relaunches the new version.
+ *
+ * The installer is spawned directly: a detached powershell.exe (no console)
+ * exits 0 without running its -Command script, so a PowerShell launcher
+ * quit the app without ever starting the installer.
+ */
+function defaultLaunchInstaller(installerPath, spawn) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(installerPath, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+    } catch (error) {
+      reject(updateError('UPDATE_INSTALL_FAILED', error?.message || 'Installer could not be started'));
+      return;
+    }
+    child.once('error', (error) => reject(updateError('UPDATE_INSTALL_FAILED', error?.message || 'Installer could not be started')));
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
   });
-  child.unref();
 }
 
 function createAppUpdater(options) {
@@ -213,7 +217,7 @@ function createAppUpdater(options) {
     enabled = true,
     feedUrl = FEED_URL,
     openStream = openHttpsStream,
-    launchInstaller = (installerPath) => defaultLaunchInstaller(installerPath, process.pid, require('child_process').spawn),
+    launchInstaller = (installerPath) => defaultLaunchInstaller(installerPath, require('child_process').spawn),
     quit = () => {},
     notify = () => {},
     log = () => {}
@@ -305,7 +309,13 @@ function createAppUpdater(options) {
       throw updateError('UPDATE_HASH_MISMATCH', 'Downloaded installer changed on disk');
     }
     installing = true;
-    launchInstaller(installerPath);
+    try {
+      await launchInstaller(installerPath);
+    } catch (error) {
+      // Nothing was started: keep the app open so the user can retry.
+      installing = false;
+      throw error;
+    }
     setTimeout(quit, 300);
     return { success: true };
   }
@@ -327,6 +337,7 @@ module.exports = {
   RELEASE_REPO,
   compareVersions,
   createAppUpdater,
+  defaultLaunchInstaller,
   downloadVerified,
   installerUrl,
   parseLatestYml

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { compareVersions, createAppUpdater, installerUrl, parseLatestYml } from '../appUpdater.cjs';
+import { EventEmitter } from 'node:events';
+import { compareVersions, createAppUpdater, defaultLaunchInstaller, installerUrl, parseLatestYml } from '../appUpdater.cjs';
 
 const installerBytes = Buffer.from('fake NSIS installer payload '.repeat(1000));
 const sha512 = crypto.createHash('sha512').update(installerBytes).digest('base64');
@@ -86,6 +87,24 @@ describe('app updater', () => {
     }
   });
 
+  it('keeps the app open when the installer cannot be started', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const launchInstaller = vi.fn(async () => { throw Object.assign(new Error('UPDATE_INSTALL_FAILED: spawn EACCES'), { code: 'UPDATE_INSTALL_FAILED' }); });
+      const { updater, quit } = makeUpdater({ launchInstaller });
+      await updater.check();
+      await expect(updater.install()).rejects.toThrow(/UPDATE_INSTALL_FAILED/);
+      vi.runAllTimers();
+      expect(quit).not.toHaveBeenCalled();
+      launchInstaller.mockResolvedValueOnce(undefined as never);
+      await expect(updater.install()).resolves.toEqual({ success: true });
+      vi.runAllTimers();
+      expect(quit).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does nothing when the feed version is not newer', async () => {
     const { updater, openStream } = makeUpdater({ currentVersion: '2.1.4' });
     expect(await updater.check()).toMatchObject({ success: true, available: false });
@@ -119,5 +138,31 @@ describe('app updater', () => {
     const disabled = makeUpdater({ enabled: false });
     expect(await disabled.updater.check()).toMatchObject({ enabled: false, available: false });
     expect(disabled.openStream).not.toHaveBeenCalled();
+  });
+
+  describe('defaultLaunchInstaller', () => {
+    function fakeChild() {
+      const child = new EventEmitter() as EventEmitter & { unref: ReturnType<typeof vi.fn> };
+      child.unref = vi.fn();
+      return child;
+    }
+
+    it('starts the installer itself, detached and silent, with no shell or PowerShell in between', async () => {
+      const child = fakeChild();
+      const spawn = vi.fn(() => child);
+      const launched = defaultLaunchInstaller('C:\\Temp\\novda-updates\\Setup.exe', spawn);
+      child.emit('spawn');
+      await expect(launched).resolves.toBeUndefined();
+      expect(spawn).toHaveBeenCalledWith('C:\\Temp\\novda-updates\\Setup.exe', ['/S', '--updated', '--force-run'],
+        { detached: true, stdio: 'ignore' });
+      expect(child.unref).toHaveBeenCalled();
+    });
+
+    it('rejects when the installer fails to start', async () => {
+      const child = fakeChild();
+      const launched = defaultLaunchInstaller('C:\\missing.exe', vi.fn(() => child));
+      child.emit('error', new Error('spawn ENOENT'));
+      await expect(launched).rejects.toThrow(/UPDATE_INSTALL_FAILED: spawn ENOENT/);
+    });
   });
 });
