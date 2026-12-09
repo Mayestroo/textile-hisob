@@ -14,6 +14,7 @@ import { formatDateIso, formatUzbekDate, getUzbekMonthName } from '../../../util
 import { exportWorkbookToExcel } from '../../../engine/excelSync';
 import { SYSTEM_SHEETS } from '../../../constants/sheetConstants';
 import { getElectronApi, resolveElectronRuntimeMode } from '../../../store/runtimeMode';
+import { ArchiveViewerModal } from './ArchiveViewerModal';
 
 interface ArchiveItem {
   filename: string;
@@ -67,7 +68,7 @@ export const PeriodManagerModal: React.FC = () => {
   const [serverArchives, setServerArchives] = useState<ArchiveItem[]>([]);
   const [searchHistory, setSearchHistory] = useState('');
   const [periodSummary, setPeriodSummary] = useState<any>(null);
-  const [archiveSummary, setArchiveSummary] = useState<{ filename: string; periodName: string; display: any } | null>(null);
+  const [archiveView, setArchiveView] = useState<{ item: ArchiveItem; archiveData: any; valuation: any } | null>(null);
   const [archiveSummaryError, setArchiveSummaryError] = useState('');
   const [isArchiveReading, setIsArchiveReading] = useState(false);
 
@@ -152,7 +153,7 @@ export const PeriodManagerModal: React.FC = () => {
     const capturedPeriodId = currentPeriod.id;
     const api = getElectronApi();
     setPeriodSummary({ companyId: capturedCompanyId, periodId: capturedPeriodId, valuation: null });
-    setArchiveSummary(null);
+    setArchiveView(null);
     setArchiveSummaryError('');
     void (async () => {
       const runtime = await resolveElectronRuntimeMode(api);
@@ -345,6 +346,17 @@ export const PeriodManagerModal: React.FC = () => {
     if (latest.licenseStatus?.companyId !== capturedCompanyId || latest.currentPeriod.id !== capturedPeriodId) return null;
     if (archiveData && archiveData.models && archiveData.workers) {
       const archivePeriodId = archiveData.period?.id || (expectedPeriod?.id ?? null);
+      // The archive file may carry no valuation; the period's own payroll read still values the closed month.
+      if ((!valuation || valuation.accountingStatus === 'UNAVAILABLE') && runtime.mode === 'sync' && archivePeriodId
+        && typeof eAPI?.PayrollRead === 'function') {
+        try {
+          const result = await eAPI.PayrollRead(capturedCompanyId, archivePeriodId);
+          if (result?.success && result.payrollValuation?.companyId === capturedCompanyId
+            && result.payrollValuation.period?.periodId === archivePeriodId) valuation = result.payrollValuation;
+        } catch { /* stays unavailable */ }
+        const after = useWorkbookStore.getState();
+        if (after.licenseStatus?.companyId !== capturedCompanyId || after.currentPeriod.id !== capturedPeriodId) return null;
+      }
       if (!valuation || valuation.companyId !== capturedCompanyId || valuation.period?.periodId !== archivePeriodId) {
         valuation = { companyId: capturedCompanyId, period: null, workers: [], accountingStatus: 'UNAVAILABLE',
           accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN' };
@@ -372,16 +384,14 @@ export const PeriodManagerModal: React.FC = () => {
   const handleShowArchiveSummary = async (item: ArchiveItem) => {
     setIsArchiveReading(true);
     setArchiveSummaryError('');
-    setArchiveSummary(null);
+    setArchiveView(null);
     try {
       const read = await readSelectedArchive(item);
       if (!read) {
-        setArchiveSummaryError('Arxiv davrining ish haqi qiymatini ishonchli o‘qib bo‘lmadi.');
+        setArchiveSummaryError('Arxiv ma’lumotlarini o‘qib bo‘lmadi.');
         return;
       }
-      const { archiveData, valuation } = read;
-      setArchiveSummary({ filename: item.filename, periodName: item.period.name,
-        display: payrollDisplay(archiveData.models, archiveData.workers, valuation, companyId, valuation.period?.periodId || '') });
+      setArchiveView({ item, archiveData: read.archiveData, valuation: read.valuation });
     } finally {
       setIsArchiveReading(false);
     }
@@ -916,7 +926,7 @@ export const PeriodManagerModal: React.FC = () => {
                         disabled={isArchiveReading}
                         className="period-btn-secondary"
                         style={{ height: '34px', padding: '0 12px', fontSize: '15px', borderRadius: '8px' }}
-                        title="Arxiv davrining umumiy ish haqi qiymatini ko‘rish"
+                        title="Yopilgan oyning barcha ma’lumotlarini (hisobot, modellar, pattalar, partiyalar) ko‘rish"
                       >
                         <span>{isArchiveReading ? 'O‘qilmoqda…' : 'Hisobni ko‘rish'}</span>
                       </button>
@@ -954,35 +964,6 @@ export const PeriodManagerModal: React.FC = () => {
                 {archiveSummaryError}
               </div>
             )}
-            {archiveSummary && (
-              <div
-                role="status"
-                data-period-summary={archiveSummary.filename}
-                style={{
-                  marginTop: '14px',
-                  padding: '12px 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--border-subtle, #e2e8f0)',
-                  background: 'var(--bg-surface-subtle, #f8fafc)'
-                }}
-              >
-                <strong>{archiveSummary.periodName} — tarixiy ish haqi</strong>
-                <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', marginTop: '6px', fontSize: '15px' }}>
-                  <span>
-                    Hisoblangan: <strong>{displayedMoney(archiveSummary.display.masterReport.totalUmumiy, archiveSummary.display.ready, archiveSummary.display.incomplete)} so‘m</strong>
-                  </span>
-                  <span>
-                    To‘lanadigan qoldiq: <strong>{displayedMoney(archiveSummary.display.masterReport.totalSofFoyda, archiveSummary.display.ready, archiveSummary.display.incomplete)} so‘m</strong>
-                  </span>
-                </div>
-                {archiveSummary.display.label && (
-                  <div style={{ marginTop: '6px', color: '#b45309', fontSize: '14px' }}>
-                    {archiveSummary.display.label}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Close button for archive tab */}
             <div style={{ borderTop: '1px solid var(--border-subtle, #f1f5f9)', margin: '22px -24px 0', padding: '18px 24px 0', display: 'flex', justifyContent: 'flex-end' }}>
               <button
@@ -996,6 +977,16 @@ export const PeriodManagerModal: React.FC = () => {
           </div>
         )}
       </div>
+      {archiveView && (
+        <ArchiveViewerModal
+          archive={archiveView.archiveData}
+          valuation={archiveView.valuation}
+          companyId={licenseStatus?.companyId}
+          periodName={archiveView.item.period.name || archiveView.archiveData.period?.name || 'Arxiv'}
+          onClose={() => setArchiveView(null)}
+          onDownloadExcel={() => handleDownloadArchiveExcel(archiveView.item)}
+        />
+      )}
     </div>
   );
 };
