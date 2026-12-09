@@ -343,13 +343,13 @@
       const foizEl = document.getElementById('foizAmount');
       if (foizEl) foizEl.textContent = c.foiz ? formatNumber(c.foiz) : '—';
       const okladEl = document.getElementById('okladAmount');
-      if (okladEl) okladEl.textContent = formatMoney(c.oklad);
+      if (okladEl) okladEl.textContent = c.oklad ? formatNumber(c.oklad) : '—';
       const grossTotalEl = document.getElementById('grossTotalAmount');
       if (grossTotalEl) grossTotalEl.textContent = formatMoney(c.gross);
       const magazinEl = document.getElementById('magazinAmount');
-      if (magazinEl) magazinEl.textContent = formatMoney(c.magazin);
+      if (magazinEl) magazinEl.textContent = c.magazin ? formatNumber(c.magazin) : '—';
       const stajEl = document.getElementById('stajAmount');
-      if (stajEl) document.getElementById('stajAmount').textContent = formatMoney(c.staj);
+      if (stajEl) stajEl.textContent = c.staj ? formatNumber(c.staj) : '—';
       const totalPiecesEl = document.getElementById('totalPiecesCount');
       if (totalPiecesEl) totalPiecesEl.textContent = formatNumber(c.pieces);
       if (unavailable) {
