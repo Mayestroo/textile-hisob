@@ -35,7 +35,7 @@
         "provider": "github",
         "owner": "Mayestroo",
         "repo": "hisob-releases",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ],
     "electronVersion": "44.10.2",
