@@ -47,6 +47,7 @@ describe('closed month archive viewer', () => {
       onClose={onClose} onDownloadExcel={vi.fn()} />);
 
     const dialog = screen.getByRole('dialog');
+    fireEvent.click(screen.getByRole('tab', { name: /Umumiy hisobot/ }));
     // Payroll: valued workers, including one paid by the valuation but missing from the archive roster.
     expect(within(dialog).getByText('Ali')).toBeTruthy();
     expect(within(dialog).getByText('Gulnora')).toBeTruthy();
@@ -77,9 +78,49 @@ describe('closed month archive viewer', () => {
     render(<ArchiveViewerModal archive={archive} valuation={unavailable} companyId="c1" periodName="2026-Noyabr"
       onClose={vi.fn()} onDownloadExcel={vi.fn()} />);
     expect(screen.getByText(/Server hisobi topilmadi/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Umumiy hisobot/ }));
     // Ali: 10×1000 + 4×500 = 12000, Vali: 6×500 = 3000.
     expect(cellsWith(document.body, `≈ ${formatMoney(12000)}`).length).toBeGreaterThan(0);
     expect(cellsWith(document.body, `≈ ${formatMoney(3000)}`).length).toBeGreaterThan(0);
     expect(screen.getByText('Vali')).toBeTruthy();
+  });
+
+  it('opens a summary first and a worker panel with the full pay breakdown', () => {
+    const onClose = vi.fn();
+    render(<ArchiveViewerModal archive={archive} valuation={valuation} companyId="c1" periodName="2026-Noyabr"
+      onClose={onClose} onDownloadExcel={vi.fn()} />);
+
+    // Summary: pay structure and top workers.
+    expect(screen.getByText('Hisob tarkibi')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Ali/ }));
+    const panel = screen.getByRole('complementary', { name: /Ali tafsilotlari/ });
+    expect(within(panel).getByText('Hisob-kitob')).toBeTruthy();
+    expect(within(panel).getAllByText('Tikish').length).toBe(2);
+    expect(within(panel).getAllByText('41').length).toBe(1);
+    expect(within(panel).getAllByText((_, el) => el?.tagName === 'DD' && el.textContent!.replace(/\s/g, '') === formatMoney(2000).replace(/\s/g, '')).length)
+      .toBeGreaterThan(0);
+
+    // Escape closes the panel first, then the viewer.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('jumps from a day in the summary to that day\'s pattas and sorts the payroll', () => {
+    render(<ArchiveViewerModal archive={archive} valuation={valuation} companyId="c1" periodName="2026-Noyabr"
+      onClose={vi.fn()} onDownloadExcel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('listitem', { name: /05\.11\.2026: 1 ta patta/ }));
+    expect(screen.getByRole('tab', { name: /Pattalar/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText(/Sana: 05\.11\.2026/)).toBeTruthy();
+    expect(screen.getByText('41')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Umumiy hisobot/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ishchi' }));
+    const names = () => Array.from(document.querySelectorAll('tbody td.left.strong')).map((cell) => cell.textContent);
+    expect(names()).toEqual(['Ali', 'Gulnora']);
+    fireEvent.click(screen.getByRole('button', { name: 'Ishchi' }));
+    expect(names()).toEqual(['Gulnora', 'Ali']);
   });
 });
