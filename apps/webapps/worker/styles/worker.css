@@ -1081,10 +1081,10 @@
       color: rgba(255, 255, 255, 0.85);
     }
     .hero-subgrid {
-      display: flex;
-      align-items: flex-start;
-      flex-wrap: wrap;
-      gap: 12px 22px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      align-items: start;
+      gap: 12px 14px;
     }
     .hero-subgrid-col {
       display: flex;
@@ -1099,9 +1099,14 @@
     }
     .hero-subgrid-val {
       font-family: var(--font-main);
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 700;
+      letter-spacing: -0.2px;
       color: #ffffff;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 340px) {
+      .hero-subgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
 
     /* Redesigned Stat Cards */
