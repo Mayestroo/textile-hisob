@@ -9,6 +9,9 @@ const { validateCausalOrdering } = require('./commandPipeline.cjs');
 const { allocatePattaNumbers, unavailablePattaNumbers, validatePattaNumbers } = require('../../../../../packages/domain/pattaSequence.cjs');
 const { finishScopeHash } = require('../../../../../packages/domain/pattaFinishScope.cjs');
 const { toMinorUnits, fromMinorUnits } = require('../../../../../packages/domain/stajDebtLedger.cjs');
+// Local-only month-close archive (submitted tickets etc.); never synced, so it can be large.
+const MAX_LOCAL_ARCHIVE_MIB = 64;
+const MAX_LOCAL_ARCHIVE_BYTES = MAX_LOCAL_ARCHIVE_MIB * 1024 * 1024;
 
 const LIFECYCLE_AUTHORITY_FIELDS = ['endedAt', 'endedOperationId', 'monthClosedPeriodId', 'closeOperationId',
   'ended_at', 'ended_operation_id', 'month_closed_period_id', 'close_operation_id'];
@@ -284,8 +287,8 @@ function normalizePeriodPayload(command, companyId, operationId, commandId, comm
     }
     const nextPeriod = assertObject(input.nextPeriod, 'nextPeriod');
     const localArchive = command.localArchive === undefined ? null : JSON.stringify(command.localArchive);
-    if (localArchive !== null && Buffer.byteLength(localArchive, 'utf8') > 8 * 1024 * 1024) {
-      throw createCommandError('PERIOD_ARCHIVE_TOO_LARGE', 'Local period archive exceeds 8 MiB');
+    if (localArchive !== null && Buffer.byteLength(localArchive, 'utf8') > MAX_LOCAL_ARCHIVE_BYTES) {
+      throw createCommandError('PERIOD_ARCHIVE_TOO_LARGE', `Local period archive exceeds ${MAX_LOCAL_ARCHIVE_MIB} MiB`);
     }
     return {
       commandId,
@@ -606,10 +609,10 @@ function normalizeCommand(command, activeCompanyId) {
   const commandLocalArchiveJson = command.localArchive === undefined
     ? null
     : JSON.stringify(command.localArchive);
-  const maxLocalArchiveBytes = commandType === 'ClosePeriod' ? 8 * 1024 * 1024 : 64 * 1024;
+  const maxLocalArchiveBytes = commandType === 'ClosePeriod' ? MAX_LOCAL_ARCHIVE_BYTES : 64 * 1024;
   if (commandLocalArchiveJson && Buffer.byteLength(commandLocalArchiveJson, 'utf8') > maxLocalArchiveBytes) {
     if (commandType === 'ClosePeriod') {
-      throw createCommandError('PERIOD_ARCHIVE_TOO_LARGE', 'Period archive exceeds 8 MiB');
+      throw createCommandError('PERIOD_ARCHIVE_TOO_LARGE', `Period archive exceeds ${MAX_LOCAL_ARCHIVE_MIB} MiB`);
     }
     throw createCommandError('TICKET_EDIT_ARCHIVE_TOO_LARGE', 'Ticket edit rollback snapshot exceeds 64 KiB');
   }
@@ -1242,7 +1245,7 @@ function executeClosePeriod(db, normalized) {
     if (effects.kind === 'period-close-effects') {
       effects.effects = { completedPartyIds, rolledOverParties, appliedAt: now };
       normalized.localArchiveJson = JSON.stringify(effects);
-      if (Buffer.byteLength(normalized.localArchiveJson) > 8 * 1024 * 1024) throw createCommandError('PERIOD_EFFECTS_TOO_LARGE', 'Period effects exceed 8 MiB');
+      if (Buffer.byteLength(normalized.localArchiveJson) > MAX_LOCAL_ARCHIVE_BYTES) throw createCommandError('PERIOD_EFFECTS_TOO_LARGE', `Period effects exceed ${MAX_LOCAL_ARCHIVE_MIB} MiB`);
     }
   }
   const rolloverParty = db.prepare(`
@@ -1471,7 +1474,7 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
             archivedParties: db.prepare(`SELECT id, is_reusable, updated_at, server_revision FROM parties
               WHERE company_id = ? AND is_archived = 1 AND ended_at IS NULL`).all(normalized.companyId) },
           effects: { partyIds: parties.map((party) => party.id) } });
-        if (Buffer.byteLength(normalized.localArchiveJson) > 8 * 1024 * 1024) throw createCommandError('SERIES_EFFECTS_TOO_LARGE', 'Series effects exceed 8 MiB');
+        if (Buffer.byteLength(normalized.localArchiveJson) > MAX_LOCAL_ARCHIVE_BYTES) throw createCommandError('SERIES_EFFECTS_TOO_LARGE', `Series effects exceed ${MAX_LOCAL_ARCHIVE_MIB} MiB`);
       }
     }
     if (normalized.commandType === 'CompletePattaBatch' && normalized.payload.batchSettingsBaseRevision !== null) {
@@ -1486,7 +1489,7 @@ function executeWorkbookCommand(baseUserDataPath, activeCompanyId, command, opti
           tickets: db.prepare(`SELECT id, is_closed, server_revision FROM tickets WHERE company_id = ? AND period_id = ?`).all(normalized.companyId, normalized.entityId),
           archivedParties: db.prepare(`SELECT id, is_reusable, updated_at, server_revision FROM parties
             WHERE company_id = ? AND is_archived = 1 AND is_reusable = 1`).all(normalized.companyId) } });
-      if (Buffer.byteLength(normalized.localArchiveJson) > 8 * 1024 * 1024) throw createCommandError('PERIOD_EFFECTS_TOO_LARGE', 'Period effects exceed 8 MiB');
+      if (Buffer.byteLength(normalized.localArchiveJson) > MAX_LOCAL_ARCHIVE_BYTES) throw createCommandError('PERIOD_EFFECTS_TOO_LARGE', `Period effects exceed ${MAX_LOCAL_ARCHIVE_MIB} MiB`);
     }
     const payloadJson = canonicalStringify({ ...normalized.payload,
       dependsOnOperationId: normalized.dependsOnOperationId, causalSequence: normalized.causalSequence });
