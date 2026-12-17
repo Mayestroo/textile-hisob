@@ -13,7 +13,7 @@ import { useAuthStore } from '../authStore';
 import { hydrateWorkbookData, isPayloadOwnedByCompany, isValidCompanyId } from '../helpers/hydration';
 import { captureSessionIdentity, isSessionCurrent } from '../sessionGuard';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
-import { hasFocusedEditableControl, hydratePayrollValuation, preserveWorkbookProjectionDrafts, runReconnect, stalePayrollValuation } from '../businessMutations';
+import { hasFocusedEditableControl, hydratePayrollValuation, hydrateWorkbookProjection, preserveWorkbookProjectionDrafts, runReconnect, stalePayrollValuation } from '../businessMutations';
 import { readWorkbookProjectionData } from '../projectionDelta';
 import { findNextPartyNumber } from '../pattaBatch';
 
@@ -25,20 +25,6 @@ function notifyRejection(state: Pick<WorkbookStore, 'addNotification'>, code = '
   );
 }
 
-function hydrateSqliteProjection(companyData: any, currentCompanyId: string) {
-  const hydrated = hydrateWorkbookData(companyData);
-  const sourceModels = new Map<string, any>(
-    (Array.isArray(companyData?.models) ? companyData.models : []).map((model: any) => [model.id, model])
-  );
-  return {
-    ...hydrated,
-    models: hydrated.models.map((model) => ({
-      ...model,
-      hisobQuantities: sourceModels.get(model.id)?.hisobQuantities || model.hisobQuantities
-    })),
-    companyId: currentCompanyId
-  };
-}
 
 export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], PersistenceSlice> = (set, get) => ({
   isSaving: false,
@@ -105,7 +91,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
             return;
           }
           if (!isCurrentCompany()) return;
-          const hydrated = hydrateSqliteProjection(result.data, currentCompanyId);
+          const hydrated = hydrateWorkbookProjection(result.data, currentCompanyId);
           set({
             workers: hydrated.workers,
             models: hydrated.models,
@@ -117,7 +103,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
             submittedTickets: hydrated.submittedTickets,
             currentPeriod: hydrated.currentPeriod,
             periods: hydrated.periods,
-            payrollValuation: hydratePayrollValuation(result.data.payrollValuation, currentCompanyId, hydrated.currentPeriod.id),
+            payrollValuation: hydrated.payrollValuation,
             ticketForms: hydrated.ticketForms,
             pattaBatchConfigs: hydrated.pattaBatchConfigs,
             deletedTicketIds: hydrated.deletedTicketIds,
@@ -141,7 +127,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
                 return;
               }
               const latest = preserveWorkbookProjectionDrafts(
-                hydrateSqliteProjection(refreshed.data, currentCompanyId),
+                hydrateWorkbookProjection(refreshed.data, currentCompanyId),
                 get(),
                 hasFocusedEditableControl()
               );
@@ -657,7 +643,7 @@ export const createPersistenceSlice: StateCreator<WorkbookStore, [], [], Persist
          || get().currentPeriod.id !== requestedPeriodId) {
         return { success: false, message: 'Company changed before server restore was applied' };
       }
-      const hydrated = hydrateSqliteProjection(result.data, compId);
+      const hydrated = hydrateWorkbookProjection(result.data, compId);
       set({ ...hydrated, isServerConnected: true });
       get().addNotification('success', 'Serverdan tiklandi', `[${compId}] korxonasining VPS ma'lumotlari tiklandi.`);
       return { success: true };

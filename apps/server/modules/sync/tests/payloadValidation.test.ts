@@ -381,6 +381,10 @@ describe(' payload and authority validation', () => {
       .toMatchObject({ modelId: model.modelId, operations: [{ name: 'Cut', rate: 12 }] });
     expect(validateCommandPayload('UpsertModel', { ...model, party: '' }, context(workbookEnvelope('UpsertModel', 'model', model.modelId, { ...model, party: '' }))))
       .toMatchObject({ modelId: model.modelId, party: '' });
+    expect(validateCommandPayload('UpsertModel', { ...model, color: '', size: '  ' }, context(workbookEnvelope('UpsertModel', 'model', model.modelId, { ...model, color: '', size: '  ' }))))
+      .toMatchObject({ modelId: model.modelId, color: '', size: '' });
+    expectCode(() => validateCommandPayload('UpsertModel', { ...model, color: 'x'.repeat(161) },
+      context(workbookEnvelope('UpsertModel', 'model', model.modelId, { ...model, color: 'x'.repeat(161) }))), 'INVALID_FIELD');
     expect(() => validateOperationEnvelope(workbookEnvelope('UpsertModel', 'model', model.modelId, model))).not.toThrow();
     expectCode(() => validateCommandPayload('UpsertModel', { ...model, status: 'DELETED' }, context(workbookEnvelope('UpsertModel', 'model', model.modelId, { ...model, status: 'DELETED' }))), 'FORBIDDEN_AUTHORITY_FIELD');
 

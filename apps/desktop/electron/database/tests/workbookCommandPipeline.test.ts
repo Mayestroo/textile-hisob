@@ -1357,4 +1357,26 @@ describe(' workbook local command pipeline', () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM worker_adjustments WHERE company_id=? AND worker_id=81").get(companyId).n).toBe(4);
     expect(db.prepare("SELECT COUNT(*) AS n FROM local_outbox WHERE company_id=? AND operation_id='op_money_closed'").get(companyId).n).toBe(0);
   });
+
+  it('allows UpsertModel rate updates when optional color and size are empty strings while rejecting oversized values', () => {
+    const db = databaseManager.getCompanyDatabase(userData, companyId);
+    const created = workbookCommandPipeline.executeWorkbookCommand(userData, companyId, modelCommand({
+      color: '',
+      size: '   ',
+      operations: [{ id: 'op_cut', name: 'Cut', rate: 1500 }]
+    }));
+    expect(created).toMatchObject({ committed: true, status: 'PENDING_SYNC' });
+
+    const stored = db.prepare('SELECT color, size, operations_json FROM models WHERE company_id = ? AND id = ?')
+      .get(companyId, 'model_one');
+    expect(stored.color).toBe('');
+    expect(stored.size).toBe('');
+    expect(JSON.parse(stored.operations_json)).toMatchObject([{ name: 'Cut', rate: 1500 }]);
+
+    expect(() => workbookCommandPipeline.executeWorkbookCommand(userData, companyId, modelCommand({
+      commandId: 'cmd_too_long_color',
+      operationId: 'op_too_long_color',
+      color: 'a'.repeat(129)
+    }))).toThrow(/INVALID_FIELD/);
+  });
 });
