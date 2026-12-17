@@ -235,4 +235,16 @@ describe('PattaJournalReader', () => {
     expect(facts.tickets.find((ticket: any) => ticket.id === 'legacy-ticket')?.qty).toBe(5);
     expect(facts.integrityProblems).toEqual([]);
   });
+
+  it('resolves legacy model_id aliases on live and archived tickets identically to parties', () => {
+    db.prepare(`INSERT INTO parties (id, company_id, party_number, model_id, model_name, patta_count)
+      VALUES ('p-alias', ?, '5', 'legacy-m', 'Model Alias', 1)`).run(companyId);
+    db.prepare(`INSERT INTO model_id_aliases (company_id, legacy_model_id, canonical_model_id)
+      VALUES (?, 'legacy-m', 'canon-m')`).run(companyId);
+    db.prepare(`INSERT INTO tickets (id, company_id, model_id, party_record_id, patta_number, period_id, status, qty, submitted_at)
+      VALUES ('t-alias-live', ?, 'legacy-m', 'p-alias', 1, 'open-p', 'CONFIRMED', 7, 'now')`).run(companyId);
+    const facts = readPattaJournalFacts(db, companyId);
+    expect(facts.parties.find((p: any) => p.id === 'p-alias')?.modelId).toBe('canon-m');
+    expect(facts.tickets.find((t: any) => t.id === 't-alias-live')?.modelId).toBe('canon-m');
+  });
 });

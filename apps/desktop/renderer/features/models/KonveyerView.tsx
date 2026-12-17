@@ -225,6 +225,15 @@ export const KonveyerView: React.FC = () => {
     return map;
   }, [models]);
 
+  const modelIdMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of models) {
+      map.set(m.id, m.id);
+      if (m.name && !map.has(m.name)) map.set(m.name, m.id);
+    }
+    return map;
+  }, [models]);
+
   // Workers present in the payroll report, for O(1) membership checks.
   const reportWorkerIds = useMemo(
     () => new Set(display.ready ? display.masterReport.workers.map((worker) => worker.workerId) : []),
@@ -234,16 +243,17 @@ export const KonveyerView: React.FC = () => {
   // Wage calculation
   const calculateTicketAmount = useCallback((ticket: typeof submittedTickets[0]) => {
     if (!display.ready || ticket.periodId !== currentPeriod.id) return null;
+    const resolvedModelId = modelIdMap.get(ticket.modelId) || ticket.modelId;
     let total = 0;
     for (const entry of ticket.entries || []) {
-      const rate = display.operationRates[ticket.modelId]?.[entry.opName];
+      const rate = display.operationRates[resolvedModelId]?.[entry.opName];
       if (rate === null || rate === undefined || !reportWorkerIds.has(entry.workerId)) return null;
       // Each entry is a worker allocation, not another full issued patta.
       // Keep the full-ticket fallback only for legacy entries without a qty.
       total += rate * (entry.qty ?? ticket.qty);
     }
     return total;
-  }, [display, currentPeriod.id, reportWorkerIds]);
+  }, [display, currentPeriod.id, reportWorkerIds, modelIdMap]);
 
 
 

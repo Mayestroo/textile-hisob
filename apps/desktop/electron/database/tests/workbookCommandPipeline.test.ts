@@ -1278,6 +1278,30 @@ describe(' workbook local command pipeline', () => {
     expect(db.prepare(`SELECT archive_json,sha256 FROM period_archives WHERE period_id='P'`).get().sha256).toBe(serverHash);
   });
 
+  it('reconciles closed-period archives on peer PCs that did not run ClosePeriod locally', async () => {
+    const db = seedModel();
+    db.prepare(`INSERT INTO periods(id,company_id,name,start_date,is_closed,status,closed_at,close_operation_id,created_at)
+      VALUES('P',?,'P','2026-09-01',1,'CLOSED','2026-09-30T00:00:00.000Z','close-from-other-pc','2026-09-01')`).run(companyId);
+    const server = { companyId, period: { id: 'P', companyId }, submittedTickets: [], printedPartyHistory: [], gross: 1152 };
+    const serverHash = computePayloadHash(canonicalStringify(server));
+    const { reconcileLifecycleArchives } = require('../../sync/lifecycleArchiveReconcile.cjs');
+    let fetchCount = 0;
+    const getPeriodArchive = async () => {
+      fetchCount += 1;
+      return { archive_json: server, sha256: serverHash, archived_at: '2026-09-30' };
+    };
+
+    expect(await reconcileLifecycleArchives(db, companyId, { getPeriodArchive })).toEqual({ reconciled: 1, incomplete: 0 });
+    expect(fetchCount).toBe(1);
+    expect(db.prepare(`SELECT archive_json,sha256 FROM period_archives WHERE period_id='P'`).get())
+      .toEqual({ archive_json: JSON.stringify(server), sha256: serverHash });
+
+    // Second pass hits cache / retained validation with zero extra HTTP calls.
+    expect(await reconcileLifecycleArchives(db, companyId, {
+      getPeriodArchive: async () => { throw new Error('must not refetch validated peer archive'); }
+    })).toEqual({ reconciled: 0, incomplete: 0 });
+  });
+
   it('rejected series scope restores only its own provisional reservation/sequence and retains exact intent', async () => {
     const db = seedModel();
     const now = '2026-09-01T00:00:00.000Z';

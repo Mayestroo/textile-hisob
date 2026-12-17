@@ -199,17 +199,26 @@ export const WorkerDetailModal: React.FC = () => {
 
     const records: WorkerOperationRecord[] = [];
     const modelMetaMap = new Map(display.displayModels.map((m: any) => [m.id, m.name || m.id]));
+    const modelIdByName = new Map(display.displayModels.map((m: any) => [m.name, m.id]));
     const scopedTickets = selectedArchiveFilename ? selectedArchiveData?.submittedTickets || [] : submittedTickets || [];
+    const isOpenCurrentPeriod = !selectedArchiveFilename && !currentPeriod.isClosed && detailPeriodId === currentPeriod.id;
 
     for (const ticket of scopedTickets) {
       if (ticket.periodId !== detailPeriodId || ((ticket as any).companyId && (ticket as any).companyId !== companyId)) continue;
-      const mName = modelMetaMap.get(ticket.modelId) || ticket.modelId;
+      const resolvedModelId = modelMetaMap.has(ticket.modelId) ? ticket.modelId : (modelIdByName.get(ticket.modelId) || ticket.modelId);
+      const mName = modelMetaMap.get(resolvedModelId) || ticket.modelId;
 
       for (const entry of ticket.entries || []) {
         if (entry.workerId === workerId) {
-          const rate = typeof entry.rateSnapshot === 'number' && Number.isFinite(entry.rateSnapshot)
-            ? entry.rateSnapshot : null;
-          const qty = ticket.qty || 0;
+          const snapshotRate = entry.rateSnapshot !== undefined && entry.rateSnapshot !== null && String(entry.rateSnapshot).trim() !== ''
+            && Number.isFinite(Number(entry.rateSnapshot))
+            ? Number(entry.rateSnapshot) : null;
+          const periodRates = display.ready ? display.operationRates[resolvedModelId] : undefined;
+          const hasPeriodRate = Boolean(periodRates && Object.prototype.hasOwnProperty.call(periodRates, entry.opName));
+          const rate = isOpenCurrentPeriod
+            ? (hasPeriodRate ? periodRates![entry.opName] : snapshotRate)
+            : (snapshotRate ?? (hasPeriodRate ? periodRates![entry.opName] : null));
+          const qty = typeof entry.qty === 'number' && Number.isFinite(entry.qty) ? entry.qty : (ticket.qty || 0);
 
           records.push({
             kind: 'AUDIT',
@@ -234,7 +243,7 @@ export const WorkerDetailModal: React.FC = () => {
     }
 
     return records;
-  }, [isOpen, workerId, display.displayModels, submittedTickets, detailPeriodId, companyId, selectedArchiveFilename, selectedArchiveData, payrollValuation.companyId]);
+  }, [isOpen, workerId, display.displayModels, display.ready, display.operationRates, submittedTickets, detailPeriodId, companyId, selectedArchiveFilename, selectedArchiveData, payrollValuation.companyId, currentPeriod.isClosed, currentPeriod.id]);
 
   const payrollRecords = useMemo<WorkerOperationRecord[]>(() => {
     const hasPriorPeriodTickets = submittedTickets.some((ticket) => Boolean(ticket.periodId) && ticket.periodId !== periodId

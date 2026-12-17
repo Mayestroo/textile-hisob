@@ -266,6 +266,9 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
               );
               const { companyId: _projectionCompanyId, ...workbookProjection } = safeProjection;
               useWorkbookStore.setState({ ...workbookProjection, isServerConnected: true });
+              if (Number(result.result?.archivesReconciled || 0) > 0) {
+                useSyncStore.getState().setLastSyncedAt(new Date().toISOString());
+              }
               projectionDirty.current = false;
             }
           } catch {
@@ -315,8 +318,9 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
 
       const result = response.result;
       const pulledCount = Number(result.pulledCount ?? result.applied?.appliedCount ?? 0);
+      const archivesReconciled = Number(result.archivesReconciled ?? 0);
       const nextPattaNumber = Number(result.nextPattaNumber ?? result.pull?.nextPattaNumber);
-      if (pulledCount > 0
+      if (pulledCount > 0 || archivesReconciled > 0
         || (Number.isSafeInteger(nextPattaNumber) && nextPattaNumber !== useWorkbookStore.getState().nextPattaNumber)) {
         projectionDirty.current = true;
       }
@@ -363,6 +367,9 @@ export const ConnectionStatus: React.FC<{ style?: React.CSSProperties }> = ({ st
       );
       const { companyId: _projectionCompanyId, ...workbookProjection } = safeProjection;
       useWorkbookStore.setState({ ...workbookProjection, isServerConnected: true });
+      if (archivesReconciled > 0) {
+        useSyncStore.getState().setLastSyncedAt(new Date().toISOString());
+      }
       projectionDirty.current = false;
     } catch {
       if (isCurrent()) markDisconnected();

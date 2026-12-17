@@ -812,8 +812,10 @@
     const modelPrice = operations.reduce((sum, op) => sum + (Number(op?.rate) || 0), 0);
     let totalAmount = 0;
     for (const entry of ticketsForModel) {
-      let rate = Number(entry.rate || 0);
-      if (!rate) rate = Number(operations.find((o) => o.name === entry.operation)?.rate || 0);
+      const opRate = operations.find((o) => o.name === entry.operation)?.rate;
+      const rate = !selectedPeriod()?.isClosed && opRate != null
+        ? Number(opRate)
+        : (entry.rate != null ? Number(entry.rate) : Number(opRate || 0));
       totalAmount += Number(entry.quantity || 0) * rate;
     }
     return { piecesSewn, enteredPattasCount: uniquePattas.size, totalAmount, modelPrice, tavofut: (modelPrice * piecesSewn) - totalAmount };
@@ -1038,6 +1040,15 @@
     const fields = Object.fromEntries(parts.map((p) => [p.type, p.value]));
     return `${fields.day}.${fields.month} ${fields.hour}:${fields.minute}`;
   }
+  function resolveTicketRate(ticket) {
+    if (!selectedPeriod()?.isClosed) {
+      const model = companyPanel.models.find((m) => (ticket.modelId && m.modelId === ticket.modelId)
+        || (ticket.modelName && m.name === ticket.modelName));
+      const op = Array.isArray(model?.operations) ? model.operations.find((o) => o.name === ticket.operation) : null;
+      if (op && op.rate != null && Number.isFinite(Number(op.rate))) return Number(op.rate);
+    }
+    return ticket.rate == null ? null : Number(ticket.rate);
+  }
   function companyTicketCard(ticket) {
     const row = coText('article', 'co-ticket-row');
     const left = coText('div', 'co-ticket-left');
@@ -1047,7 +1058,8 @@
     left.appendChild(coText('small', 'co-ticket-sub', `${ticket.modelName || ticket.modelId || 'Model'}${patta}${dateStr ? ` · ${dateStr}` : ''}`));
     row.appendChild(left);
     const right = coText('div', 'co-ticket-right');
-    const total = ticket.rate == null ? null : Number(ticket.rate) * Number(ticket.quantity || 0);
+    const rate = resolveTicketRate(ticket);
+    const total = rate == null ? null : rate * Number(ticket.quantity || 0);
     right.appendChild(coText('strong', `co-ticket-sum${total == null ? ' unknown' : ''}`, total == null ? 'Narx noma’lum' : `${coMoney(total)} so‘m`));
     right.appendChild(coText('small', 'co-ticket-qty', `${coMoney(ticket.quantity || 0)} dona`));
     row.appendChild(right);

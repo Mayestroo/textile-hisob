@@ -191,10 +191,11 @@ export function selectLifecycleItems(input: {
     const period = ticket.periodId ? periodById.get(ticket.periodId) : undefined;
     const inArchive = Boolean(ticket.periodId && archived.get(ticket.periodId)?.has(ticket.id));
     const closed = Boolean(period?.isClosed && inArchive);
-    const lifecycle: PattaLifecycle = ended(party) ? 'ended' : closed ? 'closed' : (party?.isClosed ? 'legacy' : 'active');
+    const closedWithoutArchive = Boolean(party?.isClosed || ticket.isClosed || period?.isClosed);
+    const lifecycle: PattaLifecycle = ended(party) ? 'ended' : closed ? 'closed' : (closedWithoutArchive ? 'legacy' : 'active');
     items.push({ key: slotKey, companyId: ticket.companyId || party?.companyId || 'company_main', partyId: party?.id || null,
       modelId: ticket.modelId, pattaNumber: ticket.pattaNumber, ticketId: ticket.id, periodId: ticket.periodId || null,
-      lifecycle, evidence: lifecycle === 'ended' ? 'finish' : closed ? inArchive ? 'archive' : 'period' : 'open',
+      lifecycle, evidence: lifecycle === 'ended' ? 'finish' : closed ? inArchive ? 'archive' : 'period' : closedWithoutArchive ? 'unknown' : 'open',
       accepted: true, actualQuantity: Number.isFinite(ticket.qty) ? Number(ticket.qty) : null,
       hidden: Boolean(party?.isArchived), pendingClose: Boolean(ticket.periodId && pendingClosePeriodIds.includes(ticket.periodId)),
       pendingAttempt: pendingAttemptSlots.has(slotKey) });

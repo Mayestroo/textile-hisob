@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useWorkbookStore } from '../../../store/workbookStore';
 import { X, Check, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { formatMoney } from '../../../engine/formulaEngine';
+import { payrollDisplay } from '../../../engine/payrollDisplay';
 import { SubmittedTicketRecord } from '../../../types/workbook';
 import { useAuthStore } from '../../../store/authStore';
 import './EditSubmittedTicketModal.css';
@@ -18,7 +19,14 @@ export const EditSubmittedTicketModal: React.FC = () => {
   const licenseStatus = useWorkbookStore((s) => s.licenseStatus);
   const currentPeriod = useWorkbookStore((s) => s.currentPeriod);
   const selectedArchiveFilename = useWorkbookStore((s) => s.selectedArchiveFilename);
-  const payrollCompanyId = useWorkbookStore((s) => s.payrollValuation?.companyId);
+  const payrollValuation = useWorkbookStore((s) => s.payrollValuation);
+  const payrollCompanyId = payrollValuation?.companyId;
+  const authCompanyId = useAuthStore((s) => s.companyId);
+  const companyId = licenseStatus?.companyId || authCompanyId || '';
+  const display = useMemo(
+    () => payrollDisplay(models, workers, payrollValuation, companyId, currentPeriod?.id),
+    [models, workers, payrollValuation, companyId, currentPeriod?.id]
+  );
   const canEditTickets = useAuthStore((s) => s.permissions.includes('edit:patta'));
   const authUserId = useAuthStore((s) => s.user?.uid || '');
   const authRole = useAuthStore((s) => s.role || '');
@@ -65,7 +73,9 @@ export const EditSubmittedTicketModal: React.FC = () => {
     return map;
   }, [workers]);
 
-  // Display the saved ticket rate, never today's tariff for old work.
+  const periodEditClosed = Boolean(currentPeriod?.isClosed || selectedArchiveFilename || (ticket?.periodId && ticket.periodId !== currentPeriod?.id));
+
+  // Open-period work uses the current period's authoritative tariff; closed/unready views fall back to the saved ticket rate.
   const operationsList = useMemo(() => {
     if (!model) return [];
 
@@ -73,15 +83,18 @@ export const EditSubmittedTicketModal: React.FC = () => {
       ? model.pattaOpsOrder
       : model.operations.map((o) => o.name);
 
+    const openRates = !periodEditClosed && display.ready ? display.operationRates[model.id] : undefined;
     return order.map((opName) => {
       const originals = (ticket?.entries || []).filter((entry) => entry.opName === opName);
       return {
         name: opName,
-        rate: originals[0]?.rateSnapshot ?? null,
+        rate: openRates && Object.prototype.hasOwnProperty.call(openRates, opName)
+          ? openRates[opName]
+          : (originals[0]?.rateSnapshot ?? null),
         entryId: originals.length === 1 ? originals[0].entryId : undefined
       };
     });
-  }, [model, ticket]);
+  }, [model, ticket, periodEditClosed, display.ready, display.operationRates]);
 
   type AllocationDraft = { key: string; opName: string; workerId: string; qty: string; entryId?: string; rateSnapshot?: number };
   const [allocations, setAllocations] = useState<AllocationDraft[]>([]);
@@ -109,7 +122,7 @@ export const EditSubmittedTicketModal: React.FC = () => {
   }, [isOpen, closeTicketModal]);
 
   const ticketQty = ticket?.qty || 0;
-  const periodEditClosed = Boolean(currentPeriod?.isClosed || selectedArchiveFilename || (ticket?.periodId && ticket.periodId !== currentPeriod?.id));
+
   const allocationProgress = useMemo(() => model?.operations.map((operation) => {
     const total = allocations.filter((row) => row.opName === operation.name && row.workerId)
       .reduce((sum, row) => sum + (Number(row.qty) || 0), 0);

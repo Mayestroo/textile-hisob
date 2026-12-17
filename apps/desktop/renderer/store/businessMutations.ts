@@ -172,6 +172,7 @@ export function reconnectRequiresProjectionReload(result: any): boolean {
     details.recoveredCapturedTicketCount,
     details.recoveredNeverAcceptedDeleteCount,
     details.reconciledCount,
+    details.archivesReconciled,
     details.pulledFinal,
     details.pushed?.synced,
     details.pushed?.conflict,

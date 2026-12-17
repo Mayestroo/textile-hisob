@@ -369,12 +369,16 @@ export function validateTicketForSubmission(
       if (total > qty) return { isValid: false, errorType: 'error', title: 'Miqdor oshib ketdi', message: `«${opName}» taqsimoti ${qty} donadan oshmasligi kerak.` };
       totals.set(opName, total);
       const matchedOp = model.operations.find((operation) => operation.name === opName);
+      const rawRate = matchedOp?.rate;
+      const numericRate = rawRate === null || rawRate === undefined || String(rawRate).trim() === ''
+        ? NaN
+        : Number(rawRate);
       filledEntries.push({
         opName,
         workerId: wId,
         workerNameSnapshot: matchedWorker.name,
-        ...(typeof matchedOp?.rate === 'number' && Number.isFinite(matchedOp.rate)
-          ? { rateSnapshot: matchedOp.rate } : {}),
+        ...(Number.isFinite(numericRate) && numericRate >= 0
+          ? { rateSnapshot: numericRate } : {}),
         qty: allocationQty
       });
     }
