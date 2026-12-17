@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import vm from 'node:vm';
 
 const directory = path.join(__dirname, '..', '..', '..', '..', 'webapps', 'admin');
 const html = fs.readFileSync(path.join(directory, 'index.html'), 'utf8');
@@ -57,5 +58,78 @@ describe('company admin WebApp security and usability', () => {
     expect(css).toContain(':focus-visible');
     expect(html).toContain('aria-live="polite"');
     expect(css).toContain('.co-bottom-nav');
+  });
+
+  it('aligns home, party, period, and model statistics with desktop calculations', () => {
+    const homeFn = javascript.slice(javascript.indexOf('  function renderCompanyHome('), javascript.indexOf('  function modelsMissingRates('));
+    const partyFn = javascript.slice(javascript.indexOf('  function getPartiesTicketMetrics('), javascript.indexOf('  function groupPartiesList('));
+    const statsFns = javascript.slice(javascript.indexOf('  function isTicketInSelectedPeriod('), javascript.indexOf('  function getCompanyModelsSummary('));
+
+    const texts: Record<string, string> = {};
+    const panel: any = {
+      companyId: 'comp',
+      periodId: 'P1',
+      periods: [{ periodId: 'P1', name: 'Dekabr', startDate: '2026-12-01', endDate: '2026-12-31', isClosed: false }],
+      workers: [
+        { workerId: 1, status: 'ACTIVE' },
+        { workerId: 2, status: 'ACTIVE' },
+        { workerId: 3, status: 'INACTIVE' }
+      ],
+      payroll: [
+        {
+          workerId: 1, net: 1000, gross: 1100, avans: 0, jarima: 0, staj: 0, pieces: 300,
+          models_breakdown: { m1: { id: 'm1', name: 'Model 1', earnings: 45000 } }
+        },
+        {
+          workerId: 2, net: 500, gross: 600, avans: 0, jarima: 0, staj: 0, pieces: 150,
+          models_breakdown: { m1: { id: 'm1', name: 'Model 1', earnings: 15000 } }
+        }
+      ],
+      models: [{ modelId: 'm1', name: 'Model 1', operations: [{ name: 'Sew', rate: 600 }, { name: 'Pack', rate: 100 }] }],
+      parties: [],
+      tickets: [
+        { ticketId: 't-other', modelId: 'm1', periodId: 'P-OLD', effectiveAt: '2026-12-10T10:00:00Z', ticketQty: 50 }
+      ],
+      workSummary: {
+        companyId: 'comp',
+        periodId: 'P1',
+        period: { pattaCount: 2, qty: 100 },
+        parties: [{ partyRecordId: 'p1', pattaCount: 1, qty: 80 }],
+        models: [{ modelId: 'm1', pattaCount: 2, qty: 100, operations: [{ name: 'Sew', qty: 100, amount: 0, unpricedQty: 100 }] }]
+      }
+    };
+
+    const context: Record<string, any> = {
+      companyPanel: panel,
+      selectedPeriod: () => panel.periods.find((p: any) => p.periodId === panel.periodId),
+      number: (v: number) => String(Math.round(Number(v) || 0)),
+      coMoney: (v: number) => `${v}`,
+      setText: (id: string, val: string) => { texts[id] = val; },
+      byId: () => null,
+      payrollWarning: () => '',
+      modelsMissingRates: () => []
+    };
+    const api = vm.runInNewContext(
+      `${statsFns}\n${homeFn}\n${partyFn}\n({ renderCompanyHome, getPartiesTicketMetrics, isTicketInSelectedPeriod, getModelMonthStats })`,
+      context
+    );
+
+    api.renderCompanyHome({ period: panel.periods[0], workers: panel.payroll });
+    expect(texts.companyWorkerCount).toBe('2 ta ishchi · 100 dona ish');
+
+    expect(api.isTicketInSelectedPeriod({ periodId: 'P-OLD', effectiveAt: '2026-12-10T10:00:00Z' })).toBe(false);
+    expect(api.isTicketInSelectedPeriod({ periodId: 'P1', effectiveAt: '2026-11-01T10:00:00Z' })).toBe(true);
+
+    const modelStats = api.getModelMonthStats(panel.models[0]);
+    expect(modelStats.piecesSewn).toBe(100);
+    expect(modelStats.totalAmount).toBe(60000);
+    expect(modelStats.modelPrice).toBe(700);
+    expect(modelStats.tavofut).toBe(10000);
+
+    const partyMetrics = api.getPartiesTicketMetrics([
+      { partyRecordId: 'p1', pattaCount: 2, ishSoni: 100, totalIshSoni: 140 },
+      { partyRecordId: 'p-closed-zero', pattaCount: 3, ishSoni: 90, totalIshSoni: 120 }
+    ]);
+    expect(partyMetrics).toEqual({ totalPatta: 5, totalWork: 260, enteredPatta: 1, enteredWork: 80 });
   });
 });

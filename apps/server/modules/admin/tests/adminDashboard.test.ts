@@ -315,4 +315,35 @@ describe(' admin dashboard PostgreSQL projections', () => {
     expect(query.mock.calls.every(([, params]) => params[0] === 'comp_novda')).toBe(true);
     await expect(service.workSummary({ companyId: 'comp_novda' })).rejects.toMatchObject({ code: 'INVALID_PERIOD_ID' });
   });
+
+  it('excludes archived parties and resolves model_id_aliases in parties, models, workSummary, and daily report', async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM parties p') && sql.includes('p.total_ish_soni')) {
+        return { rows: [{ id: 'p1', company_id: 'comp_novda', party_number: '10', model_id: 'canon-m1', model_name: 'Model 1',
+          status: 'ACTIVE', patta_count: 5, ish_soni: '100', total_ish_soni: '150', is_closed: false, ended_at: null, server_revision: 1 }] };
+      }
+      return { rows: [] };
+    });
+    const service = serviceFor(query);
+    const partiesRes = await service.listParties({ companyId: 'comp_novda' });
+    expect(partiesRes.parties[0]).toMatchObject({ modelId: 'canon-m1', ishSoni: 100, totalIshSoni: 150, isClosed: false });
+    const partiesSql = query.mock.calls[0][0];
+    expect(partiesSql).toContain('COALESCE(p.is_archived, FALSE) = FALSE');
+    expect(partiesSql).toContain('LEFT JOIN model_id_aliases a');
+
+    await service.listModels({ companyId: 'comp_novda' });
+    expect(query.mock.calls[1][0]).toContain('NOT EXISTS');
+    expect(query.mock.calls[1][0]).toContain('model_id_aliases');
+
+    await service.workSummary({ companyId: 'comp_novda', periodId: 'period-current' });
+    const summarySqls = query.mock.calls.slice(2, 6).map(([sql]) => sql);
+    expect(summarySqls.some((sql) => sql.includes('COALESCE(a.canonical_model_id, t.model_id)'))).toBe(true);
+
+    await service.dailyProductionReport({ companyId: 'comp_novda', date: '2026-11-10' });
+    const cutSql = query.mock.calls[6][0];
+    const enteredSql = query.mock.calls[7][0];
+    expect(cutSql).toContain('COALESCE(p.is_archived, FALSE) = FALSE');
+    expect(cutSql).toContain('COALESCE(a.canonical_model_id, p.model_id)');
+    expect(enteredSql).toContain('COALESCE(a.canonical_model_id, t.model_id)');
+  });
 });

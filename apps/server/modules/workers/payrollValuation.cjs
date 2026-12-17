@@ -27,22 +27,25 @@ async function loadPayroll(client, companyId, requestedPeriodId, boundWorker = n
     FROM workers WHERE company_id = $1 AND ($2::BOOLEAN OR status = 'ACTIVE') ORDER BY id`,
     [companyId, options.includeInactiveWorkers === true])).rows;
   const workerId = boundWorker ? Number(boundWorker.worker_id) : null;
-  const facts = period ? await client.query(`SELECT e.worker_id, t.model_id, m.name AS model_name, e.op_name,
+  const facts = period ? await client.query(`SELECT e.worker_id, COALESCE(alias_m.canonical_model_id, t.model_id) AS model_id, m.name AS model_name, e.op_name,
       e.qty::TEXT AS qty, e.rate_snapshot::TEXT AS rate, t.period_id
     FROM ticket_entries e JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
-    LEFT JOIN models m ON m.company_id = t.company_id AND m.id = t.model_id
+    LEFT JOIN model_id_aliases alias_m ON alias_m.company_id = t.company_id AND alias_m.legacy_model_id = t.model_id
+    LEFT JOIN models m ON m.company_id = t.company_id AND m.id = COALESCE(alias_m.canonical_model_id, t.model_id)
     WHERE e.company_id = $1 AND ($3::INTEGER IS NULL OR e.worker_id = $3) AND t.status = 'CONFIRMED'
       AND (t.period_id = $2 OR t.period_id IS NULL)`, [companyId, period.id, workerId]) : { rows: [] };
   const adjustments = period ? await client.query(`SELECT a.adjustment_id, a.original_adjustment_id, a.provenance,
-      a.worker_id, a.model_id, m.name AS model_name, a.op_name, a.delta_qty::TEXT AS qty,
+      a.worker_id, COALESCE(alias_a.canonical_model_id, a.model_id) AS model_id, m.name AS model_name, a.op_name, a.delta_qty::TEXT AS qty,
       a.status, a.attribution_status, a.original_period_id, a.original_rate_snapshot::TEXT AS rate,
       original.status AS original_status, original.worker_id AS original_worker_id,
-      original.model_id AS original_model_id, original.op_name AS original_op_name,
+      COALESCE(alias_orig.canonical_model_id, original.model_id) AS original_model_id, original.op_name AS original_op_name,
       original.original_period_id AS original_period, original.original_rate_snapshot::TEXT AS original_rate,
       original.delta_qty::TEXT AS original_qty, original.attribution_status AS original_attribution
     FROM production_adjustments a
     LEFT JOIN production_adjustments original ON original.company_id = a.company_id AND original.adjustment_id = a.original_adjustment_id
-    LEFT JOIN models m ON m.company_id = a.company_id AND m.id = a.model_id
+    LEFT JOIN model_id_aliases alias_a ON alias_a.company_id = a.company_id AND alias_a.legacy_model_id = a.model_id
+    LEFT JOIN model_id_aliases alias_orig ON alias_orig.company_id = original.company_id AND alias_orig.legacy_model_id = original.model_id
+    LEFT JOIN models m ON m.company_id = a.company_id AND m.id = COALESCE(alias_a.canonical_model_id, a.model_id)
     WHERE a.company_id = $1 AND ($3::INTEGER IS NULL OR a.worker_id = $3)
       AND (a.original_period_id = $2 OR a.original_period_id IS NULL OR
         (a.original_adjustment_id IS NOT NULL AND original.original_period_id = $2))`, [companyId, period.id, workerId]) : { rows: [] };
