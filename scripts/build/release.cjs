@@ -33,8 +33,9 @@ function runShell(command, args, env = process.env) {
 }
 
 // gh is a real executable: no shell, so jq filters with | and [] pass through intact.
-function gh(args, { allowFailure = false } = {}) {
-  const result = spawnSync('gh', args, { cwd: root, encoding: 'utf8' });
+function gh(args, { allowFailure = false, token = null } = {}) {
+  const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
+  const result = spawnSync('gh', args, { cwd: root, encoding: 'utf8', env });
   if (result.status !== 0) {
     if (allowFailure) return null;
     fail(`gh ${args.slice(0, 2).join(' ')} failed: ${(result.stderr || '').trim()}`);
@@ -54,10 +55,10 @@ if (publish.provider !== 'github' || publish.releaseType !== 'draft') {
 }
 const repo = `${publish.owner}/${publish.repo}`;
 const tag = `v${pkg.version}`;
-const token = process.env.GH_TOKEN || gh(['auth', 'token'], { allowFailure: true });
+const token = (process.env.GH_TOKEN || '').trim() || gh(['auth', 'token'], { allowFailure: true });
 if (!token) fail('RELEASE_TOKEN_REQUIRED: set GH_TOKEN or log in with `gh auth login`.');
 
-const releases = JSON.parse(gh(['api', `repos/${repo}/releases?per_page=100`]));
+const releases = JSON.parse(gh(['api', `repos/${repo}/releases?per_page=100`], { token }));
 const sameTag = releases.filter((release) => release.tag_name === tag);
 if (sameTag.some((release) => !release.draft)) fail(`RELEASE_EXISTS: ${tag} is already published in ${repo}. Bump the version first.`);
 if (sameTag.length > 1) fail(`RELEASE_AMBIGUOUS: ${repo} has ${sameTag.length} drafts for ${tag}; delete the extra ones first.`);
@@ -68,16 +69,16 @@ if (releaseId) {
 } else {
   releaseId = JSON.parse(gh(['api', '-X', 'POST', `repos/${repo}/releases`,
     '-f', `tag_name=${tag}`, '-f', `name=${pkg.version}`, '-f', `body=Novda Hisob-Kitob ${pkg.version}`,
-    '-F', 'draft=true'])).id;
+    '-F', 'draft=true'], { token })).id;
   console.log(`Created draft ${tag} (${releaseId}) in ${repo}`);
 }
 
 runShell('npm', ['run', 'build']);
 runShell('npx', ['electron-builder', '--win', 'nsis', '--publish', 'always'], { ...process.env, GH_TOKEN: token });
 
-const assets = gh(['api', `repos/${repo}/releases/${releaseId}`, '-q', '.assets[].name']).split(/\r?\n/).filter(Boolean);
+const assets = gh(['api', `repos/${repo}/releases/${releaseId}`, '-q', '.assets[].name'], { token }).split(/\r?\n/).filter(Boolean);
 if (!assets.includes('latest.yml') || !assets.some((name) => name.endsWith('.exe'))) {
   fail(`RELEASE_INCOMPLETE: draft ${tag} is missing latest.yml or the installer (has: ${assets.join(', ') || 'nothing'}). Re-run npm run release.`);
 }
-gh(['api', '-X', 'PATCH', `repos/${repo}/releases/${releaseId}`, '-F', 'draft=false', '-f', 'make_latest=true']);
+gh(['api', '-X', 'PATCH', `repos/${repo}/releases/${releaseId}`, '-F', 'draft=false', '-f', 'make_latest=true'], { token });
 console.log(`Published ${tag} (${assets.join(', ')}). Installed apps will offer the update on next launch or within 6 hours.`);

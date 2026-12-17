@@ -289,4 +289,25 @@ describe('reconnect accepted-operation reconciliation', () => {
     expect(db.prepare('SELECT status FROM local_outbox WHERE operation_id = ?').get(operationId))
       .toEqual({ status: expectedStatus });
   });
+
+  it('reconciles closed-period archives on pull-only sync when another PC closed the period', async () => {
+    const db = databaseManager.getCompanyDatabase(userData, companyId);
+    db.prepare(`INSERT INTO periods(id,company_id,name,start_date,is_closed,status,closed_at,close_operation_id,created_at)
+      VALUES('P',?,'Noyabr','2026-11-01',1,'CLOSED','2026-11-30T23:59:59.000Z','close-peer-pc','2026-11-01')`).run(companyId);
+    const archive = { companyId, period: { id: 'P', companyId }, submittedTickets: [], printedPartyHistory: [] };
+    const sha256 = computePayloadHash(canonicalStringify(archive));
+    const syncClient = {
+      pullChanges: async (cursor: string | number) => ({ items: [], nextCursor: String(cursor), hasMore: false, nextPattaNumber: 1 }),
+      getPeriodArchive: vi.fn(async () => ({ archive_json: archive, sha256, archived_at: '2026-11-30T23:59:59.000Z' }))
+    };
+
+    const result = await executePullOnlyProtocol(db, companyId, syncClient);
+    expect(result.archivesReconciled).toBe(1);
+    expect(syncClient.getPeriodArchive).toHaveBeenCalledWith('P');
+    expect(db.prepare('SELECT sha256 FROM period_archives WHERE company_id = ? AND period_id = ?').get(companyId, 'P')?.sha256).toBe(sha256);
+
+    const second = await executePullOnlyProtocol(db, companyId, syncClient);
+    expect(second.archivesReconciled).toBeUndefined();
+    expect(syncClient.getPeriodArchive).toHaveBeenCalledTimes(1);
+  });
 });

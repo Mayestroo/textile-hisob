@@ -232,4 +232,17 @@ describe('lifecycle slots for non-contiguous printed numbers', () => {
     expect(items.map((item) => item.pattaNumber).sort((a, b) => a - b)).toEqual([2741, 2750, 2751, 2752]);
     expect(items.find((item) => item.pattaNumber === 2751)?.ticketId).toBe('t1');
   });
+
+  it('never leaks closed-period rollover tickets into active when local archive is missing', () => {
+    const party: LifecycleParty = { id: 'rollover', companyId: 'own', modelId: 'M', pattaCount: 2, pattaStartNumber: 1, isClosed: false };
+    const oldTicket: LifecycleTicket = { id: 't-old', companyId: 'own', modelId: 'M', partyRecordId: 'rollover', pattaNumber: 1,
+      periodId: 'P', status: 'CONFIRMED', qty: 1152, isClosed: true };
+    const newTicket: LifecycleTicket = { id: 't-new', companyId: 'own', modelId: 'M', partyRecordId: 'rollover', pattaNumber: 2,
+      periodId: 'Q', status: 'CONFIRMED', qty: 9182, isClosed: false };
+    const PNoArchive = { id: 'P', isClosed: true, closeOperationId: 'closeP', archivedTicketIds: [] };
+    const QOpen = { id: 'Q', isClosed: false };
+    const result = selectLifecycleItems({ parties: [party], tickets: [oldTicket, newTicket], periods: [PNoArchive, QOpen], mode: 'current' });
+    expect(result.items.filter((i) => i.lifecycle === 'active').reduce((s, i) => s + (i.actualQuantity || 0), 0)).toBe(9182);
+    expect(result.items.find((i) => i.ticketId === 't-old')?.lifecycle).toBe('legacy');
+  });
 });

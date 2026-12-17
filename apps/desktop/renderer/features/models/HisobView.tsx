@@ -173,7 +173,7 @@ export function parseEditableNumericDraft(raw: string, min = 0): number | null {
 }
 
 interface EditableNumericInputProps {
-  value: number;
+  value: number | null;
   min?: number;
   onCommit: (value: number) => Promise<boolean> | boolean | void;
   onFocus?: React.FocusEventHandler<HTMLInputElement>;
@@ -211,7 +211,7 @@ const EditableNumericInput: React.FC<EditableNumericInputProps> = React.memo(({
     if (raw === null) return;
     const parsed = parseEditableNumericDraft(raw, min);
     if (parsed === null) return;
-    if (parsed === Number(value || 0)) {
+    if (value !== null && parsed === Number(value || 0)) {
       changeDraft(null);
       return;
     }
@@ -232,10 +232,10 @@ const EditableNumericInput: React.FC<EditableNumericInputProps> = React.memo(({
   return (
     <input
       type="number"
-      value={draft !== null ? draft : (value === 0 ? '' : value)}
+      value={draft !== null ? draft : (value == null || value === 0 ? '' : value)}
       min={min}
       disabled={saving}
-      placeholder={placeholder || (value === 0 ? '·' : String(value))}
+      placeholder={placeholder || (value == null || value === 0 ? '·' : String(value))}
       title={title}
       style={style}
       className={className}
@@ -344,7 +344,7 @@ const HisobWorkerRow = React.memo(function HisobWorkerRow({
           <td
             key={op.name}
             className="hisob-td-cell"
-            onClick={() => onCellFocus(`${columnLetters[opIdx]}${rowNum}`, String(qty), `=${qty} * ${op.rate}`)}
+            onClick={() => onCellFocus(`${columnLetters[opIdx]}${rowNum}`, String(qty), op.rate == null ? `=${qty} * ?` : `=${qty} * ${op.rate}`)}
           >
             <EditableNumericInput
               value={Number(qty || 0)}
@@ -425,10 +425,10 @@ const HisobHeaderRow = React.memo(function HisobHeaderRow({ modelId, operations,
               </div>
 
               <EditableNumericInput
-                value={Number(op.rate || 0)}
+                value={op.rate ?? null}
                 min={0}
                 onCommit={(newRate) => onRateCommit(modelId, op.name, newRate)}
-                placeholder={`${op.rate} so'm`}
+                placeholder={op.rate == null ? "Narx yo'q" : `${op.rate} so'm`}
                 className="hisob-rate-pill"
                 style={{
                   border: '1px solid #fde68a',
@@ -444,7 +444,7 @@ const HisobHeaderRow = React.memo(function HisobHeaderRow({ modelId, operations,
                   borderRadius: '9999px',
                   padding: '0 4px'
                 }}
-                title={`Tarif: ${op.rate} so'm (o'zgartirish uchun bosing)`}
+                title={op.rate == null ? "Tarif kiritilmagan (o'zgartirish uchun bosing)" : `Tarif: ${op.rate} so'm (o'zgartirish uchun bosing)`}
               />
             </div>
           </th>

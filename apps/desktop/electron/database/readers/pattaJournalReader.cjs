@@ -94,11 +94,20 @@ function readPattaJournalFacts(db, companyId, options = {}) {
     matching.push(close);
     closeByPeriodId.set(close.entity_id, matching);
   }
+  const aliasRows = db.prepare(`SELECT legacy_model_id, canonical_model_id FROM model_id_aliases WHERE company_id = ?`).all(companyId);
+  const modelAliasMap = new Map(aliasRows.map((row) => [row.legacy_model_id, row.canonical_model_id]));
+  const canonicalModelId = (modelId) => modelAliasMap.get(modelId) || modelId;
+
   const liveTicketRows = db.prepare(`
-    SELECT t.id, t.company_id, t.model_id, t.party_number, t.party_record_id,
+    SELECT t.id, t.company_id,
+           COALESCE(a.canonical_model_id, t.model_id) AS model_id,
+           t.party_number, t.party_record_id,
            t.patta_number, t.period_id, t.status, t.qty, t.size, t.color,
            t.is_closed, t.submitted_at, t.server_revision
-    FROM tickets t WHERE t.company_id = ? ORDER BY t.submitted_at ASC, t.id ASC
+    FROM tickets t
+    LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+    WHERE t.company_id = ?
+    ORDER BY t.submitted_at ASC, t.id ASC
   `).all(companyId);
   const provisionalBaseParties = new Map();
   const provisionalBaseTickets = new Map();
@@ -193,7 +202,7 @@ function readPattaJournalFacts(db, companyId, options = {}) {
         id: at.id,
         companyId: at.companyId || companyId,
         ...(!at.companyId ? { ownerBindingSource: 'retained-local-owner' } : {}),
-        modelId: at.modelId,
+        modelId: canonicalModelId(at.modelId),
         partyNumber: String(at.partyNumber || ''),
         partyRecordId: at.partyRecordId || null,
         pattaNumber: Number(at.pattaNumber || 0),

@@ -7,6 +7,7 @@ import { useWorkbookStore } from '../../../store/workbookStore';
 import { useAuthStore } from '../../../store/authStore';
 import { PattaView } from '../PattaView';
 import { formatDateIso } from '../../../utils/formatters';
+import { formatMoney } from '../../../engine/formulaEngine';
 
 const ticket: any = {
   id: 'ticket-one', modelId: 'model-one', partyNumber: '15', partyRecordId: 'party-15', periodId: 'period-open',
@@ -209,5 +210,30 @@ describe('Patta worker assignment and allocation editor interactions', () => {
       date: formatDateIso(),
       qty: '100', entries: { 'Yeng tikish': '1', Ikkinchi: '2' }
     });
+  });
+
+  it('displays authoritative open-period tariffs in EditSubmittedTicketModal when ticket entries lack rateSnapshot', () => {
+    const unpricedTicket = {
+      ...ticket,
+      entries: [{ entryId: 'entry-ali', opName: 'Yeng tikish', workerId: 1, workerNameSnapshot: 'Ali', qty: 40 }]
+    };
+    useWorkbookStore.setState({
+      submittedTickets: [unpricedTicket],
+      modalState: { type: 'edit_ticket', data: unpricedTicket },
+      payrollValuation: {
+        companyId: 'company-one',
+        period: { periodId: 'period-open', periodName: 'Open', isClosed: false },
+        workers: [{ workerId: 1, workerName: 'Ali', models: { 'model-one': { operations: { 'Yeng tikish': { qty: 40, amount: 60000 } } } } }],
+        accountingStatus: 'COMPLETE',
+        accountingReasons: [],
+        syncStatus: 'CURRENT',
+        tariffs: [{ id: 'model-one', operations: [{ name: 'Yeng tikish', rate: 1500 }] }]
+      } as any
+    });
+    render(<EditSubmittedTicketModal />);
+    const row = screen.getByRole('dialog', { name: 'Patta #8 ni tahrirlash' }).querySelector('tbody tr:first-child')!;
+    const cells = row.querySelectorAll('td');
+    expect(cells[2].textContent).toContain("1,500 so'm");
+    expect(cells[6].textContent).toBe(formatMoney(60000));
   });
 });

@@ -95,4 +95,25 @@ describe('HisobView rows', () => {
     expect(row()).toBeTruthy();
     expect((row()!.querySelector('td.hisob-td-cell input') as HTMLInputElement).value).toBe('17');
   });
+
+  it('shows "Narx yo\'q" placeholder and allows committing 0 when an operation rate is null', async () => {
+    const calls: Array<[string, string, number]> = [];
+    setWorkers(2);
+    useWorkbookStore.setState({
+      updateOperationRate: (async (modelId: string, opName: string, rate: number) => {
+        calls.push([modelId, opName, rate]);
+        return true;
+      }) as any
+    });
+    const model = sheetModel();
+    model.operations[0].rate = null;
+    const view = render(<HisobView model={model} />);
+    const rateInput = view.container.querySelector('input.hisob-rate-pill') as HTMLInputElement;
+    expect(rateInput.placeholder).toBe("Narx yo'q");
+    await act(async () => {
+      fireEvent.change(rateInput, { target: { value: '0' } });
+      fireEvent.blur(rateInput);
+    });
+    expect(calls).toEqual([['m1', 'Tikish', 0]]);
+  });
 });

@@ -157,6 +157,9 @@ async function executePullOnlyProtocol(db, companyId, syncClient, options = {}) 
     if (hasMore) await new Promise((resolve) => setImmediate(resolve));
   } } catch (error) { if (!options.isContextCurrent || options.isContextCurrent()) markFeedUnavailable(db); throw error; }
 
+  const archiveReconcile = hasMore ? { reconciled: 0 }
+    : await require('./lifecycleArchiveReconcile.cjs').reconcileLifecycleArchives(db, companyId, syncClient);
+
   return {
     success: true,
     pulledCount,
@@ -164,7 +167,8 @@ async function executePullOnlyProtocol(db, companyId, syncClient, options = {}) 
     hasMore,
     proofChanged,
     finalCursor: getLocalCursor(db),
-    nextPattaNumber: lastPull.nextPattaNumber
+    nextPattaNumber: lastPull.nextPattaNumber,
+    ...(archiveReconcile.reconciled > 0 ? { archivesReconciled: archiveReconcile.reconciled } : {})
   };
 }
 
@@ -328,7 +332,7 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
   try { applyRes = applyChangesBatch(db, companyId, finalItems, finalPullRes.nextCursor, {
     nextPattaNumber: finalPullRes.nextPattaNumber, feedResponse: finalPullRes
   }); } catch (error) { markFeedUnavailable(db); throw error; }
-  await require('./lifecycleArchiveReconcile.cjs').reconcileLifecycleArchives(db, companyId, syncClient);
+  const archiveReconcile = await require('./lifecycleArchiveReconcile.cjs').reconcileLifecycleArchives(db, companyId, syncClient);
   const finalProofState = `${db.prepare("SELECT value FROM local_meta WHERE key='feed_contact_state'").get()?.value || ''}:${String(getLocalCursor(db))}`;
   proofChanged = initialProofState !== finalProofState;
   pulledFinal += applyRes.appliedCount;
@@ -355,6 +359,7 @@ async function executeReconnectProtocol(db, companyId, syncClient, options = {})
     failedOperationsInspected: inspectFailed,
     finalCursor: getLocalCursor(db),
     purgeRebootstrapped,
+    ...(archiveReconcile.reconciled > 0 ? { archivesReconciled: archiveReconcile.reconciled } : {}),
     ...(rebootstrapStats ? { rebootstrap: rebootstrapStats } : {})
   };
 }

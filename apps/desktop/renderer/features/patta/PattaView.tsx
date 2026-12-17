@@ -741,7 +741,7 @@ export const PattaView: React.FC<PattaViewProps> = ({ model }) => {
 
                     {/* Col 3: Narx */}
                     <td className="patta-rate-text">
-                      {opConfig ? `${opConfig.rate} so'm` : "0 so'm"}
+                      {opConfig ? (opConfig.rate == null ? "Noma'lum" : `${opConfig.rate} so'm`) : "0 so'm"}
                     </td>
 
                     {/* Col 4: Worker ID input; keyboard navigation matches the original workflow */}

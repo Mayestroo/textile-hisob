@@ -21,6 +21,7 @@ import { confirmAndArchivePartyHistoryRecord } from './pattaHistoryActions';
 import { formatTicketDateTime, formatUzbekDate } from '../../utils/formatters';
 import { getElectronApi, resolveElectronRuntimeMode } from '../../store/runtimeMode';
 import { useAuthStore } from '../../store/authStore';
+import { useSyncStore } from '../../store/syncStore';
 import { useAllocationReviewCount } from '../review/useAllocationReviewCount';
 import { SYSTEM_SHEETS } from '../../constants/sheetConstants';
 import { replaceEqualDeep } from '../../store/projectionDelta';
@@ -45,6 +46,7 @@ export const PattaHisobView: React.FC = () => {
   const companyId = licenseStatus?.companyId || 'company_main';
   const authUserId = useAuthStore((s) => s.user?.uid || '');
   const authRole = useAuthStore((s) => s.role || '');
+  const lastSyncedAt = useSyncStore((s) => s.lastSyncedAt);
   const reviewCount = useAllocationReviewCount();
   const setActiveSheet = useWorkbookStore((s) => s.setActiveSheet);
 
@@ -54,23 +56,35 @@ export const PattaHisobView: React.FC = () => {
   const confirmAction = useWorkbookStore((s) => s.confirmAction);
   const addNotification = useWorkbookStore((s) => s.addNotification);
 
+  // All-time & archive mode state (declared before filterScope so each mode defaults its own tab)
+  const [isAllTimeMode, setIsAllTimeMode] = useState(false);
+  const [allTimeData, setAllTimeData] = useState<{
+    printedPartyHistory: PrintedPartyRecord[];
+    submittedTickets: SubmittedTicketRecord[];
+  } | null>(null);
+  void allTimeData;
+  const [isLoadingAllTime, setIsLoadingAllTime] = useState(false);
+  const isArchiveMode = !!selectedArchiveData && !isAllTimeMode;
+  const journalMode = isAllTimeMode ? 'all-time' : isArchiveMode ? 'archive' : 'current';
+  const defaultSeries: 'all' | PattaLifecycle = (isAllTimeMode || isArchiveMode) ? 'all' : 'active';
+
   const actorScope = JSON.stringify([licenseStatus?.activationId || '', licenseStatus?.machineId || '', licenseStatus?.role || '', authUserId, authRole]);
-  const filterScope = JSON.stringify([companyId, selectedArchiveFilename || currentPeriod?.id || '', actorScope]);
+  const filterScope = JSON.stringify([companyId, journalMode, selectedArchiveFilename || currentPeriod?.id || '', actorScope]);
   const filterStorageKey = `patta-journal:filters:${filterScope}`;
-  const readJournalFilters = (key: string) => {
+  const readJournalFilters = (key: string, fallbackSeries: 'all' | PattaLifecycle = defaultSeries) => {
     try {
       const raw = window.sessionStorage.getItem(key);
-      if (!raw) return { search: '', status: 'all' as const, series: 'active' as const };
+      if (!raw) return { search: '', status: 'all' as const, series: fallbackSeries };
       const value = JSON.parse(raw);
       return {
         search: typeof value.search === 'string' ? value.search : '',
         status: ['all', 'mismatch', 'complete', 'in_progress'].includes(value.status) ? value.status : 'all',
-        series: ['active', 'closed', 'ended', 'legacy'].includes(value.series) ? value.series : (value.series === 'closed' ? 'closed' : 'active')
-      } as { search: string; status: 'all' | 'mismatch' | 'complete' | 'in_progress'; series: PattaLifecycle };
-    } catch { return { search: '', status: 'all' as const, series: 'active' as const }; }
+        series: ['all', 'active', 'closed', 'ended', 'legacy'].includes(value.series) ? value.series : fallbackSeries
+      } as { search: string; status: 'all' | 'mismatch' | 'complete' | 'in_progress'; series: 'all' | PattaLifecycle };
+    } catch { return { search: '', status: 'all' as const, series: fallbackSeries }; }
   };
-  const [savedJournalFilters, setSavedJournalFilters] = useState(() => ({ scope: filterScope, ...readJournalFilters(filterStorageKey) }));
-  const journalFilters = savedJournalFilters.scope === filterScope ? savedJournalFilters : { scope: filterScope, ...readJournalFilters(filterStorageKey) };
+  const [savedJournalFilters, setSavedJournalFilters] = useState(() => ({ scope: filterScope, ...readJournalFilters(filterStorageKey, defaultSeries) }));
+  const journalFilters = savedJournalFilters.scope === filterScope ? savedJournalFilters : { scope: filterScope, ...readJournalFilters(filterStorageKey, defaultSeries) };
   const searchQuery = journalFilters.search;
   const statusFilter = journalFilters.status;
   const seriesTab = journalFilters.series;
@@ -78,17 +92,17 @@ export const PattaHisobView: React.FC = () => {
     ...journalFilters, ...patch, scope: filterScope
   }));
   useEffect(() => {
-    if (savedJournalFilters.scope !== filterScope) setSavedJournalFilters({ scope: filterScope, ...readJournalFilters(filterStorageKey) });
-  }, [filterScope, filterStorageKey, savedJournalFilters.scope]);
+    if (savedJournalFilters.scope !== filterScope) setSavedJournalFilters({ scope: filterScope, ...readJournalFilters(filterStorageKey, defaultSeries) });
+  }, [filterScope, filterStorageKey, savedJournalFilters.scope, defaultSeries]);
   useEffect(() => {
     if (savedJournalFilters.scope !== filterScope) return;
     try {
       const { search, status, series } = savedJournalFilters;
       const value = { search, status, series };
-      if (search || status !== 'all' || series !== 'active') window.sessionStorage.setItem(filterStorageKey, JSON.stringify(value));
+      if (search || status !== 'all' || series !== defaultSeries) window.sessionStorage.setItem(filterStorageKey, JSON.stringify(value));
       else window.sessionStorage.removeItem(filterStorageKey);
     } catch { /* Session storage fallback */ }
-  }, [filterScope, filterStorageKey, savedJournalFilters]);
+  }, [filterScope, filterStorageKey, savedJournalFilters, defaultSeries]);
 
   // Pagination for large party history
 
@@ -153,18 +167,8 @@ export const PattaHisobView: React.FC = () => {
     fetchArchiveList();
   }, [selectedArchiveFilename, companyId, periods]);
 
-  // All-time mode state & handler
-  const [isAllTimeMode, setIsAllTimeMode] = useState(false);
-  const [allTimeData, setAllTimeData] = useState<{
-    printedPartyHistory: PrintedPartyRecord[];
-    submittedTickets: SubmittedTicketRecord[];
-  } | null>(null);
-  void allTimeData;
-  const [isLoadingAllTime, setIsLoadingAllTime] = useState(false);
-  const isArchiveMode = !!selectedArchiveData && !isAllTimeMode;
   const [journalRead, setJournalRead] = useState<{ scope: string; facts: any; error: string | null; loading: boolean }>({ scope: '', facts: null, error: null, loading: true });
   const journalRequest = useRef(0);
-  const journalMode = isAllTimeMode ? 'all-time' : isArchiveMode ? 'archive' : 'current';
   const journalArchivePeriodId = selectedArchiveData?.period?.id || selectedArchiveFilename || null;
   const journalScope = JSON.stringify([companyId, authUserId, authRole, currentPeriod?.id || null, journalMode, journalArchivePeriodId]);
 
@@ -195,7 +199,7 @@ export const PattaHisobView: React.FC = () => {
       if (!disposed && journalRequest.current === requestId) setJournalRead({ scope: journalScope, facts: null, error: error?.message || 'PATTA_JOURNAL_READ_FAILED', loading: false });
     });
     return () => { disposed = true; };
-  }, [journalScope, livePrintedPartyHistory, liveSubmittedTickets, periods]);
+  }, [journalScope, livePrintedPartyHistory, liveSubmittedTickets, periods, lastSyncedAt]);
 
   const handleSelectAllTime = async () => {
     const runtime = await resolveElectronRuntimeMode(getElectronApi());
@@ -203,6 +207,9 @@ export const PattaHisobView: React.FC = () => {
       addNotification('error', runtime.code || '_RUNTIME_NOT_READY', runtime.error || 'Runtime readiness failed.');
       return;
     }
+    const allTimeScope = JSON.stringify([companyId, 'all-time', currentPeriod?.id || '', actorScope]);
+    try { window.sessionStorage.removeItem(`patta-journal:filters:${allTimeScope}`); } catch { /* noop */ }
+    setSavedJournalFilters((prev) => ({ ...prev, scope: allTimeScope, series: 'all' }));
     setIsAllTimeMode(true);
     loadArchivedPeriod(null);
     setIsLoadingAllTime(true);
@@ -366,7 +373,10 @@ export const PattaHisobView: React.FC = () => {
   const filteredLifecycleItems = useMemo(() => filterLifecycleItems({
     lifecycleItems, printedPartyHistory, ticketById, journalPartyRows, searchQuery: deferredSearchQuery, statusFilter
   }), [lifecycleItems, printedPartyHistory, deferredSearchQuery, statusFilter, ticketById, journalPartyRows]);
-  const selectedCohortItems = useMemo(() => filteredLifecycleItems.filter((item) => item.lifecycle === seriesTab), [filteredLifecycleItems, seriesTab]);
+  const selectedCohortItems = useMemo(
+    () => (seriesTab === 'all' ? filteredLifecycleItems : filteredLifecycleItems.filter((item) => item.lifecycle === seriesTab)),
+    [filteredLifecycleItems, seriesTab]
+  );
   const freeTicketItems = useMemo(() => selectedCohortItems.filter((item) => item.partyId === null && item.ticketId), [selectedCohortItems]);
   const freeTicketStats = useMemo(() => {
     let accepted = 0;
@@ -394,7 +404,11 @@ export const PattaHisobView: React.FC = () => {
 
   // Tab badges: distinct cohorts and pattas for each lifecycle state
   const lifecycleTabBadges = useMemo(() => {
+    const distinctParties = new Set(
+      filteredLifecycleItems.filter((item) => item.partyId).map((item) => `${item.companyId}:${item.partyId}`)
+    );
     const counts = {
+      all: { groups: distinctParties.size, pattas: filteredLifecycleItems.length },
       active: { groups: 0, pattas: 0 },
       closed: { groups: 0, pattas: 0 },
       ended: { groups: 0, pattas: 0 },
@@ -921,6 +935,15 @@ export const PattaHisobView: React.FC = () => {
           <button
             type="button"
             role="tab"
+            aria-selected={seriesTab === 'all'}
+            onClick={() => updateJournalFilters({ series: 'all' })}
+            className={`patta-hisob-tab journal-tab ${seriesTab === 'all' ? 'active selected' : ''}`}
+          >
+            Barchasi · {lifecycleTabBadges.all.groups} guruh · {lifecycleTabBadges.all.pattas} patta
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={seriesTab === 'active'}
             onClick={() => updateJournalFilters({ series: 'active' })}
             className={`patta-hisob-tab journal-tab ${seriesTab === 'active' ? 'active selected' : ''}`}
@@ -1029,6 +1052,8 @@ export const PattaHisobView: React.FC = () => {
             <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
               {isArchiveMode
                 ? 'Ushbu arxivda chop etilgan partiyalar topilmadi'
+                : seriesTab === 'all'
+                ? 'Hozircha partiyalar mavjud emas'
                 : seriesTab === 'closed'
                 ? 'Yakunlangan partiyalar tarixi hozircha bo‘sh'
                 : 'Hozircha faol partiyalar mavjud emas'}
