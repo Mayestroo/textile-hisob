@@ -226,14 +226,21 @@ function createCompanyProfitService({ pool } = {}) {
     const [production, models, modelPrices, partyPrices, expenses] = await Promise.all([
       // Same scope as payroll: confirmed pattas attributed to this period, one ticket per patta.
       pool.query(`
-        SELECT t.model_id, COALESCE(m.name, MAX(p.model_name), t.model_id) AS model_name,
+        WITH scoped_tickets AS (
+          SELECT COALESCE(a.canonical_model_id, t.model_id) AS canonical_model_id,
+                 t.company_id, t.party_record_id, t.party_number, t.qty
+          FROM tickets t
+          LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+          WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND t.period_id = $2
+        )
+        SELECT t.canonical_model_id AS model_id,
+               COALESCE(m.name, MAX(p.model_name), t.canonical_model_id) AS model_name,
                t.party_record_id, MAX(COALESCE(NULLIF(p.physical_party_number, ''), p.party_number, t.party_number)) AS party_number,
                COUNT(*)::int AS patta_count, COALESCE(SUM(t.qty), 0)::TEXT AS qty
-        FROM tickets t
-        LEFT JOIN models m ON m.company_id = t.company_id AND m.id = t.model_id
+        FROM scoped_tickets t
+        LEFT JOIN models m ON m.company_id = t.company_id AND m.id = t.canonical_model_id
         LEFT JOIN parties p ON p.company_id = t.company_id AND p.id = t.party_record_id
-        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND t.period_id = $2
-        GROUP BY t.model_id, m.name, t.party_record_id
+        GROUP BY t.canonical_model_id, m.name, t.party_record_id
       `, [companyId, period.periodId]),
       pool.query('SELECT id, name, operations_json FROM models WHERE company_id = $1', [companyId]),
       pool.query('SELECT model_id, price::TEXT AS price FROM model_order_prices WHERE company_id = $1', [companyId]),

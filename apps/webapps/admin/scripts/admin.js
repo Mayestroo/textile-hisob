@@ -479,7 +479,21 @@
     setText('companyAdvance', coMoney(sum('avans')));
     setText('companyFine', coMoney(sum('jarima')));
     setText('companyStaj', coMoney(sum('staj')));
-    setText('companyWorkerCount', `${number(companyPanel.workers.length)} ta ishchi · ${number(sum('pieces'))} dona ish`);
+    const activeWorkerCount = companyPanel.workers.filter((worker) => !worker?.status || worker.status === 'ACTIVE').length || workers.length;
+    const periodPieces = companyPanel.workSummary?.period
+      ? Number(companyPanel.workSummary.period.qty || 0)
+      : (() => {
+          const uniquePattas = new Map();
+          for (const ticket of companyPanel.tickets || []) {
+            if (!isTicketInSelectedPeriod(ticket)) continue;
+            const pattaKey = ticket.ticketId || `${ticket.partyRecordId || ticket.partyNumber || ''}:${ticket.pattaNumber}`;
+            if (!uniquePattas.has(pattaKey)) uniquePattas.set(pattaKey, Number(ticket.ticketQty ?? ticket.quantity ?? 0));
+          }
+          let qty = 0;
+          for (const pattaQty of uniquePattas.values()) qty += pattaQty;
+          return qty;
+        })();
+    setText('companyWorkerCount', `${number(activeWorkerCount)} ta ishchi · ${number(periodPieces)} dona ish`);
     const warning = payrollWarning(workers, payroll).replace(/^ · /, '');
     const notice = byId('companyAccountingNotice');
     if (notice) { notice.textContent = warning; notice.hidden = !warning; }
@@ -589,18 +603,17 @@
     return !companyPanel.workSummary && Boolean(companyPanel.ticketsLoading);
   }
 
-  function getPartiesTicketMetrics(partiesList, isClosed = false) {
+  function getPartiesTicketMetrics(partiesList) {
     const summary = companyPanel.workSummary;
     if (summary) {
       const byParty = new Map((summary.parties || []).map((row) => [String(row.partyRecordId), row]));
       let totalPatta = 0; let totalWork = 0; let enteredPatta = 0; let enteredWork = 0;
       for (const p of partiesList) {
         totalPatta += Number(p.pattaCount || 0);
-        totalWork += Number(p.ishSoni || 0);
+        totalWork += Number(p.totalIshSoni ?? p.ishSoni ?? 0);
         const row = byParty.get(String(p.partyRecordId));
         if (row) { enteredPatta += Number(row.pattaCount || 0); enteredWork += Number(row.qty || 0); }
       }
-      if (isClosed && enteredPatta === 0 && totalPatta > 0) { enteredPatta = totalPatta; enteredWork = totalWork; }
       return { totalPatta, totalWork, enteredPatta, enteredWork };
     }
     const partyIdSet = new Set();
@@ -611,7 +624,7 @@
       if (p.partyRecordId) partyIdSet.add(String(p.partyRecordId));
       if (p.partyNumber != null) partyNumSet.add(String(p.partyNumber));
       totalPatta += Number(p.pattaCount || 0);
-      totalWork += Number(p.ishSoni || 0);
+      totalWork += Number(p.totalIshSoni ?? p.ishSoni ?? 0);
     }
     const uniquePattas = new Map();
     for (const ticket of companyPanel.tickets) {
@@ -625,10 +638,6 @@
     let enteredPatta = uniquePattas.size;
     let enteredWork = 0;
     for (const qty of uniquePattas.values()) enteredWork += qty;
-    if (isClosed && enteredPatta === 0 && totalPatta > 0) {
-      enteredPatta = totalPatta;
-      enteredWork = totalWork;
-    }
     return { totalPatta, totalWork, enteredPatta, enteredWork };
   }
 
@@ -678,7 +687,7 @@
 
     const progress = coText('div', 'co-progress'); const fill = coText('i');
     const pct = metrics.totalPatta > 0 ? Math.min(100, Math.round((metrics.enteredPatta / metrics.totalPatta) * 100)) : 0;
-    fill.style.width = isClosed ? '100%' : `${pct}%`;
+    fill.style.width = `${pct}%`;
     progress.appendChild(fill); card.appendChild(progress);
     return card;
   }
@@ -702,31 +711,22 @@
     const topMetrics = getPartiesTicketMetrics(list, isClosedFilter);
 
     const entered = (value) => (workFiguresPending() ? '…' : number(value));
-    const periodTotals = companyPanel.workSummary?.period;
-    if (periodTotals) {
-      // Same figures as the desktop journal: every confirmed patta of the selected period.
-      byId('companyPattaDone')?.replaceChildren(
-        coText('span', '', number(periodTotals.pattaCount)), document.createTextNode(' '), coText('small', '', 'ta · davrda'));
-      byId('companyWorkDone')?.replaceChildren(
-        coText('span', '', number(periodTotals.qty)), document.createTextNode(' '), coText('small', '', 'dona · davrda'));
-    } else {
-      byId('companyPattaDone')?.replaceChildren(
-        coText('span', '', entered(topMetrics.enteredPatta)), document.createTextNode(' '),
-        coText('small', '', `/ ${number(topMetrics.totalPatta)}`));
-      byId('companyWorkDone')?.replaceChildren(
-        coText('span', '', entered(topMetrics.enteredWork)), document.createTextNode(' '),
-        coText('small', '', `/ ${number(topMetrics.totalWork)} dona`));
-    }
+    byId('companyPattaDone')?.replaceChildren(
+      coText('span', '', entered(topMetrics.enteredPatta)), document.createTextNode(' '),
+      coText('small', '', `/ ${number(topMetrics.totalPatta)}`));
+    byId('companyWorkDone')?.replaceChildren(
+      coText('span', '', entered(topMetrics.enteredWork)), document.createTextNode(' '),
+      coText('small', '', `/ ${number(topMetrics.totalWork)} dona`));
 
     if (host) {
       const groups = groupPartiesList(list).slice(0, 100);
       if (!groups.length) host.appendChild(coText('p', 'co-empty', isClosedFilter ? 'Yopilgan partiyalar yo‘q.' : 'Faol partiyalar yo‘q.'));
-      for (const group of groups) host.appendChild(createPartyCard(group, getPartiesTicketMetrics(group.parties, isClosedFilter), isClosedFilter));
+      for (const group of groups) host.appendChild(createPartyCard(group, getPartiesTicketMetrics(group.parties), isClosedFilter));
     }
     if (homeHost) {
       const groups = groupPartiesList(active);
       if (!groups.length) homeHost.appendChild(coText('p', 'co-empty', 'Faol partiyalar yo‘q.'));
-      for (const group of groups.slice(0, 3)) homeHost.appendChild(createPartyCard(group, getPartiesTicketMetrics(group.parties, false), false));
+      for (const group of groups.slice(0, 3)) homeHost.appendChild(createPartyCard(group, getPartiesTicketMetrics(group.parties), false));
     }
   }
 
@@ -771,7 +771,7 @@
   function isTicketInSelectedPeriod(ticket) {
     const period = selectedPeriod();
     if (!period) return true;
-    if (ticket.periodId && ticket.periodId === period.periodId) return true;
+    if (ticket.periodId) return ticket.periodId === period.periodId;
     if (ticket.effectiveAt) {
       const ticketDate = String(ticket.effectiveAt).slice(0, 10);
       const start = period.startDate ? String(period.startDate).slice(0, 10) : '';
@@ -780,22 +780,54 @@
       if (end && ticketDate > end) return false;
       return true;
     }
-    return !ticket.periodId;
+    return true;
+  }
+
+  function getPayrollModelEarnings(modelId, modelName) {
+    const workers = companyPanel.payroll || [];
+    if (!workers.some((w) => w && typeof w.models_breakdown === 'object' && w.models_breakdown !== null)) {
+      return null;
+    }
+    let total = 0;
+    const normalizedName = modelName ? String(modelName).trim().toLowerCase() : '';
+    for (const worker of workers) {
+      const breakdown = worker?.models_breakdown;
+      if (!breakdown) continue;
+      if (modelId && breakdown[modelId]) {
+        total += Number(breakdown[modelId].earnings || 0);
+        continue;
+      }
+      if (normalizedName) {
+        for (const item of Object.values(breakdown)) {
+          if (item?.name && String(item.name).trim().toLowerCase() === normalizedName) {
+            total += Number(item.earnings || 0);
+          }
+        }
+      }
+    }
+    return total;
   }
 
   function getModelMonthStats(model) {
     if (!model) return { piecesSewn: 0, enteredPattasCount: 0, totalAmount: 0, modelPrice: 0, tavofut: 0 };
     const modelId = model.modelId;
     const modelName = model.name;
+    const operations = Array.isArray(model.operations) ? model.operations : [];
+    const modelPrice = operations.reduce((sum, op) => sum + (Number(op?.rate) || 0), 0);
+    const payrollEarnings = getPayrollModelEarnings(modelId, modelName);
+    const isClosedPeriod = Boolean(selectedPeriod()?.isClosed);
     const summaryRow = companyPanel.workSummary?.models?.find((row) => row.modelId === modelId);
     if (companyPanel.workSummary) {
-      const operations = Array.isArray(model.operations) ? model.operations : [];
-      const modelPrice = operations.reduce((sum, op) => sum + (Number(op?.rate) || 0), 0);
       const piecesSewn = Number(summaryRow?.qty || 0);
-      let totalAmount = 0;
-      for (const op of summaryRow?.operations || []) {
-        const currentRate = Number(operations.find((o) => o.name === op.name)?.rate || 0);
-        totalAmount += Number(op.amount || 0) + Number(op.unpricedQty || 0) * currentRate;
+      let totalAmount = payrollEarnings != null ? payrollEarnings : 0;
+      if (payrollEarnings == null) {
+        for (const op of summaryRow?.operations || []) {
+          const currentOp = operations.find((o) => o.name === op.name);
+          const currentRate = currentOp?.rate != null ? Number(currentOp.rate) : null;
+          totalAmount += !isClosedPeriod && currentRate != null
+            ? Number(op.qty || 0) * currentRate
+            : Number(op.amount || 0) + Number(op.unpricedQty || 0) * Number(currentRate || 0);
+        }
       }
       return { piecesSewn, enteredPattasCount: Number(summaryRow?.pattaCount || 0), totalAmount, modelPrice, tavofut: (modelPrice * piecesSewn) - totalAmount };
     }
@@ -808,15 +840,15 @@
     }
     let piecesSewn = 0;
     for (const qty of uniquePattas.values()) piecesSewn += qty;
-    const operations = Array.isArray(model.operations) ? model.operations : [];
-    const modelPrice = operations.reduce((sum, op) => sum + (Number(op?.rate) || 0), 0);
-    let totalAmount = 0;
-    for (const entry of ticketsForModel) {
-      const opRate = operations.find((o) => o.name === entry.operation)?.rate;
-      const rate = !selectedPeriod()?.isClosed && opRate != null
-        ? Number(opRate)
-        : (entry.rate != null ? Number(entry.rate) : Number(opRate || 0));
-      totalAmount += Number(entry.quantity || 0) * rate;
+    let totalAmount = payrollEarnings != null ? payrollEarnings : 0;
+    if (payrollEarnings == null) {
+      for (const entry of ticketsForModel) {
+        const opRate = operations.find((o) => o.name === entry.operation)?.rate;
+        const rate = !isClosedPeriod && opRate != null
+          ? Number(opRate)
+          : (entry.rate != null ? Number(entry.rate) : Number(opRate || 0));
+        totalAmount += Number(entry.quantity || 0) * rate;
+      }
     }
     return { piecesSewn, enteredPattasCount: uniquePattas.size, totalAmount, modelPrice, tavofut: (modelPrice * piecesSewn) - totalAmount };
   }

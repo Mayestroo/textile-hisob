@@ -209,4 +209,22 @@ describe('profit routes', () => {
     const foreign = await app!.inject({ method: 'PUT', url: '/api/admin/webapp/companies/other_company/models/m1/order-price', headers, payload: { price: 1 } });
     expect(foreign.statusCode).toBe(403);
   });
+
+  it('resolves model_id_aliases in profitSummary production query', async () => {
+    const pool = fakePool([
+      [/FROM periods/, () => [{ id: 'period-dec', name: 'Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }]],
+      [/FROM workers WHERE/, () => [{ worker_id: 1, worker_name: 'A', staj: 0 }]],
+      [/FROM ticket_entries e/, () => [{ worker_id: 1, model_id: 'canon-m1', model_name: 'Canon', op_name: 'Sew', qty: '10', rate: '100', period_id: 'period-dec' }]],
+      [/operations_json AS operations/, () => [{ id: 'canon-m1', operations: [{ name: 'Sew', rate: 100 }] }]],
+      [/WITH scoped_tickets AS/, () => [{ model_id: 'canon-m1', model_name: 'Canon', party_record_id: 'p1', party_number: '1', patta_count: 1, qty: '10' }]],
+      [/SELECT id, name, operations_json FROM models/, () => [{ id: 'canon-m1', name: 'Canon', operations_json: [{ name: 'Sew', rate: 100 }] }]],
+      [/FROM model_order_prices/, () => [{ model_id: 'canon-m1', price: '250' }]]
+    ]);
+    const service = createCompanyProfitService({ pool });
+    const res = await service.profitSummary({ companyId: COMPANY_ID, periodId: 'period-dec' });
+    const prodCall = pool.calls.find((c) => /WITH scoped_tickets AS/.test(c.sql));
+    expect(prodCall?.sql).toContain('LEFT JOIN model_id_aliases a');
+    expect(res.profit.totals.piecework).toBe(1000);
+    expect(res.profit.totals.revenue).toBe(2500);
+  });
 });

@@ -90,7 +90,7 @@ function createAdminDashboardService(options = {}) {
         (SELECT COUNT(*) FROM companies)::TEXT AS company_count,
         (SELECT COUNT(*) FROM workers WHERE status = 'ACTIVE' AND ($1::VARCHAR IS NULL OR company_id = $1))::TEXT AS worker_count,
         (SELECT COUNT(*) FROM models WHERE status = 'ACTIVE' AND ($1::VARCHAR IS NULL OR company_id = $1))::TEXT AS model_count,
-        (SELECT COUNT(*) FROM parties WHERE status != 'CLOSED' AND ($1::VARCHAR IS NULL OR company_id = $1))::TEXT AS party_count,
+        (SELECT COUNT(*) FROM parties WHERE status != 'CLOSED' AND COALESCE(is_archived, FALSE) = FALSE AND ($1::VARCHAR IS NULL OR company_id = $1))::TEXT AS party_count,
         (SELECT COUNT(*) FROM server_devices WHERE is_revoked = FALSE AND ($1::VARCHAR IS NULL OR company_id = $1))::TEXT AS device_count,
         (SELECT COUNT(*) FROM activation_requests WHERE status = 'PENDING'
           AND ($1::VARCHAR IS NULL OR company_id = $1 OR company_id IS NULL))::TEXT AS pending_activation_count,
@@ -132,7 +132,7 @@ function createAdminDashboardService(options = {}) {
              (SELECT server_revision FROM company_batch_settings scope WHERE scope.company_id = ids.company_id) AS server_revision,
              (SELECT COUNT(*) FROM workers w WHERE w.company_id = ids.company_id AND w.status = 'ACTIVE')::TEXT AS worker_count,
              (SELECT COUNT(*) FROM models m WHERE m.company_id = ids.company_id AND m.status = 'ACTIVE')::TEXT AS model_count,
-             (SELECT COUNT(*) FROM parties p WHERE p.company_id = ids.company_id AND p.status != 'CLOSED')::TEXT AS party_count
+             (SELECT COUNT(*) FROM parties p WHERE p.company_id = ids.company_id AND p.status != 'CLOSED' AND COALESCE(p.is_archived, FALSE) = FALSE)::TEXT AS party_count
       FROM company_ids ids
       LEFT JOIN activation_companies activation ON activation.company_id = ids.company_id
       ORDER BY COALESCE(activation.company_name, ids.company_id), ids.company_id
@@ -267,6 +267,10 @@ function createAdminDashboardService(options = {}) {
       FROM models m
       LEFT JOIN company_batch_settings s ON s.company_id = m.company_id
       WHERE ($1::VARCHAR IS NULL OR m.company_id = $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM model_id_aliases a
+          WHERE a.company_id = m.company_id AND a.legacy_model_id = m.id
+        )
         AND ($2::TEXT = '' OR m.name ILIKE $2 OR m.id ILIKE $2)
       ORDER BY m.company_id, m.name, m.id LIMIT $3 OFFSET $4
     `, [companyId, search ? `%${search}%` : '', limit, offset]);
@@ -287,19 +291,31 @@ function createAdminDashboardService(options = {}) {
     const limit = safeLimit(filters.limit, 100, COLLECTION_PAGE_MAX);
     const offset = safeOffset(filters.offset);
     const result = await pool.query(`
-      SELECT p.id, p.company_id, p.party_number, p.model_id, COALESCE(p.model_name, m.name) AS model_name,
-             p.status, p.patta_count, p.ish_soni, p.created_at, p.updated_at, p.closed_at, p.server_revision
-      FROM parties p LEFT JOIN models m ON m.company_id = p.company_id AND m.id = p.model_id
-      WHERE ($1::VARCHAR IS NULL OR p.company_id = $1) AND ($2::VARCHAR = '' OR p.status = $2)
+      SELECT p.id, p.company_id, p.party_number,
+             COALESCE(a.canonical_model_id, p.model_id) AS model_id,
+             COALESCE(p.model_name, m.name) AS model_name,
+             p.status, p.patta_count, p.ish_soni, p.total_ish_soni,
+             p.is_closed, p.ended_at, p.created_at, p.updated_at, p.closed_at, p.server_revision
+      FROM parties p
+      LEFT JOIN model_id_aliases a ON a.company_id = p.company_id AND a.legacy_model_id = p.model_id
+      LEFT JOIN models m ON m.company_id = p.company_id AND m.id = COALESCE(a.canonical_model_id, p.model_id)
+      WHERE ($1::VARCHAR IS NULL OR p.company_id = $1)
+        AND COALESCE(p.is_archived, FALSE) = FALSE
+        AND ($2::VARCHAR = '' OR p.status = $2)
       ORDER BY p.company_id, p.created_at DESC, p.id LIMIT $3 OFFSET $4
     `, [companyId, status, limit, offset]);
-    return { parties: result.rows.map((row) => ({
-      partyRecordId: row.id, partyNumber: row.party_number, companyId: row.company_id,
-      modelId: row.model_id, modelName: row.model_name, status: row.status,
-      pattaCount: parseCount(row.patta_count), ishSoni: normalizeNumeric(row.ish_soni),
-      createdAt: row.created_at, updatedAt: row.updated_at, closedAt: row.closed_at,
-      serverRevision: Number(row.server_revision || 0)
-    })), limit, offset };
+    return { parties: result.rows.map((row) => {
+      const ishSoni = normalizeNumeric(row.ish_soni);
+      const totalIshSoni = row.total_ish_soni == null ? ishSoni : normalizeNumeric(row.total_ish_soni);
+      return {
+        partyRecordId: row.id, partyNumber: row.party_number, companyId: row.company_id,
+        modelId: row.model_id, modelName: row.model_name, status: row.status,
+        pattaCount: parseCount(row.patta_count), ishSoni, totalIshSoni,
+        isClosed: Boolean(row.is_closed), endedAt: row.ended_at || null,
+        createdAt: row.created_at, updatedAt: row.updated_at, closedAt: row.closed_at,
+        serverRevision: Number(row.server_revision || 0)
+      };
+    }), limit, offset };
   }
 
   // Totals computed in SQL over every confirmed ticket, so the WebApp never has to
@@ -334,19 +350,29 @@ function createAdminDashboardService(options = {}) {
         GROUP BY party_record_id
       `, [companyId]),
       pool.query(`
+        WITH scoped_tickets AS (
+          SELECT COALESCE(a.canonical_model_id, t.model_id) AS model_id, t.qty
+          FROM tickets t
+          LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+          WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+        )
         SELECT t.model_id, COUNT(*)::int AS patta_count, COALESCE(SUM(t.qty), 0)::numeric AS qty
-        FROM tickets t
-        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+        FROM scoped_tickets t
         GROUP BY t.model_id
       `, [companyId, periodId]),
       pool.query(`
+        WITH scoped_tickets AS (
+          SELECT t.company_id, t.id, COALESCE(a.canonical_model_id, t.model_id) AS model_id
+          FROM tickets t
+          LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+          WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
+        )
         SELECT t.model_id, e.op_name,
                COALESCE(SUM(e.qty), 0)::numeric AS qty,
                COALESCE(SUM(e.qty * e.rate_snapshot) FILTER (WHERE COALESCE(e.rate_snapshot, 0) <> 0), 0)::numeric AS amount,
                COALESCE(SUM(e.qty) FILTER (WHERE COALESCE(e.rate_snapshot, 0) = 0), 0)::numeric AS unpriced_qty
-        FROM tickets t
+        FROM scoped_tickets t
         JOIN ticket_entries e ON e.company_id = t.company_id AND e.ticket_id = t.id
-        WHERE t.company_id = $1 AND t.status = 'CONFIRMED' AND ${inPeriod}
         GROUP BY t.model_id, e.op_name
       `, [companyId, periodId])
     ]);
@@ -384,13 +410,15 @@ function createAdminDashboardService(options = {}) {
       throw activationError('INVALID_PERIOD_ID', 400);
     }
     const result = await pool.query(`
-      SELECT t.id, t.company_id, t.model_id, m.name AS model_name, t.party_record_id,
+      SELECT t.id, t.company_id, COALESCE(a.canonical_model_id, t.model_id) AS model_id,
+             COALESCE(m.name, COALESCE(a.canonical_model_id, t.model_id)) AS model_name, t.party_record_id,
              t.party_number, t.patta_number, t.qty, t.status, t.submitted_at,
              t.period_id,
              e.worker_id, COALESCE(e.worker_name_snapshot, w.name) AS worker_name,
              e.op_name, e.qty AS entry_qty, e.rate_snapshot
       FROM tickets t
-      JOIN models m ON m.company_id = t.company_id AND m.id = t.model_id
+      LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+      LEFT JOIN models m ON m.company_id = t.company_id AND m.id = COALESCE(a.canonical_model_id, t.model_id)
       LEFT JOIN ticket_entries e ON e.company_id = t.company_id AND e.ticket_id = t.id
       LEFT JOIN workers w ON w.company_id = e.company_id AND w.id = e.worker_id
       WHERE ($1::VARCHAR IS NULL OR t.company_id = $1)
@@ -431,19 +459,21 @@ function createAdminDashboardService(options = {}) {
         SELECT 
           p.company_id,
           COALESCE(c.company_name, p.company_id) AS company_name,
-          p.model_id,
-          COALESCE(m.name, p.model_name, p.model_id, 'Noma''lum') AS model_name,
+          COALESCE(a.canonical_model_id, p.model_id) AS model_id,
+          COALESCE(m.name, p.model_name, COALESCE(a.canonical_model_id, p.model_id), 'Noma''lum') AS model_name,
           COALESCE(SUM(p.patta_count), 0)::int AS ticket_count,
           COUNT(DISTINCT COALESCE(NULLIF(p.physical_party_number, ''), p.party_number))::int AS party_count,
           COALESCE(SUM(COALESCE(p.total_ish_soni, p.ish_soni)), 0)::numeric AS qty
         FROM parties p
         LEFT JOIN activation_companies c ON c.company_id = p.company_id
-        LEFT JOIN models m ON m.company_id = p.company_id AND m.id = p.model_id
+        LEFT JOIN model_id_aliases a ON a.company_id = p.company_id AND a.legacy_model_id = p.model_id
+        LEFT JOIN models m ON m.company_id = p.company_id AND m.id = COALESCE(a.canonical_model_id, p.model_id)
         WHERE ($1::VARCHAR IS NULL OR p.company_id = $1)
+          AND COALESCE(p.is_archived, FALSE) = FALSE
           AND (COALESCE(p.printed_at, p.created_at) AT TIME ZONE 'Asia/Tashkent') >= ${windowStart}
           AND (COALESCE(p.printed_at, p.created_at) AT TIME ZONE 'Asia/Tashkent') <  ${windowEnd}
-        GROUP BY p.company_id, c.company_name, p.model_id,
-          COALESCE(m.name, p.model_name, p.model_id, 'Noma''lum')
+        GROUP BY p.company_id, c.company_name, COALESCE(a.canonical_model_id, p.model_id),
+          COALESCE(m.name, p.model_name, COALESCE(a.canonical_model_id, p.model_id), 'Noma''lum')
         ORDER BY p.company_id, qty DESC, model_name ASC
       `, [companyId, targetDate]),
       pool.query(`
@@ -452,8 +482,8 @@ function createAdminDashboardService(options = {}) {
         SELECT
           t.company_id,
           COALESCE(c.company_name, t.company_id) AS company_name,
-          t.model_id,
-          COALESCE(m.name, t.model_id, 'Noma''lum') AS model_name,
+          COALESCE(a.canonical_model_id, t.model_id) AS model_id,
+          COALESCE(m.name, COALESCE(a.canonical_model_id, t.model_id), 'Noma''lum') AS model_name,
           COALESCE(SUM(entries.entry_count), 0)::int AS entry_count,
           COALESCE(SUM(t.qty), 0)::numeric AS qty
         FROM tickets t
@@ -464,12 +494,13 @@ function createAdminDashboardService(options = {}) {
           WHERE e.company_id = t.company_id AND e.ticket_id = t.id
         ) entries
         LEFT JOIN activation_companies c ON c.company_id = t.company_id
-        LEFT JOIN models m ON m.company_id = t.company_id AND m.id = t.model_id
+        LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+        LEFT JOIN models m ON m.company_id = t.company_id AND m.id = COALESCE(a.canonical_model_id, t.model_id)
         WHERE ($1::VARCHAR IS NULL OR t.company_id = $1)
           AND t.status = 'CONFIRMED'
           AND (t.submitted_at AT TIME ZONE 'Asia/Tashkent') >= ${windowStart}
           AND (t.submitted_at AT TIME ZONE 'Asia/Tashkent') <  ${windowEnd}
-        GROUP BY t.company_id, c.company_name, t.model_id, m.name
+        GROUP BY t.company_id, c.company_name, COALESCE(a.canonical_model_id, t.model_id), m.name
         ORDER BY t.company_id, qty DESC, model_name ASC
       `, [companyId, targetDate]),
       pool.query(`
