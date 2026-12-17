@@ -78,4 +78,46 @@ describe('VPS-authoritative persistence', () => {
     expect(set).not.toHaveBeenCalledWith(expect.objectContaining({ models: expect.anything() }));
     expect(state().addNotification).toHaveBeenCalledWith('error', '_PROJECTION_READ_FAILED', expect.any(String));
   });
+
+  it('preserves payrollValuation when initStore reloads SQLite projection after background SyncReconnect', async () => {
+    const valuation = {
+      companyId: 'company-a',
+      period: { periodId: 'period-1', periodName: 'Sentyabr', isClosed: false },
+      workers: [],
+      accountingStatus: 'COMPLETE',
+      accountingReasons: [],
+      syncStatus: 'CURRENT',
+      tariffs: [{ id: 'model-1', operations: [{ name: 'Chok', rate: 1500 }] }]
+    };
+    const SyncBootstrap = vi.fn().mockResolvedValue({ success: true, result: { status: 'APPLIED' } });
+    const SyncReconnect = vi.fn().mockResolvedValue({ success: true, result: { status: 'SYNCED' } });
+    const dbRead = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        companyId: 'company-a',
+        workers: [],
+        models: [{ id: 'model-1', name: 'Model 1', operations: [{ id: 'op-1', name: 'Chok', rate: 1500 }], pattaOpsOrder: ['Chok'] }],
+        submittedTickets: [],
+        printedPartyHistory: [],
+        periods: [{ id: 'period-1', name: 'Sentyabr', startDate: '2026-09-01', isClosed: false }],
+        currentPeriod: { id: 'period-1', name: 'Sentyabr', startDate: '2026-09-01', isClosed: false },
+        payrollValuation: valuation
+      }
+    });
+    vi.stubGlobal('window', {
+      electronAPI: {
+        getRuntimeMode: vi.fn().mockResolvedValue({ success: true, mode: 'sync' }),
+        SyncBootstrap,
+        SyncReconnect,
+        dbRead
+      }
+    });
+    const { slice, state } = makeSlice();
+
+    await slice.initStore();
+
+    await vi.waitFor(() => expect(state().isServerConnected).toBe(true));
+    expect(SyncReconnect).toHaveBeenCalledWith('company-a');
+    expect(state().payrollValuation).toEqual(valuation);
+  });
 });

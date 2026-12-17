@@ -54,6 +54,13 @@ function assertText(value, field, maxLength = 4096) {
   return value.trim();
 }
 
+function assertOptionalText(value, field, maxLength = 4096) {
+  if (value === undefined || value === null) return '';
+  const str = String(value);
+  if (str.trim() === '') return '';
+  return assertText(str, field, maxLength);
+}
+
 function assertEntityKey(value, field) {
   const key = assertText(value, field, 128);
   if (/[\u0001-\u001f\u007f]/.test(key)) {
@@ -142,9 +149,9 @@ function normalizeModelPayload(command, companyId, operationId, commandId) {
     name: assertText(input.name, 'name', 160),
     hisobSheetName: input.hisobSheetName === undefined ? undefined : assertText(input.hisobSheetName, 'hisobSheetName', 160),
     title: input.title === undefined ? undefined : assertText(input.title, 'title', 256),
-    party: input.party === undefined || input.party === null ? '' : String(input.party).trim(),
-    color: input.color === undefined || input.color === null ? '' : assertText(String(input.color), 'color', 128),
-    size: input.size === undefined || input.size === null ? '' : assertText(String(input.size), 'size', 128),
+    party: assertOptionalText(input.party, 'party', 160),
+    color: assertOptionalText(input.color, 'color', 128),
+    size: assertOptionalText(input.size, 'size', 128),
     operations,
     pattaOpsOrder: pattaOpsOrder.map((name) => assertText(name, 'pattaOpsOrder item', 256))
   };
