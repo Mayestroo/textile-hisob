@@ -1017,12 +1017,30 @@ if (isSyncEnabled) {
       return { ...response, transient: Boolean(err?.isTransient) };
     }
   });
+
+  // Accessories ("Aksesuarlar") live only on the server so Desktop and Telegram Bot stay in sync.
+  ipcMain.handle('accessories-request', async (_event, args) => {
+    try {
+      const ready = assertRuntimeReady(args?.companyId);
+      const method = args?.method === 'POST' ? 'POST' : 'GET';
+      const result = await createSyncClient(ready.companyId).accessoriesRequest(method, args?.path, args?.body);
+      return { success: true, data: result };
+    } catch (err) {
+      const response = ErrorResponse(err, 'ACCESSORIES_REQUEST_FAILED');
+      return { ...response, transient: Boolean(err?.isTransient) };
+    }
+  });
 } else {
   ipcMain.handle('warehouse-scanner-url', () => ({ success: false, code: 'WAREHOUSE_REQUIRES_SERVER', error: 'Server rejimi kerak' }));
   ipcMain.handle('warehouse-request', () => ({
     success: false,
     code: 'WAREHOUSE_REQUIRES_SERVER',
     error: 'Ombor faqat server bilan ishlaydigan rejimda ochiladi'
+  }));
+  ipcMain.handle('accessories-request', () => ({
+    success: false,
+    code: 'ACCESSORIES_REQUIRES_SERVER',
+    error: 'Aksesuarlar faqat server bilan ishlaydigan rejimda ochiladi'
   }));
   ipcMain.handle('payout-request', () => ({
     success: false,

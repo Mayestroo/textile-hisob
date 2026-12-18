@@ -36,6 +36,13 @@ function isWarehousePath(path) {
     && /^\/api\/warehouse\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
 }
 
+// An accessories API path with an optional simple query string; no host, no "..".
+function isAccessoriesPath(path) {
+  return typeof path === 'string'
+    && path.length <= 512
+    && /^\/api\/accessories\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
+}
+
 // A salary payout API path with an optional simple query string; no host, no "..".
 function isPayoutPath(path) {
   return typeof path === 'string'
@@ -428,6 +435,28 @@ class SyncClient {
     return data;
   }
 
+  /**
+   * Accessories ("Aksesuarlar") call. Only /api/accessories/* paths are allowed.
+   */
+  async accessoriesRequest(method, path, body) {
+    if (!['GET', 'POST'].includes(method) || !isAccessoriesPath(path)) {
+      throw new SyncError('Invalid accessories request', 'INVALID_ACCESSORIES_REQUEST', 0);
+    }
+    const res = await this.fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      const error = new SyncError(data.error?.message || 'Accessories request failed',
+        data.error?.code || `HTTP_${res.status}`, res.status, data.error?.details || null);
+      if (res.status >= 500) error.isTransient = true;
+      throw error;
+    }
+    return data;
+  }
+
   async payoutRequest(method, path, body) {
     if (!['GET', 'POST'].includes(method) || !isPayoutPath(path)) {
       throw new SyncError('Invalid payout request', 'INVALID_PAYOUT_REQUEST', 0);
@@ -581,6 +610,7 @@ class SyncClient {
 
 module.exports = {
   isWarehousePath,
+  isAccessoriesPath,
   isPayoutPath,
   SyncClient,
   SyncError,

@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   printLabel: (options) => ipcRenderer.invoke('print-label', options),
   WarehouseRequest: (args) => ipcRenderer.invoke('warehouse-request', args),
   WarehouseScannerUrl: () => ipcRenderer.invoke('warehouse-scanner-url'),
+  AccessoriesRequest: (args) => ipcRenderer.invoke('accessories-request', args),
   onSerialPortList: (callback) => {
     const handler = (_event, ports) => callback(ports);
     ipcRenderer.on('serial-port-list', handler);

@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutGrid,
   MoreVertical,
+  Package,
   Plus,
   Printer,
   Ruler,
@@ -545,6 +546,18 @@ export const SheetTabs: React.FC = () => {
             >
               <Warehouse size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
               <span className="excel-sidebar-nav-label">Ombor</span>
+            </button>
+
+            {/* 3d. Aksesuarlar — kirim, chiqim, qoldiq va statistika */}
+            <button
+              type="button"
+              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.AKSESUARLAR ? 'active' : ''}`}
+              onClick={() => handleSheetClick(SYSTEM_SHEETS.AKSESUARLAR)}
+              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.AKSESUARLAR)}
+              title="Aksesuarlar kirim-chiqimi, qoldiq, statistika va Telegram dostup"
+            >
+              <Package size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+              <span className="excel-sidebar-nav-label">Aksesuarlar</span>
             </button>
 
             {/* 4. Konveyer */}
