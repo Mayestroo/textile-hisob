@@ -448,25 +448,35 @@
             <button type="button" data-acc-kind="OUT" role="tab">− Ishlatildi</button>
             <button type="button" data-acc-kind="ADJUST" role="tab">Tuzatish</button>
           </div>
-          <div class="co-card co-adjust-form">
-            <label class="co-field-label" for="accMoveItemSelect">Aksesuar</label>
-            <select id="accMoveItemSelect" class="co-text-input"></select>
-            <p id="accMoveStockHint" class="co-muted acc-stock-hint">—</p>
-
-            <label id="accMoveQtyLabel" class="co-field-label" for="accMoveQtyInput">Miqdor</label>
-            <div class="co-amount-box">
-              <input id="accMoveQtyInput" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
-              <span id="accMoveUnitSuffix">dona</span>
+          <div class="co-card acc-form-card">
+            <div class="acc-field">
+              <label class="co-field-label" for="accMoveItemSelect">Aksesuar</label>
+              <select id="accMoveItemSelect" class="co-text-input"></select>
+              <p id="accMoveStockHint" class="co-muted acc-stock-hint">—</p>
             </div>
 
-            <label class="co-field-label" for="accMoveDateInput">Sana</label>
-            <input id="accMoveDateInput" class="co-text-input" type="date" />
+            <div class="acc-field">
+              <label id="accMoveQtyLabel" class="co-field-label" for="accMoveQtyInput">Miqdor</label>
+              <div class="co-amount-box">
+                <input id="accMoveQtyInput" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
+                <span id="accMoveUnitSuffix">dona</span>
+              </div>
+            </div>
 
-            <label class="co-field-label" for="accMoveModelSelect">Model (ixtiyoriy)</label>
-            <select id="accMoveModelSelect" class="co-text-input"></select>
+            <div class="acc-field">
+              <label class="co-field-label" for="accMoveDateInput">Sana</label>
+              <input id="accMoveDateInput" class="co-text-input" type="date" />
+            </div>
 
-            <label id="accMoveNoteLabel" class="co-field-label" for="accMoveNoteInput">Izoh (ixtiyoriy)</label>
-            <input id="accMoveNoteInput" class="co-text-input" type="text" maxlength="500" placeholder="Masalan: 2-konveyer yoki yetkazib beruvchi" autocomplete="off" />
+            <div class="acc-field">
+              <label class="co-field-label" for="accMoveModelSelect">Model (ixtiyoriy)</label>
+              <select id="accMoveModelSelect" class="co-text-input"></select>
+            </div>
+
+            <div class="acc-field">
+              <label id="accMoveNoteLabel" class="co-field-label" for="accMoveNoteInput">Izoh (ixtiyoriy)</label>
+              <input id="accMoveNoteInput" class="co-text-input" type="text" maxlength="500" placeholder="Masalan: 2-konveyer yoki yetkazib beruvchi" autocomplete="off" />
+            </div>
           </div>
           <div class="co-sticky-actions">
             <button id="accMoveSubmit" class="co-primary-button" type="button">Saqlash</button>
@@ -503,11 +513,15 @@
           <div class="co-notice co-notice-info">
             Bu yerga biriktirilgan Telegram ID egalari bot va WebApp’da faqat Aksesuarlar bo‘limini ko‘radi.
           </div>
-          <div class="co-card co-adjust-form">
-            <label class="co-field-label" for="accAccessTelegramInput">Telegram ID</label>
-            <input id="accAccessTelegramInput" class="co-text-input" type="text" inputmode="numeric" placeholder="Masalan: 123456789" autocomplete="off" />
-            <label class="co-field-label" for="accAccessLabelInput">Ismi / Izoh (ixtiyoriy)</label>
-            <input id="accAccessLabelInput" class="co-text-input" type="text" maxlength="120" placeholder="Masalan: Ali (Omborchi)" autocomplete="off" />
+          <div class="co-card acc-form-card">
+            <div class="acc-field">
+              <label class="co-field-label" for="accAccessTelegramInput">Telegram ID</label>
+              <input id="accAccessTelegramInput" class="co-text-input" type="text" inputmode="numeric" placeholder="Masalan: 123456789" autocomplete="off" />
+            </div>
+            <div class="acc-field">
+              <label class="co-field-label" for="accAccessLabelInput">Ismi / Izoh (ixtiyoriy)</label>
+              <input id="accAccessLabelInput" class="co-text-input" type="text" maxlength="120" placeholder="Masalan: Ali (Omborchi)" autocomplete="off" />
+            </div>
             <button id="accAccessAddBtn" class="co-primary-button acc-mt" type="button">Dostup berish</button>
           </div>
           <p class="co-section-caption">BIRIKTIRILGANLAR</p>
@@ -625,27 +639,39 @@
           </div>
           <button id="accItemSheetClose" class="co-icon-btn" type="button" aria-label="Yopish"><svg class="co-i"><use href="#i-close"/></svg></button>
         </div>
-        <label class="co-field-label" for="accItemNameInput">Nomi *</label>
-        <input id="accItemNameInput" class="co-text-input" type="text" maxlength="120" placeholder="Masalan: Tugma 18mm" autocomplete="off" />
-        <label class="co-field-label" for="accItemCategoryInput">Kategoriya (turi)</label>
-        <input id="accItemCategoryInput" class="co-text-input" type="text" maxlength="64" placeholder="Tugma, Ip, Etiketka…" autocomplete="off" />
-        <label class="co-field-label" for="accItemUnitInput">O‘lchov birligi</label>
-        <select id="accItemUnitInput" class="co-text-input">
-          <option value="dona">dona</option>
-          <option value="metr">metr</option>
-          <option value="kg">kg</option>
-          <option value="rulon">rulon</option>
-          <option value="quti">quti</option>
-          <option value="pachka">pachka</option>
-          <option value="juft">juft</option>
-        </select>
-        <label class="co-field-label" for="accItemColorInput">Rang</label>
-        <input id="accItemColorInput" class="co-text-input" type="text" maxlength="64" placeholder="Qora, Oq…" autocomplete="off" />
-        <label class="co-field-label" for="accItemMinInput">Minimal qoldiq</label>
-        <input id="accItemMinInput" class="co-text-input" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
-        <div id="accItemInitialWrap">
-          <label class="co-field-label" for="accItemInitialInput">Boshlang‘ich qoldiq</label>
-          <input id="accItemInitialInput" class="co-text-input" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
+        <div class="acc-sheet-fields">
+          <div class="acc-field">
+            <label class="co-field-label" for="accItemNameInput">Nomi *</label>
+            <input id="accItemNameInput" class="co-text-input" type="text" maxlength="120" placeholder="Masalan: Tugma 18mm" autocomplete="off" />
+          </div>
+          <div class="acc-field">
+            <label class="co-field-label" for="accItemCategoryInput">Kategoriya (turi)</label>
+            <input id="accItemCategoryInput" class="co-text-input" type="text" maxlength="64" placeholder="Tugma, Ip, Etiketka…" autocomplete="off" />
+          </div>
+          <div class="acc-field">
+            <label class="co-field-label" for="accItemUnitInput">O‘lchov birligi</label>
+            <select id="accItemUnitInput" class="co-text-input">
+              <option value="dona">dona</option>
+              <option value="metr">metr</option>
+              <option value="kg">kg</option>
+              <option value="rulon">rulon</option>
+              <option value="quti">quti</option>
+              <option value="pachka">pachka</option>
+              <option value="juft">juft</option>
+            </select>
+          </div>
+          <div class="acc-field">
+            <label class="co-field-label" for="accItemColorInput">Rang</label>
+            <input id="accItemColorInput" class="co-text-input" type="text" maxlength="64" placeholder="Qora, Oq…" autocomplete="off" />
+          </div>
+          <div class="acc-field">
+            <label class="co-field-label" for="accItemMinInput">Minimal qoldiq</label>
+            <input id="accItemMinInput" class="co-text-input" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
+          </div>
+          <div id="accItemInitialWrap" class="acc-field">
+            <label class="co-field-label" for="accItemInitialInput">Boshlang‘ich qoldiq</label>
+            <input id="accItemInitialInput" class="co-text-input" type="text" inputmode="decimal" placeholder="0" autocomplete="off" />
+          </div>
         </div>
         <button id="accItemSaveBtn" class="co-primary-button acc-mt" type="button">Saqlash</button>
       </div>
