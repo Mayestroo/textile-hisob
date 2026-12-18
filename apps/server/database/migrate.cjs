@@ -40,7 +40,8 @@ const MIGRATIONS = Object.freeze([
   'deploy_party_patta_numbers_migration.sql',
   'deploy_company_profit_migration.sql',
   'deploy_payroll_payouts_migration.sql',
-  'deploy_warehouse_cutting_migration.sql'
+  'deploy_warehouse_cutting_migration.sql',
+  'deploy_accessories_migration.sql'
 ]);
 
 const EXPECTED_MIGRATIONS = Object.freeze(Object.fromEntries(MIGRATIONS.map((name, index) => [index + 1, name])));

@@ -14,6 +14,7 @@ const ModellarJamiView = React.lazy(() => import('./features/models/ModellarJami
 const AmallarJurnaliView = React.lazy(() => import('./features/journal/AmallarJurnaliView').then(m => ({ default: m.AmallarJurnaliView })));
 const AllocationReviewView = React.lazy(() => import('./features/review/AllocationReviewView').then(m => ({ default: m.AllocationReviewView })));
 const WarehouseView = React.lazy(() => import('./features/warehouse/WarehouseView').then(m => ({ default: m.WarehouseView })));
+const AccessoriesView = React.lazy(() => import('./features/accessories/AccessoriesView').then(m => ({ default: m.AccessoriesView })));
 const ModelSizesView = React.lazy(() => import('./features/models/ModelSizesView').then(m => ({ default: m.ModelSizesView })));
 
 import { NewOperationModal } from './features/models/modals/NewOperationModal';
@@ -273,6 +274,22 @@ export const App: React.FC = () => {
           }
         >
           <WarehouseView />
+        </PermissionGuard>
+      );
+    }
+
+    if (activeSheet === SYSTEM_SHEETS.AKSESUARLAR) {
+      return (
+        <PermissionGuard
+          permission="edit:hisob"
+          fallback={
+            <AccessDenied
+              requiredPermission="edit:hisob"
+              message="Aksesuarlar bo'limi faqat Administrator va Ma'lumot kirituvchi uchun ochiq."
+            />
+          }
+        >
+          <AccessoriesView />
         </PermissionGuard>
       );
     }

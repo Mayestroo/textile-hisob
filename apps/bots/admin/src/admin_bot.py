@@ -353,10 +353,11 @@ def check_and_send_daily_reports(now=None):
     return 0
 
 
-ADMIN_COMMANDS = ("/start", "/help", "/hisobot", "/bugun", "/kecha")
+ADMIN_COMMANDS = ("/start", "/help", "/hisobot", "/bugun", "/kecha", "/aksesuar")
 ADMIN_BOT_COMMAND_MENU = [
     {"command": "hisobot", "description": "Bugungi ishlab chiqarish hisoboti"},
     {"command": "kecha", "description": "Kechagi ishlab chiqarish hisoboti"},
+    {"command": "aksesuar", "description": "Aksesuarlar qoldig'i va kunlik harakat"},
     {"command": "start", "description": "Boshqaruv panelini ochish"},
 ]
 
@@ -386,6 +387,59 @@ def parse_report_date(command, args, today=None):
     return None
 
 
+def format_accessories_summary_message(report):
+    company_name = report.get("companyName") or report.get("companyId") or "Kompaniya"
+    raw_date = str(report.get("date") or datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+        parts = raw_date.split("-")
+        date_display = f"{parts[2]}.{parts[1]}.{parts[0]}"
+    else:
+        date_display = raw_date
+
+    summary = report.get("summary") or {}
+    active_items = summary.get("activeItems", 0)
+    low_count = summary.get("lowStockCount", 0)
+    today_movements = report.get("todayMovements") or []
+    low_items = report.get("lowStockItems") or []
+
+    lines = [
+        "🧵 <b>Aksesuarlar hisoboti</b>",
+        f"📅 <b>Sana:</b> {html.escape(date_display)}",
+        f"🏢 <b>Kompaniya:</b> {html.escape(str(company_name))}",
+        f"📦 <b>Faol turlar:</b> {format_number(active_items)} ta"
+        + (f" · ⚠️ Kam qolgan: <b>{format_number(low_count)}</b> ta" if low_count else ""),
+        "",
+        "<b>Kunlik kirim / chiqim:</b>",
+    ]
+
+    if today_movements:
+        for item in today_movements[:15]:
+            name = html.escape(str(item.get("name") or "Aksesuar"))
+            color = f" ({html.escape(str(item['color']))})" if item.get("color") else ""
+            unit = html.escape(str(item.get("unit") or "dona"))
+            in_qty = format_number(item.get("inQty", 0))
+            out_qty = format_number(item.get("outQty", 0))
+            cur_qty = format_number(item.get("currentQty", 0))
+            lines.append(
+                f"  • {name}{color}: +{in_qty} / -{out_qty} {unit} (qoldiq: <b>{cur_qty}</b>)"
+            )
+    else:
+        lines.append("<i>(Tanlangan kunda kirim/chiqim kiritilmagan)</i>")
+
+    if low_items:
+        lines.append("")
+        lines.append("⚠️ <b>Kam qolgan aksesuarlar:</b>")
+        for item in low_items[:10]:
+            name = html.escape(str(item.get("name") or "Aksesuar"))
+            color = f" ({html.escape(str(item['color']))})" if item.get("color") else ""
+            unit = html.escape(str(item.get("unit") or "dona"))
+            cur_qty = format_number(item.get("currentQty", 0))
+            min_qty = format_number(item.get("minQty", 0))
+            lines.append(f"  • {name}{color}: <b>{cur_qty}</b> {unit} (min: {min_qty})")
+
+    return "\n".join(lines)
+
+
 def handle_admin_command(telegram_id, text, access=None):
     parts = str(text or "").strip().split()
     if not parts:
@@ -398,7 +452,14 @@ def handle_admin_command(telegram_id, text, access=None):
     if not isinstance(access, dict) or not isinstance(access.get("companyIds"), list) or not access["companyIds"]:
         return None
 
+    role = access.get("role")
+
     if command in ("/hisobot", "/bugun", "/kecha"):
+        if role == "ACCESSORIES_ONLY":
+            return (
+                "Bu buyruq faqat umumiy administratorlar uchun.\n"
+                "Aksesuarlar holatini ko'rish uchun /aksesuar buyrug'idan foydalaning."
+            )
         report_date = parse_report_date(command, parts[1:])
         if not report_date:
             return (
@@ -422,14 +483,45 @@ def handle_admin_command(telegram_id, text, access=None):
             return "Bu sana uchun ishlab chiqarish ma'lumotlari topilmadi."
         return "\n\n───────────────\n\n".join(format_daily_report_message(r, report_date) for r in reports)
 
+    if command == "/aksesuar":
+        target_date = parse_report_date("/hisobot", parts[1:])
+        if not target_date:
+            return (
+                "Sana noto'g'ri. Masalan:\n"
+                "/aksesuar — bugun\n"
+                "/aksesuar kecha\n"
+                "/aksesuar 01.12 yoki /aksesuar 2026-12-01"
+            )
+        summaries = []
+        try:
+            for company_id in access.get("companyIds") or []:
+                route = f"/internal/admin/accessories-summary?date={target_date}&companyId={urllib.parse.quote(str(company_id))}"
+                summaries.append(api_request("GET", route))
+        except Exception as error:
+            return f"Aksesuarlar ma'lumotini yuklab bo'lmadi: <code>{html.escape(str(error))}</code>"
+        if not summaries:
+            return "Aksesuarlar ma'lumotlari topilmadi."
+        return "\n\n───────────────\n\n".join(format_accessories_summary_message(item) for item in summaries)
+
+    if role == "ACCESSORIES_ONLY":
+        return (
+            "👋 <b>Novda — Aksesuarlar bo'limi</b>\n\n"
+            "Sizga <b>Aksesuarlar</b> kirim-chiqimini nazorat qilish va statistika yuritish "
+            "uchun ruxsat berilgan. Pastdagi <b>📊 Boshqaruv panelini ochish</b> tugmasini bosing.\n\n"
+            "<b>Buyruq:</b>\n"
+            "/aksesuar — bugungi qoldiq va harakatlar\n"
+            "/aksesuar kecha — kechagi harakatlar"
+        )
+
     return (
         "👋 <b>Novda boshqaruv paneli</b>\n\n"
-        "Ishchilar, avans va jarimalar, model narxlari va davrni yopish — barchasi "
+        "Ishchilar, avans va jarimalar, model narxlari, aksesuarlar va davrni yopish — barchasi "
         "WebApp panelida. Pastdagi <b>📊 Boshqaruv panelini ochish</b> tugmasini bosing.\n\n"
         "<b>Buyruqlar:</b>\n"
         "/hisobot — bugungi ishlab chiqarish\n"
         "/kecha — kechagi ishlab chiqarish\n"
-        "/hisobot 01.12 — tanlangan sana\n\n"
+        "/hisobot 01.12 — tanlangan sana\n"
+        "/aksesuar — aksesuarlar qoldig'i va kirim-chiqimi\n\n"
         "🕟 Kunlik hisobot har kuni 16:30 da avtomatik yuboriladi."
     )
 

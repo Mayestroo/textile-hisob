@@ -23,6 +23,28 @@ async function resolveAdminAccess(pool, telegramId) {
   return { telegramId: id, companyIds };
 }
 
+async function resolveWebAppAccess(pool, telegramId) {
+  try {
+    const full = await resolveAdminAccess(pool, telegramId);
+    return { ...full, role: 'FULL_ADMIN' };
+  } catch (error) {
+    if (error?.code !== 'ADMIN_TELEGRAM_ID_NOT_AUTHORIZED') throw error;
+    const id = normalizeTelegramId(telegramId);
+    const result = await pool.query(`SELECT company_id FROM accessory_access_users
+      WHERE telegram_id = $1 AND is_active = TRUE ORDER BY company_id`, [id]);
+    const companyIds = [...new Set(result.rows.map((row) => String(row.company_id)))];
+    if (!companyIds.length) throw adminAccessError('ADMIN_TELEGRAM_ID_NOT_AUTHORIZED');
+    return { telegramId: id, companyIds, role: 'ACCESSORIES_ONLY' };
+  }
+}
+
+function formatWebAppAccess(access) {
+  if (access?.role === 'ACCESSORIES_ONLY') {
+    return { companyIds: access.companyIds, role: 'ACCESSORIES_ONLY' };
+  }
+  return { companyIds: access.companyIds };
+}
+
 function assertCompanyAccess(access, companyId) {
   const id = String(companyId || '').trim();
   if (!id || !Array.isArray(access?.companyIds) || !access.companyIds.includes(id)) {
@@ -45,6 +67,8 @@ function scopeCompanyFilters(access, filters = {}) {
 module.exports = {
   normalizeTelegramId,
   resolveAdminAccess,
+  resolveWebAppAccess,
+  formatWebAppAccess,
   assertCompanyAccess,
   scopeCompanyFilters
 };

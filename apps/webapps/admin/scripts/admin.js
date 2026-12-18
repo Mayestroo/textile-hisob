@@ -224,8 +224,13 @@
     companyId: '', periodId: '', periods: [], workers: [], payroll: [], parties: [], models: [],
     tickets: [], selectedWorker: null, selectedModel: null, workerFilter: 'all', partyFilter: 'active',
     workerQuery: '', pickMode: null, adjustType: 'AVANS', adjustReturn: 'home', modelsReturn: 'settings',
-    rateDraft: null, dailyDate: '', lastSync: null
+    rateDraft: null, dailyDate: '', lastSync: null,
+    accTab: 'stock', accCatalog: null, accMovements: [], accStats: null, accAccessUsers: [],
+    accSearch: '', accOnlyLow: false, accHistoryKind: '', accStatsDays: 30,
+    accMoveKind: 'IN', accMoveOpId: null, accEditItem: null
   };
+
+  function isAccessoriesOnly() { return state.access?.role === 'ACCESSORIES_ONLY'; }
 
   const SUBSCREENS = new Set(['models', 'worker-detail', 'tickets', 'advance', 'advance-success']);
   const nativeBackButton = Boolean(telegram?.BackButton && telegram?.isVersionAtLeast?.('6.1'));
@@ -271,6 +276,7 @@
 
   async function handleNavigateBack() {
     if (!byId('companyConfirmSheet').hidden) return closeSheet('companyConfirmSheet');
+    if (!byId('companyAccItemSheet').hidden) return closeSheet('companyAccItemSheet');
     if (!byId('companyPeriodSheet').hidden) return closeSheet('companyPeriodSheet');
     if (!byId('companyModelSheet').hidden) return closeSheet('companyModelSheet');
     if (!byId('companyPriceSheet').hidden) return closeSheet('companyPriceSheet');
@@ -286,7 +292,7 @@
     else if (screen === 'worker-detail') coShowScreen('workers');
     else if (screen === 'models') {
       if (await leaveModelsIfAllowed()) coShowScreen(companyPanel.modelsReturn, companyPanel.modelsReturn);
-    } else if (screen !== 'home') coShowScreen('home');
+    } else if (!isAccessoriesOnly() && screen !== 'home') coShowScreen('home');
     else { try { telegram?.close?.(); } catch { } }
   }
 
@@ -385,16 +391,28 @@
       Object.assign(companyPanel, { periodId: '', periods: [], workers: [], payroll: [], parties: [],
         models: [], tickets: [], workSummary: null, selectedWorker: null, selectedModel: null, pickMode: null,
         workerFilter: 'all', partyFilter: 'active', workerQuery: '', rateDraft: null, dailyDate: tashkentToday(),
-        profit: null, orderPrices: null, priceSheet: null, expenseDraftId: null });
+        profit: null, orderPrices: null, priceSheet: null, expenseDraftId: null,
+        accTab: 'stock', accCatalog: null, accMovements: [], accStats: null, accAccessUsers: [],
+        accSearch: '', accOnlyLow: false, accHistoryKind: '', accStatsDays: 30,
+        accMoveKind: 'IN', accMoveOpId: null, accEditItem: null });
     }
     companyPanel.companyId = companyId;
+    const adminName = [state.user?.firstName || state.user?.first_name, state.user?.lastName || state.user?.last_name].filter(Boolean).join(' ');
+    if (isAccessoriesOnly()) {
+      const companies = await request(`${API}/companies`);
+      const company = (companies?.companies || []).find((item) => item.companyId === companyId);
+      const companyDisplayName = company?.companyName || companyId || 'Kompaniya';
+      setText('companyBrandName', companyDisplayName);
+      setText('companyBrandRole', adminName ? `${adminName} · Aksesuarlar` : 'Aksesuarlar');
+      await loadAccessoriesData({ loadAccess: false });
+      return;
+    }
     const [companies, periods] = await Promise.all([
       request(`${API}/companies`),
       request(`${API}/companies/${encodeURIComponent(companyId)}/periods`)
     ]);
     const company = (companies?.companies || []).find((item) => item.companyId === companyId);
     const companyDisplayName = company?.companyName || companyId || 'Kompaniya';
-    const adminName = [state.user?.firstName || state.user?.first_name, state.user?.lastName || state.user?.last_name].filter(Boolean).join(' ');
     setText('companyBrandName', companyDisplayName);
     setText('companyBrandRole', adminName ? `${adminName} · Admin` : 'Admin');
     setText('companySettingsName', companyDisplayName);
@@ -1727,19 +1745,455 @@
     if (button.classList.contains('is-spinning')) return;
     button.classList.add('is-spinning');
     try {
-      await Promise.all([loadCompanyAdminData(), loadDailyReport(), refreshWorkerBotStatus(),
-        currentScreen() === 'profit' ? loadProfit() : null]);
+      if (isAccessoriesOnly()) {
+        await loadAccessoriesData({ loadAccess: false });
+      } else {
+        await Promise.all([loadCompanyAdminData(), loadDailyReport(), refreshWorkerBotStatus(),
+          currentScreen() === 'profit' ? loadProfit() : null,
+          currentScreen() === 'accessories' ? loadAccessoriesData({ loadAccess: true }) : null]);
+      }
     } finally { button.classList.remove('is-spinning'); }
+  }
+
+  /* ---------- Accessories ("Aksesuarlar") ---------- */
+  const ACC_KIND_LABEL = { IN: 'Kirim', OUT: 'Ishlatildi', ADJUST: 'Tuzatish', VOID: 'Bekor qilindi' };
+  const ACC_KIND_TONE = { IN: 'green', OUT: 'amber', ADJUST: 'blue', VOID: 'red' };
+
+  function fmtAccQty(val, unit) {
+    const num = Number(val || 0);
+    const txt = Number.isInteger(num) ? number(num) : num.toLocaleString('uz-UZ', { maximumFractionDigits: 3 });
+    return unit ? `${txt} ${unit}` : txt;
+  }
+
+  function showAccTab(tabName) {
+    companyPanel.accTab = tabName;
+    for (const btn of document.querySelectorAll('#accSubTabs [data-acc-tab]')) {
+      btn.classList.toggle('selected', btn.dataset.accTab === tabName);
+    }
+    const panes = { stock: 'accPaneStock', move: 'accPaneMove', history: 'accPaneHistory', stats: 'accPaneStats', access: 'accPaneAccess' };
+    for (const [key, id] of Object.entries(panes)) {
+      const el = byId(id);
+      if (el) el.hidden = key !== tabName;
+    }
+    if (tabName === 'stats' && !companyPanel.accStats) void loadAccessoriesStats();
+    if (tabName === 'access' && !isAccessoriesOnly()) void loadAccessoriesAccess();
+  }
+
+  async function loadAccessoriesData({ loadAccess = !isAccessoriesOnly() } = {}) {
+    const companyId = companyPanel.companyId;
+    if (!companyId) return;
+    try {
+      const [catalog, movRes] = await Promise.all([
+        request(withQuery(`${API}/accessories/catalog`, { companyId })),
+        request(withQuery(`${API}/accessories/movements`, { companyId, kind: companyPanel.accHistoryKind, limit: 60 }))
+      ]);
+      if (companyPanel.companyId !== companyId) return;
+      companyPanel.accCatalog = catalog;
+      companyPanel.accMovements = movRes.movements || [];
+      renderAccessoriesStock();
+      populateAccMoveSelects();
+      renderAccessoriesHistory();
+      if (companyPanel.accTab === 'stats') await loadAccessoriesStats();
+      if (loadAccess && companyPanel.accTab === 'access') await loadAccessoriesAccess();
+    } catch (error) {
+      coToast(`Aksesuarlar yuklanmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  async function loadAccessoriesStats() {
+    const companyId = companyPanel.companyId;
+    if (!companyId) return;
+    const toDate = tashkentToday();
+    const days = companyPanel.accStatsDays;
+    const fromDate = days === 0 ? `${toDate.slice(0, 8)}01` : addDays(toDate, -(days - 1));
+    try {
+      const stats = await request(withQuery(`${API}/accessories/stats`, { companyId, fromDate, toDate }));
+      if (companyPanel.companyId !== companyId) return;
+      companyPanel.accStats = stats;
+      renderAccessoriesStats();
+    } catch (error) {
+      coToast(`Statistika yuklanmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  async function loadAccessoriesAccess() {
+    if (isAccessoriesOnly()) return;
+    const companyId = companyPanel.companyId;
+    try {
+      const res = await request(`${API}/companies/${encodeURIComponent(companyId)}/accessories/access`);
+      if (companyPanel.companyId !== companyId) return;
+      companyPanel.accAccessUsers = res.users || [];
+      renderAccessoriesAccess();
+    } catch (error) {
+      coToast(`Dostup ro‘yxati yuklanmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  function renderAccessoriesStock() {
+    const catalog = companyPanel.accCatalog;
+    const items = catalog?.items || [];
+    const summary = catalog?.summary || { activeItems: 0, lowStockCount: 0 };
+    setText('accActiveCount', `${number(summary.activeItems)} ta`);
+    setText('accLowCount', `${number(summary.lowStockCount)} ta`);
+    setText('accHeaderMeta', `${number(summary.activeItems)} ta tur · ${number(summary.lowStockCount)} kam`);
+
+    const q = (companyPanel.accSearch || '').trim().toLowerCase();
+    const filtered = items.filter((item) => {
+      if (companyPanel.accOnlyLow && !item.isLowStock) return false;
+      if (!q) return true;
+      return `${item.name} ${item.category || ''} ${item.color || ''}`.toLowerCase().includes(q);
+    });
+
+    const host = byId('accItemsList');
+    host.replaceChildren();
+    if (!filtered.length) {
+      host.appendChild(coText('p', 'co-empty', items.length ? 'Qidiruv bo‘yicha aksesuar topilmadi.' : 'Hali aksesuar qo‘shilmagan.'));
+      return;
+    }
+    for (const item of filtered) {
+      const card = coText('div', 'co-card');
+      const top = coText('div', 'co-card-head');
+      const left = coText('div');
+      left.appendChild(coText('strong', '', `${item.name}${item.color ? ` (${item.color})` : ''}`));
+      const meta = [item.category || 'Umumiy', item.minQty > 0 ? `min: ${fmtAccQty(item.minQty, item.unit)}` : null].filter(Boolean).join(' · ');
+      left.appendChild(coText('small', 'co-muted', meta));
+      const right = coText('div');
+      right.appendChild(coText('strong', item.isLowStock ? 'tone-red' : 'tone-green', fmtAccQty(item.currentQty, item.unit)));
+      if (item.isLowStock) right.appendChild(coText('span', 'co-badge red', 'Kam qoldi'));
+      top.append(left, right);
+
+      const actions = coText('div', 'acc-item-actions');
+      const btnIn = coText('button', 'acc-mini-btn is-in', '+ Kirim');
+      btnIn.type = 'button';
+      btnIn.addEventListener('click', () => openQuickAccMove(item.itemId, 'IN'));
+      const btnOut = coText('button', 'acc-mini-btn is-out', '− Ishlatildi');
+      btnOut.type = 'button';
+      btnOut.addEventListener('click', () => openQuickAccMove(item.itemId, 'OUT'));
+      const btnEdit = coText('button', 'acc-mini-btn', 'Tahrir');
+      btnEdit.type = 'button';
+      btnEdit.addEventListener('click', () => openAccItemSheet(item));
+      actions.append(btnIn, btnOut, btnEdit);
+
+      card.append(top, actions);
+      host.appendChild(card);
+    }
+  }
+
+  function populateAccMoveSelects() {
+    const items = companyPanel.accCatalog?.items || [];
+    const models = companyPanel.accCatalog?.models || [];
+    const itemSelect = byId('accMoveItemSelect');
+    const prevItem = itemSelect.value;
+    itemSelect.replaceChildren();
+    if (!items.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Avval aksesuar qo‘shing';
+      itemSelect.appendChild(opt);
+    } else {
+      for (const item of items) {
+        const opt = document.createElement('option');
+        opt.value = item.itemId;
+        opt.textContent = `${item.name}${item.color ? ` (${item.color})` : ''} — ${fmtAccQty(item.currentQty, item.unit)}`;
+        itemSelect.appendChild(opt);
+      }
+      if (prevItem && items.some((i) => i.itemId === prevItem)) itemSelect.value = prevItem;
+    }
+
+    const modelSelect = byId('accMoveModelSelect');
+    const prevModel = modelSelect.value;
+    modelSelect.replaceChildren();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'Umumiy (modelsiz)';
+    modelSelect.appendChild(emptyOpt);
+    for (const mdl of models) {
+      const opt = document.createElement('option');
+      opt.value = mdl.modelId;
+      opt.textContent = mdl.name;
+      modelSelect.appendChild(opt);
+    }
+    if (prevModel) modelSelect.value = prevModel;
+
+    const dateInput = byId('accMoveDateInput');
+    if (!dateInput.value) dateInput.value = tashkentToday();
+    updateAccMoveHint();
+  }
+
+  function updateAccMoveHint() {
+    const items = companyPanel.accCatalog?.items || [];
+    const selected = items.find((i) => i.itemId === byId('accMoveItemSelect').value);
+    setText('accMoveStockHint', selected ? `Joriy qoldiq: ${fmtAccQty(selected.currentQty, selected.unit)}` : 'Aksesuar tanlanmagan');
+    setText('accMoveUnitSuffix', selected?.unit || 'dona');
+    const isAdjust = companyPanel.accMoveKind === 'ADJUST';
+    setText('accMoveQtyLabel', isAdjust ? 'Haqiqiy yangi qoldiq' : 'Miqdor');
+    setText('accMoveNoteLabel', isAdjust ? 'Tuzatish sababi *' : 'Izoh (ixtiyoriy)');
+  }
+
+  function openQuickAccMove(itemId, kind) {
+    companyPanel.accMoveKind = kind;
+    companyPanel.accMoveOpId = null;
+    for (const btn of document.querySelectorAll('#accMoveKindGroup [data-acc-kind]')) {
+      btn.classList.toggle('selected', btn.dataset.accKind === kind);
+    }
+    populateAccMoveSelects();
+    if (itemId) byId('accMoveItemSelect').value = itemId;
+    updateAccMoveHint();
+    showAccTab('move');
+    byId('accMoveQtyInput').focus();
+  }
+
+  async function submitAccMovement() {
+    const itemId = byId('accMoveItemSelect').value;
+    if (!itemId) return coToast('Aksesuarni tanlang.', 'error');
+    const rawQty = byId('accMoveQtyInput').value.trim().replace(',', '.');
+    const qtyNum = Number(rawQty);
+    const kind = companyPanel.accMoveKind;
+    if (!/^\d{1,9}(\.\d{1,3})?$/.test(rawQty) || !Number.isFinite(qtyNum) || (kind !== 'ADJUST' && qtyNum <= 0)) {
+      return coToast('Miqdorni to‘g‘ri kiriting.', 'error');
+    }
+    const note = byId('accMoveNoteInput').value.trim();
+    if (kind === 'ADJUST' && !note) return coToast('Tuzatish sababini yozing.', 'error');
+
+    const movementDate = byId('accMoveDateInput').value || tashkentToday();
+    const modelId = byId('accMoveModelSelect').value || null;
+    if (!companyPanel.accMoveOpId) companyPanel.accMoveOpId = crypto.randomUUID();
+
+    const body = { opId: companyPanel.accMoveOpId, itemId, kind, movementDate, modelId, note: note || null };
+    if (kind === 'ADJUST') body.targetQty = rawQty; else body.qty = rawQty;
+
+    const btn = byId('accMoveSubmit');
+    btn.disabled = true;
+    btn.textContent = 'Saqlanmoqda…';
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/movements`, {
+        method: 'POST',
+        body
+      });
+      companyPanel.accMoveOpId = null;
+      byId('accMoveQtyInput').value = '';
+      byId('accMoveNoteInput').value = '';
+      haptic('success');
+      coToast(kind === 'IN' ? 'Kirim saqlandi.' : kind === 'OUT' ? 'Ishlatilgan chiqim saqlandi.' : 'Qoldiq tuzatildi.');
+      await loadAccessoriesData();
+    } catch (error) {
+      coToast(`Saqlanmadi: ${errorText(error)}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Saqlash';
+    }
+  }
+
+  function renderAccessoriesHistory() {
+    const host = byId('accHistoryList');
+    host.replaceChildren();
+    const list = companyPanel.accMovements || [];
+    if (!list.length) {
+      host.appendChild(coText('p', 'co-empty', 'Harakatlar topilmadi.'));
+      return;
+    }
+    for (const m of list) {
+      const row = coText('div', 'co-expense-row');
+      const left = coText('span');
+      const title = `${m.itemName || 'Aksesuar'}${m.itemColor ? ` (${m.itemColor})` : ''} · ${ACC_KIND_LABEL[m.kind] || m.kind}`;
+      left.appendChild(coText('b', '', title));
+      const details = [m.movementDate, m.modelName, m.note, m.isVoided ? 'BEKOR QILINGAN' : null].filter(Boolean).join(' · ');
+      left.appendChild(coText('small', '', details));
+
+      const right = coText('div');
+      const sign = m.qtyDelta > 0 ? '+' : '−';
+      right.appendChild(coText('strong', m.qtyDelta > 0 ? 'tone-green' : 'tone-amber', `${sign}${fmtAccQty(m.qty, m.unit)}`));
+      if (m.kind !== 'VOID' && !m.isVoided) {
+        const voidBtn = coText('button', 'acc-mini-btn is-danger', 'Bekor');
+        voidBtn.type = 'button';
+        voidBtn.addEventListener('click', () => { void voidAccMovement(m); });
+        right.appendChild(voidBtn);
+      }
+      row.append(left, right);
+      host.appendChild(row);
+    }
+  }
+
+  async function voidAccMovement(m) {
+    const ok = await confirmAction('Harakatni bekor qilish', `${m.itemName} (${ACC_KIND_LABEL[m.kind]} ${fmtAccQty(m.qty, m.unit)}) bekor qilinib, qoldiq qaytariladi.`, 'Bekor qilish');
+    if (!ok) return;
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/movements/${encodeURIComponent(m.movementId)}/void`, {
+        method: 'POST',
+        body: { opId: crypto.randomUUID(), note: 'Admin WebApp orqali bekor qilindi' }
+      });
+      haptic('success');
+      coToast('Harakat bekor qilindi.');
+      await loadAccessoriesData();
+    } catch (error) {
+      coToast(`Bekor qilinmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  function renderAccessoriesStats() {
+    const stats = companyPanel.accStats;
+    const unitsHost = byId('accStatsUnits');
+    const itemsHost = byId('accStatsItems');
+    const modelsHost = byId('accStatsModels');
+    unitsHost.replaceChildren();
+    itemsHost.replaceChildren();
+    modelsHost.replaceChildren();
+    if (!stats) {
+      itemsHost.appendChild(coText('p', 'co-empty', 'Yuklanmoqda…'));
+      return;
+    }
+    for (const u of stats.byUnit || []) {
+      const box = coText('article');
+      box.appendChild(coText('span', '', `${u.unit.toUpperCase()} · QOLDIQ`));
+      box.appendChild(coText('strong', 'tone-blue', fmtAccQty(u.currentQty, u.unit)));
+      box.appendChild(coText('small', 'co-muted', `+${fmtAccQty(u.inQty)} / −${fmtAccQty(u.outQty)}`));
+      unitsHost.appendChild(box);
+    }
+    if (!(stats.byItem || []).length) itemsHost.appendChild(coText('p', 'co-empty', 'Ma’lumot yo‘q.'));
+    for (const row of stats.byItem || []) {
+      const line = coText('div', 'co-expense-row');
+      const left = coText('span');
+      left.appendChild(coText('b', '', `${row.name}${row.color ? ` (${row.color})` : ''}`));
+      left.appendChild(coText('small', '', `+${fmtAccQty(row.inQty, row.unit)} kirim · −${fmtAccQty(row.outQty, row.unit)} sarf`));
+      line.append(left, coText('strong', row.isLowStock ? 'tone-red' : '', fmtAccQty(row.currentQty, row.unit)));
+      itemsHost.appendChild(line);
+    }
+    if (!(stats.byModel || []).length) modelsHost.appendChild(coText('p', 'co-empty', 'Tanlangan davrda modelga biriktirilgan sarf yo‘q.'));
+    for (const row of stats.byModel || []) {
+      const line = coText('div', 'co-expense-row');
+      const left = coText('span');
+      left.appendChild(coText('b', '', row.modelName));
+      left.appendChild(coText('small', '', row.itemName));
+      line.append(left, coText('strong', 'tone-amber', fmtAccQty(row.outQty, row.unit)));
+      modelsHost.appendChild(line);
+    }
+  }
+
+  function renderAccessoriesAccess() {
+    const host = byId('accAccessList');
+    host.replaceChildren();
+    const list = companyPanel.accAccessUsers || [];
+    if (!list.length) {
+      host.appendChild(coText('p', 'co-empty', 'Alohida Telegram ID biriktirilmagan.'));
+      return;
+    }
+    for (const u of list) {
+      const row = coText('div', 'co-expense-row');
+      const left = coText('span');
+      left.appendChild(coText('b', '', u.label || `Telegram ID: ${u.telegramId}`));
+      left.appendChild(coText('small', '', `ID: ${u.telegramId}`));
+      const btn = coText('button', 'acc-mini-btn is-danger', 'O‘chirish');
+      btn.type = 'button';
+      btn.addEventListener('click', () => { void revokeAccAccessUser(u); });
+      row.append(left, btn);
+      host.appendChild(row);
+    }
+  }
+
+  async function addAccAccessUser() {
+    const telegramId = byId('accAccessTelegramInput').value.trim();
+    const label = byId('accAccessLabelInput').value.trim();
+    if (!/^\d{1,24}$/.test(telegramId)) return coToast('Telegram ID faqat raqamlardan iborat bo‘lsin.', 'error');
+    const btn = byId('accAccessAddBtn');
+    btn.disabled = true;
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/access`, {
+        method: 'POST',
+        body: { telegramId, label: label || null }
+      });
+      byId('accAccessTelegramInput').value = '';
+      byId('accAccessLabelInput').value = '';
+      haptic('success');
+      coToast('Telegram ID ga dostup berildi.');
+      await loadAccessoriesAccess();
+    } catch (error) {
+      coToast(`Saqlanmadi: ${errorText(error)}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function revokeAccAccessUser(user) {
+    const ok = await confirmAction('Dostupni bekor qilish', `Telegram ID ${user.telegramId} endi Aksesuarlar bo‘limini ko‘ra olmaydi.`, 'Bekor qilish');
+    if (!ok) return;
+    try {
+      await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/access/${encodeURIComponent(user.telegramId)}/revoke`, {
+        method: 'POST',
+        body: {}
+      });
+      haptic('success');
+      coToast('Dostup bekor qilindi.');
+      await loadAccessoriesAccess();
+    } catch (error) {
+      coToast(`Bekor qilinmadi: ${errorText(error)}`, 'error');
+    }
+  }
+
+  function openAccItemSheet(item = null) {
+    companyPanel.accEditItem = item;
+    setText('accItemSheetTitle', item ? 'Aksesuarni tahrirlash' : 'Yangi aksesuar');
+    byId('accItemNameInput').value = item?.name || '';
+    byId('accItemCategoryInput').value = item?.category || '';
+    byId('accItemUnitInput').value = item?.unit || 'dona';
+    byId('accItemColorInput').value = item?.color || '';
+    byId('accItemMinInput').value = item ? String(item.minQty) : '0';
+    byId('accItemInitialInput').value = '0';
+    byId('accItemInitialWrap').hidden = Boolean(item);
+    openSheet('companyAccItemSheet');
+  }
+
+  async function saveAccItem() {
+    const name = byId('accItemNameInput').value.trim();
+    if (!name) return coToast('Aksesuar nomini kiriting.', 'error');
+    const category = byId('accItemCategoryInput').value.trim() || null;
+    const unit = byId('accItemUnitInput').value || 'dona';
+    const color = byId('accItemColorInput').value.trim() || null;
+    const minRaw = (byId('accItemMinInput').value.trim() || '0').replace(',', '.');
+    if (!/^\d{1,9}(\.\d{1,3})?$/.test(minRaw)) return coToast('Minimal qoldiqni to‘g‘ri kiriting.', 'error');
+
+    const btn = byId('accItemSaveBtn');
+    btn.disabled = true;
+    btn.textContent = 'Saqlanmoqda…';
+    try {
+      if (companyPanel.accEditItem) {
+        await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/items/${encodeURIComponent(companyPanel.accEditItem.itemId)}/update`, {
+          method: 'POST',
+          body: { name, category, unit, color, minQty: minRaw }
+        });
+        coToast('Aksesuar yangilandi.');
+      } else {
+        const initRaw = (byId('accItemInitialInput').value.trim() || '0').replace(',', '.');
+        if (!/^\d{1,9}(\.\d{1,3})?$/.test(initRaw)) {
+          btn.disabled = false; btn.textContent = 'Saqlash';
+          return coToast('Boshlang‘ich qoldiqni to‘g‘ri kiriting.', 'error');
+        }
+        await request(`${API}/companies/${encodeURIComponent(companyPanel.companyId)}/accessories/items`, {
+          method: 'POST',
+          body: { opId: crypto.randomUUID(), name, category, unit, color, minQty: minRaw, initialQty: initRaw }
+        });
+        coToast('Yangi aksesuar qo‘shildi.');
+      }
+      haptic('success');
+      closeSheet('companyAccItemSheet');
+      await loadAccessoriesData();
+    } catch (error) {
+      coToast(`Saqlanmadi: ${errorText(error)}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Saqlash';
+    }
   }
 
   function bindCompanyAdminApp() {
     document.querySelectorAll('.co-bottom-nav [data-co-tab]').forEach((button) => button.addEventListener('click', () => {
       const screen = button.dataset.coTab;
+      if (isAccessoriesOnly() && screen !== 'accessories') return;
       companyPanel.pickMode = null;
       coShowScreen(screen, screen);
       if (screen === 'workers') renderCompanyWorkers();
       if (screen === 'parties') renderCompanyParties();
       if (screen === 'profit') void loadProfit();
+      if (screen === 'accessories') void loadAccessoriesData();
     }));
     document.querySelectorAll('[data-co-go]').forEach((button) => button.addEventListener('click', () => {
       const target = button.dataset.coGo;
@@ -1860,7 +2314,7 @@
     });
     byId('companyConfirmOk').addEventListener('click', () => settleConfirm(true));
     byId('companyConfirmCancel').addEventListener('click', () => settleConfirm(false));
-    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet', 'companyPriceSheet', 'companyExpenseSheet']) {
+    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet', 'companyPriceSheet', 'companyExpenseSheet', 'companyAccItemSheet']) {
       byId(id).addEventListener('click', (event) => {
         if (event.target !== byId(id)) return;
         if (id === 'companyConfirmSheet') settleConfirm(false); else closeSheet(id);
@@ -1869,8 +2323,65 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (!byId('companyConfirmSheet').hidden) settleConfirm(false);
-      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); closeSheet('companyPriceSheet'); closeSheet('companyExpenseSheet'); }
+      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); closeSheet('companyPriceSheet'); closeSheet('companyExpenseSheet'); closeSheet('companyAccItemSheet'); }
     });
+
+    // Accessories bindings
+    byId('accSubTabs').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-acc-tab]');
+      if (!btn) return;
+      showAccTab(btn.dataset.accTab);
+      if (btn.dataset.accTab === 'history') void loadAccessoriesData();
+    });
+    byId('accSearchInput').addEventListener('input', (event) => { companyPanel.accSearch = event.target.value; renderAccessoriesStock(); });
+    byId('accLowFilterBtn').addEventListener('click', (event) => {
+      companyPanel.accOnlyLow = !companyPanel.accOnlyLow;
+      event.currentTarget.classList.toggle('selected', companyPanel.accOnlyLow);
+      renderAccessoriesStock();
+    });
+    byId('accNewItemBtn').addEventListener('click', () => openAccItemSheet(null));
+    byId('accItemSheetClose').addEventListener('click', () => closeSheet('companyAccItemSheet'));
+    byId('accItemSaveBtn').addEventListener('click', () => { void saveAccItem(); });
+    byId('accMoveKindGroup').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-acc-kind]');
+      if (!btn) return;
+      companyPanel.accMoveKind = btn.dataset.accKind;
+      companyPanel.accMoveOpId = null;
+      byId('accMoveKindGroup').querySelectorAll('button').forEach((b) => b.classList.toggle('selected', b === btn));
+      updateAccMoveHint();
+    });
+    byId('accMoveItemSelect').addEventListener('change', () => { companyPanel.accMoveOpId = null; updateAccMoveHint(); });
+    byId('accMoveSubmit').addEventListener('click', () => { void submitAccMovement(); });
+    byId('accHistoryFilters').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-acc-kind-filter]');
+      if (!btn) return;
+      companyPanel.accHistoryKind = btn.dataset.accKindFilter;
+      byId('accHistoryFilters').querySelectorAll('button').forEach((b) => b.classList.toggle('selected', b === btn));
+      void loadAccessoriesData();
+    });
+    byId('accStatsRangeGroup').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-acc-days]');
+      if (!btn) return;
+      companyPanel.accStatsDays = Number(btn.dataset.accDays);
+      byId('accStatsRangeGroup').querySelectorAll('button').forEach((b) => b.classList.toggle('selected', b === btn));
+      void loadAccessoriesStats();
+    });
+    byId('accAccessAddBtn').addEventListener('click', () => { void addAccAccessUser(); });
+  }
+
+  function configureRoleNavigation() {
+    const onlyAcc = isAccessoriesOnly();
+    const nav = byId('companyBottomNav');
+    if (nav) {
+      nav.classList.toggle('has-6-tabs', !onlyAcc);
+      nav.classList.toggle('is-single-tab', onlyAcc);
+      nav.querySelectorAll('[data-co-tab]').forEach((btn) => {
+        btn.hidden = onlyAcc && btn.dataset.coTab !== 'accessories';
+      });
+    }
+    const accessBtn = byId('accAccessTabBtn');
+    if (accessBtn) accessBtn.hidden = onlyAcc;
+    if (onlyAcc && companyPanel.accTab === 'access') showAccTab('stock');
   }
 
   bindCompanyAdminApp();
@@ -1879,13 +2390,15 @@
     if (!Array.isArray(state.access?.companyIds) || !state.access.companyIds.includes(companyId)) {
       throw new Error('ADMIN_COMPANY_SCOPE_REQUIRED');
     }
+    configureRoleNavigation();
     await startCompanyAdminApp(companyId);
     byId('authGate').hidden = true;
     byId('companyPicker').hidden = true;
     byId('companyAdminApp').hidden = false;
     document.body.classList.add('company-admin-session');
     byId('changeCompany').hidden = state.access.companyIds.length < 2;
-    coShowScreen('home', 'home');
+    if (isAccessoriesOnly()) coShowScreen('accessories', 'accessories');
+    else coShowScreen('home', 'home');
   }
 
   async function showCompanyPicker() {

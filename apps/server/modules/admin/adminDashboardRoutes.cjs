@@ -6,7 +6,8 @@ const path = require('path');
 const { createAdminDashboardService } = require('./adminDashboard.cjs');
 const { createCompanyProfitService } = require('./companyProfit.cjs');
 const { createAdminWebSession, verifyAdminWebSession } = require('./adminWebAuth.cjs');
-const { assertCompanyAccess, resolveAdminAccess, scopeCompanyFilters } = require('./adminAccess.cjs');
+const { assertCompanyAccess, formatWebAppAccess, resolveAdminAccess, resolveWebAppAccess, scopeCompanyFilters } = require('./adminAccess.cjs');
+const { registerAccessoriesAdminRoutes } = require('../accessories/accessoriesRoutes.cjs');
 const { readSecret, serviceTokenGuard } = require('../activation/activationRoutes.cjs');
 
 const INTERNAL_SESSION_PATH = '/internal/admin/webapp/session';
@@ -99,25 +100,30 @@ function registerAdminDashboardRoutes(app, options = {}) {
   });
   const profit = options.profit || (pool ? createCompanyProfitService({ pool }) : null);
 
-  async function adminSessionGuard(request, reply) {
-    const authorization = typeof request.headers.authorization === 'string'
-      ? request.headers.authorization
-      : '';
-    const match = /^Bearer ([A-Za-z0-9_.-]{1,4096})$/.exec(authorization);
-    if (!match) {
-      return reply.code(401).header('Cache-Control', 'no-store').send({
-        success: false,
-        error: { code: 'ADMIN_SESSION_REQUIRED' }
-      });
-    }
-    try {
-      request.adminSession = verifyAdminWebSession(match[1], sessionSecret);
-      request.adminAccess = await resolveAdminAccess(pool, request.adminSession.telegramId);
-      request.adminSessionToken = match[1];
-    } catch (error) {
-      return sendAdminDashboardError(reply, error);
-    }
+  function buildSessionGuard(resolver) {
+    return async function sessionGuard(request, reply) {
+      const authorization = typeof request.headers.authorization === 'string'
+        ? request.headers.authorization
+        : '';
+      const match = /^Bearer ([A-Za-z0-9_.-]{1,4096})$/.exec(authorization);
+      if (!match) {
+        return reply.code(401).header('Cache-Control', 'no-store').send({
+          success: false,
+          error: { code: 'ADMIN_SESSION_REQUIRED' }
+        });
+      }
+      try {
+        request.adminSession = verifyAdminWebSession(match[1], sessionSecret);
+        request.adminAccess = await resolver(pool, request.adminSession.telegramId);
+        request.adminSessionToken = match[1];
+      } catch (error) {
+        return sendAdminDashboardError(reply, error);
+      }
+    };
   }
+
+  const adminSessionGuard = buildSessionGuard(resolveAdminAccess);
+  const webAppSessionGuard = buildSessionGuard(resolveWebAppAccess);
 
   function scopedCompany(request, companyId) {
     return assertCompanyAccess(request.adminAccess, companyId);
@@ -128,14 +134,14 @@ function registerAdminDashboardRoutes(app, options = {}) {
   }, async (request, reply) => {
     try {
       const telegramId = String(request.body?.telegramId || '').trim();
-      const access = await resolveAdminAccess(pool, telegramId);
+      const access = await resolveWebAppAccess(pool, telegramId);
       const companyId = request.body?.companyId;
       if (companyId !== undefined && companyId !== null && companyId !== '') {
         assertCompanyAccess(access, companyId);
       }
       return reply.header('Cache-Control', 'no-store').send({
         success: true,
-        access: { companyIds: access.companyIds }
+        access: formatWebAppAccess(access)
       });
     } catch (error) {
       return sendAdminDashboardError(reply, error);
@@ -250,7 +256,7 @@ function registerAdminDashboardRoutes(app, options = {}) {
       if (String(result.user.id || '') !== verified.telegramId || Number(result.session.expiresAt) !== verified.expiresAt) {
         return reply.code(401).header('Cache-Control', 'no-store').send({ success: false, error: { code: 'ADMIN_SESSION_INVALID' } });
       }
-      const access = await resolveAdminAccess(pool, verified.telegramId);
+      const access = await resolveWebAppAccess(pool, verified.telegramId);
       const safeUser = {
         id: verified.telegramId,
         firstName: String(result.user.first_name || '').slice(0, 128),
@@ -261,7 +267,7 @@ function registerAdminDashboardRoutes(app, options = {}) {
         success: true,
         session: { token: result.session.token, expiresAt: verified.expiresAt },
         user: safeUser,
-        access: { companyIds: access.companyIds }
+        access: formatWebAppAccess(access)
       });
     } catch (error) {
       if (error?.code === 'ADMIN_TELEGRAM_ID_NOT_AUTHORIZED' || error?.code === 'ADMIN_SESSION_NOT_AUTHORIZED'
@@ -275,20 +281,20 @@ function registerAdminDashboardRoutes(app, options = {}) {
     }
   });
 
-  app.get('/api/admin/webapp/session', { preHandler: adminSessionGuard }, async (request, reply) =>
+  app.get('/api/admin/webapp/session', { preHandler: webAppSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => ({
       session: request.adminSession,
-       access: { companyIds: request.adminAccess.companyIds }
+      access: formatWebAppAccess(request.adminAccess)
     })));
   // Renews a still-valid session; the guard re-checks admin access, so a revoked admin cannot renew.
-  app.post('/api/admin/webapp/session/refresh', { preHandler: adminSessionGuard }, async (request, reply) =>
+  app.post('/api/admin/webapp/session/refresh', { preHandler: webAppSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => {
       const session = createAdminWebSession(request.adminSession.telegramId, sessionSecret);
-      return { session, access: { companyIds: request.adminAccess.companyIds } };
+      return { session, access: formatWebAppAccess(request.adminAccess) };
     }));
   app.get('/api/admin/webapp/overview', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => ({ overview: await dashboard.overview(scopeCompanyFilters(request.adminAccess, request.query || {})) })));
-  app.get('/api/admin/webapp/companies', { preHandler: adminSessionGuard }, async (request, reply) =>
+  app.get('/api/admin/webapp/companies', { preHandler: webAppSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => {
       const companies = await dashboard.listCompanies();
       return { companies: companies.filter((company) => request.adminAccess.companyIds.includes(company.companyId)) };
@@ -382,6 +388,15 @@ function registerAdminDashboardRoutes(app, options = {}) {
     invoke(request, reply, async () => profitService().voidExpense(request.adminSession.telegramId, {
       companyId: scopedCompany(request, request.params.companyId), expenseId: request.params.expenseId
     })));
+
+  registerAccessoriesAdminRoutes(app, {
+    pool,
+    adminSessionGuard,
+    webAppSessionGuard,
+    serviceTokenGuard,
+    adminApiToken,
+    accessoriesService: options.accessoriesService
+  });
 }
 
 module.exports = {

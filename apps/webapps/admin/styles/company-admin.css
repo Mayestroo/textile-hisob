@@ -699,6 +699,22 @@
   .co-actions { grid-template-columns: repeat(2, 1fr); }
   .co-mini-grid { grid-template-columns: 1fr 1fr; }
 }
+.co-bottom-nav.has-6-tabs { grid-template-columns: repeat(6, 1fr); }
+.co-bottom-nav.has-6-tabs button { font-size: 10.5px; }
+.co-bottom-nav.is-single-tab { grid-template-columns: 1fr; }
+.acc-pane[hidden] { display: none; }
+.acc-toolbar { display: flex; align-items: center; justify-content: space-between; margin: 10px 0; gap: 8px; }
+.co-chip-toggle { border: 1px solid var(--line); background: #fff; color: #334155; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.co-chip-toggle.selected { border-color: var(--green); background: #ecfdf5; color: var(--green); }
+.acc-stock-hint { margin: 6px 0 8px; font-size: 12.5px; }
+.acc-mt { margin-top: 14px; }
+.acc-item-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.acc-mini-btn { border: 1px solid var(--line); background: #f8fafc; color: #0f172a; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.acc-mini-btn.is-in { color: #047857; border-color: #a7f3d0; background: #ecfdf5; }
+.acc-mini-btn.is-out { color: #b45309; border-color: #fde68a; background: #fffbeb; }
+.acc-mini-btn.is-danger { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
+.co-badge.red, .co-badge.green, .co-badge.blue, .co-badge.amber { display: inline-flex; }
+
 @media (min-width: 821px) {
   .co-bottom-nav { left: 50%; right: auto; width: 560px; transform: translateX(-50%); border-radius: 18px 18px 0 0; border: 1px solid var(--line); }
 }

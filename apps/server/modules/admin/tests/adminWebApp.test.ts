@@ -132,4 +132,16 @@ describe('company admin WebApp security and usability', () => {
     ]);
     expect(partyMetrics).toEqual({ totalPatta: 5, totalWork: 260, enteredPatta: 1, enteredWork: 80 });
   });
+
+  it('offers the accessories section with quantity tracking and role-scoped navigation', () => {
+    expect(html).toContain('data-co-tab="accessories"');
+    expect(html).toContain('data-co-screen="accessories"');
+    for (const id of ['accSubTabs', 'accItemsList', 'accMoveSubmit', 'accHistoryList', 'accStatsItems', 'accAccessList', 'companyAccItemSheet']) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(javascript).toContain('isAccessoriesOnly');
+    expect(javascript).toContain('${API}/accessories/catalog');
+    expect(javascript).toContain('/accessories/access');
+    expect(css).toContain('has-6-tabs');
+  });
 });

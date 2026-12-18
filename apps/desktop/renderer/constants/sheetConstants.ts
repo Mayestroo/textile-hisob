@@ -9,6 +9,7 @@ export const SYSTEM_SHEETS = {
   MODEL_OLCHAMLARI: 'Model-olchamlari',
   KORIB_CHIQISH: 'Korib-chiqish',
   OMBOR: 'Ombor',
+  AKSESUARLAR: 'Aksesuarlar',
 } as const;
 
 export const SYSTEM_SHEET_NAMES = [
@@ -22,6 +23,7 @@ export const SYSTEM_SHEET_NAMES = [
   SYSTEM_SHEETS.MODEL_OLCHAMLARI,
   SYSTEM_SHEETS.KORIB_CHIQISH,
   SYSTEM_SHEETS.OMBOR,
+  SYSTEM_SHEETS.AKSESUARLAR,
 ] as const;
 
 export const DEFAULT_ACTIVE_SHEET = SYSTEM_SHEETS.UMUMIY;

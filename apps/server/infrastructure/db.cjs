@@ -97,6 +97,9 @@ async function resetServerDatabase(options = {}) {
       { code: 'DISPOSABLE_POSTGRES_REQUIRED' });
   }
   await p.query(`
+    DROP TABLE IF EXISTS accessory_movements CASCADE;
+    DROP TABLE IF EXISTS accessory_items CASCADE;
+    DROP TABLE IF EXISTS accessory_access_users CASCADE;
     DROP TABLE IF EXISTS worker_payout_events CASCADE;
     DROP TABLE IF EXISTS worker_payouts CASCADE;
     DROP TABLE IF EXISTS roll_movements CASCADE;

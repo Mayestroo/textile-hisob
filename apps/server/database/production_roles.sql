@@ -76,8 +76,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   cutting_scanners,
   cutter_sessions,
   cutter_login_attempts,
-  worker_payouts
+  worker_payouts,
+  accessory_items,
+  accessory_access_users
 TO novda_app;
+
+-- Accessories movements are append-only: read and insert only.
+GRANT SELECT, INSERT ON TABLE accessory_movements TO novda_app;
 
 -- Fabric roll movements are the warehouse ledger: read and insert only.
 GRANT SELECT, INSERT ON TABLE roll_movements TO novda_app;
