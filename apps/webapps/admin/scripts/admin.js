@@ -1851,13 +1851,13 @@
       return;
     }
     for (const item of filtered) {
-      const card = coText('div', 'co-card');
+      const card = coText('div', 'co-card acc-item-card');
       const top = coText('div', 'co-card-head');
       const left = coText('div');
       left.appendChild(coText('strong', '', `${item.name}${item.color ? ` (${item.color})` : ''}`));
       const meta = [item.category || 'Umumiy', item.minQty > 0 ? `min: ${fmtAccQty(item.minQty, item.unit)}` : null].filter(Boolean).join(' · ');
       left.appendChild(coText('small', 'co-muted', meta));
-      const right = coText('div');
+      const right = coText('div', 'acc-item-right');
       right.appendChild(coText('strong', item.isLowStock ? 'tone-red' : 'tone-green', fmtAccQty(item.currentQty, item.unit)));
       if (item.isLowStock) right.appendChild(coText('span', 'co-badge red', 'Kam qoldi'));
       top.append(left, right);
@@ -2000,7 +2000,7 @@
       const details = [m.movementDate, m.modelName, m.note, m.isVoided ? 'BEKOR QILINGAN' : null].filter(Boolean).join(' · ');
       left.appendChild(coText('small', '', details));
 
-      const right = coText('div');
+      const right = coText('div', 'acc-history-right');
       const sign = m.qtyDelta > 0 ? '+' : '−';
       right.appendChild(coText('strong', m.qtyDelta > 0 ? 'tone-green' : 'tone-amber', `${sign}${fmtAccQty(m.qty, m.unit)}`));
       if (m.kind !== 'VOID' && !m.isVoided) {
