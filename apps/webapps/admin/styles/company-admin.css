@@ -428,14 +428,17 @@
 .co-bulk-rate span { flex: none; }
 .co-bulk-rate input, .co-text-input {
   min-width: 0;
-  height: 42px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 12px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
   font-size: 15px;
+  line-height: normal;
   outline: none;
+  flex-shrink: 0;
 }
 .co-bulk-rate input { flex: 1; text-align: right; }
 .co-text-input { width: 100%; }
@@ -665,6 +668,7 @@
   background: var(--surface);
   animation: co-sheet 0.2s ease-out;
 }
+.co-sheet-card > * { flex-shrink: 0; }
 @keyframes co-sheet { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 .co-sheet-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .co-sheet-card h3 { font-size: 18px; font-weight: 800; }
@@ -729,6 +733,10 @@
 #accMoveKindGroup { grid-template-columns: repeat(3, 1fr); }
 #accMoveKindGroup button { font-size: 13px; padding: 0 4px; }
 select.co-text-input { cursor: pointer; background-color: var(--surface); }
+.acc-form-card { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.acc-sheet-fields { display: flex; flex-direction: column; gap: 14px; }
+.acc-field { display: flex; flex-direction: column; gap: 6px; width: 100%; flex-shrink: 0; }
+.acc-field .co-amount-box { padding: 4px 2px 8px; }
 .acc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .co-chip-toggle {
   border: 1px solid var(--line);
