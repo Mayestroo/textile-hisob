@@ -10,6 +10,7 @@ export const SYSTEM_SHEETS = {
   KORIB_CHIQISH: 'Korib-chiqish',
   OMBOR: 'Ombor',
   AKSESUARLAR: 'Aksesuarlar',
+  DAVOMAT: 'Davomat',
 } as const;
 
 export const SYSTEM_SHEET_NAMES = [
@@ -24,6 +25,7 @@ export const SYSTEM_SHEET_NAMES = [
   SYSTEM_SHEETS.KORIB_CHIQISH,
   SYSTEM_SHEETS.OMBOR,
   SYSTEM_SHEETS.AKSESUARLAR,
+  SYSTEM_SHEETS.DAVOMAT,
 ] as const;
 
 export const DEFAULT_ACTIVE_SHEET = SYSTEM_SHEETS.UMUMIY;

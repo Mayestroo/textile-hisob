@@ -1,0 +1,355 @@
+.att-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.att-date-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.att-date-input {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.att-date-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+.att-date-btn {
+  height: 38px;
+  min-width: 38px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.att-date-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-left: 4px;
+}
+
+.att-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.att-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  color: var(--text-primary);
+}
+
+.att-stat-pill.present {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+  border-color: #a7f3d0;
+}
+
+.att-stat-pill.absent {
+  background: var(--status-error-bg);
+  color: var(--status-error-text);
+  border-color: #fecaca;
+}
+
+.att-stat-pill.info {
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+  border-color: #bae6fd;
+}
+
+.att-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.att-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.att-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.att-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  max-width: 320px;
+  min-width: 190px;
+}
+
+.att-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.att-search-input {
+  width: 100%;
+  padding-left: 34px;
+}
+
+.att-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.att-filter-pill {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.att-filter-pill:hover {
+  background: var(--bg-surface-subtle);
+}
+
+.att-filter-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.att-filter-pill.active.absent {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.att-table-wrap {
+  overflow-x: auto;
+}
+
+.att-table .att-col-check {
+  width: 52px;
+  text-align: center;
+}
+
+.att-table .att-col-id {
+  width: 60px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.att-table .att-col-status {
+  width: 108px;
+}
+
+.att-table .att-col-rate {
+  width: 150px;
+}
+
+.att-table .att-col-days {
+  width: 105px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.att-table .att-col-oklad {
+  width: 170px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.att-table .att-col-note {
+  width: 210px;
+}
+
+.att-row {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.att-row:hover td {
+  background: var(--bg-surface-subtle);
+}
+
+.att-row.absent td {
+  background: #fef2f2;
+}
+
+.att-row.absent:hover td {
+  background: #fee2e2;
+}
+
+.att-checkbox {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.att-worker-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.att-row.absent .att-worker-name {
+  color: #991b1b;
+}
+
+.att-worker-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-left: 8px;
+  font-weight: 500;
+}
+
+.att-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.att-badge.present {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+}
+
+.att-badge.absent {
+  background: var(--status-error-bg);
+  color: var(--status-error-text);
+}
+
+.att-rate-input {
+  width: 132px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.att-oklad-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.att-oklad-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.att-oklad-sync {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.att-oklad-sync.synced {
+  color: var(--status-success-text);
+}
+
+.att-oklad-sync.pending {
+  color: #b45309;
+}
+
+.att-note-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.att-sync-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.att-date-chip {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.att-date-chip:hover {
+  background: #fee2e2;
+}
+
+.att-row-saving {
+  opacity: 0.65;
+}
+
+.att-day-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}

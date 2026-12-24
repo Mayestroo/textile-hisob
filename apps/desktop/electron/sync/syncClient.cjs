@@ -50,6 +50,13 @@ function isPayoutPath(path) {
     && /^\/api\/payouts\/(list|mark)(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
 }
 
+// A worker attendance ("Davomat") API path with an optional simple query string; no host, no "..".
+function isAttendancePath(path) {
+  return typeof path === 'string'
+    && path.length <= 512
+    && /^\/api\/attendance\/(day|summary|mark|mark-bulk|confirm-day|rates|set-rate)(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
+}
+
 class SyncClient {
   constructor(config = {}) {
     this.baseUrl = resolveApiBaseUrl({ baseUrl: config.baseUrl, env: process.env, allowHttp: config.allowHttp === true });
@@ -476,6 +483,28 @@ class SyncClient {
     return data;
   }
 
+  /**
+   * Daily worker attendance ("Davomat") call. Only /api/attendance/* paths are allowed.
+   */
+  async attendanceRequest(method, path, body) {
+    if (!['GET', 'POST'].includes(method) || !isAttendancePath(path)) {
+      throw new SyncError('Invalid attendance request', 'INVALID_ATTENDANCE_REQUEST', 0);
+    }
+    const res = await this.fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      const error = new SyncError(data.error?.message || 'Attendance request failed',
+        data.error?.code || `HTTP_${res.status}`, res.status, data.error?.details || null);
+      if (res.status >= 500) error.isTransient = true;
+      throw error;
+    }
+    return data;
+  }
+
   async revokeOperator() {
     const res = await this.fetchWithTimeout(`${this.baseUrl}/api/auth/operator/revoke`, { method: 'POST', headers: this.getHeaders() });
     const data = await res.json().catch(() => ({}));
@@ -612,6 +641,7 @@ module.exports = {
   isWarehousePath,
   isAccessoriesPath,
   isPayoutPath,
+  isAttendancePath,
   SyncClient,
   SyncError,
   SyncNetworkError

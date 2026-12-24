@@ -78,7 +78,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   cutter_login_attempts,
   worker_payouts,
   accessory_items,
-  accessory_access_users
+  accessory_access_users,
+  worker_attendance,
+  worker_attendance_days,
+  worker_attendance_rates
 TO novda_app;
 
 -- Accessories movements are append-only: read and insert only.
@@ -89,6 +92,9 @@ GRANT SELECT, INSERT ON TABLE roll_movements TO novda_app;
 
 -- Salary payout marks keep an append-only audit: read and insert only.
 GRANT SELECT, INSERT ON TABLE worker_payout_events TO novda_app;
+
+-- Worker attendance events are append-only: read and insert only.
+GRANT SELECT, INSERT ON TABLE worker_attendance_events TO novda_app;
 
 -- Resolution evidence is append-only. Application code can read/insert but
 -- cannot mutate or delete fences and audit rows.

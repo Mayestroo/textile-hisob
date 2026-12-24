@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   chooseSerialPort: (portId) => ipcRenderer.invoke('serial-port-choose', portId),
   PayoutRequest: (args) => ipcRenderer.invoke('payout-request', args),
+  AttendanceRequest: (args) => ipcRenderer.invoke('attendance-request', args),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   checkAppUpdate: () => ipcRenderer.invoke('app-update-check'),
   downloadAppUpdate: () => ipcRenderer.invoke('download-app-update'),

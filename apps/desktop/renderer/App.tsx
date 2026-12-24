@@ -15,6 +15,7 @@ const AmallarJurnaliView = React.lazy(() => import('./features/journal/AmallarJu
 const AllocationReviewView = React.lazy(() => import('./features/review/AllocationReviewView').then(m => ({ default: m.AllocationReviewView })));
 const WarehouseView = React.lazy(() => import('./features/warehouse/WarehouseView').then(m => ({ default: m.WarehouseView })));
 const AccessoriesView = React.lazy(() => import('./features/accessories/AccessoriesView').then(m => ({ default: m.AccessoriesView })));
+const AttendanceView = React.lazy(() => import('./features/attendance/AttendanceView').then(m => ({ default: m.AttendanceView })));
 const ModelSizesView = React.lazy(() => import('./features/models/ModelSizesView').then(m => ({ default: m.ModelSizesView })));
 
 import { NewOperationModal } from './features/models/modals/NewOperationModal';
@@ -290,6 +291,22 @@ export const App: React.FC = () => {
           }
         >
           <AccessoriesView />
+        </PermissionGuard>
+      );
+    }
+
+    if (activeSheet === SYSTEM_SHEETS.DAVOMAT) {
+      return (
+        <PermissionGuard
+          permission="view:workers"
+          fallback={
+            <AccessDenied
+              requiredPermission="view:workers"
+              message="Davomat bo'limi faqat Administrator va Ma'lumot kirituvchi uchun ochiq."
+            />
+          }
+        >
+          <AttendanceView />
         </PermissionGuard>
       );
     }

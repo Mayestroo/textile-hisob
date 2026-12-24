@@ -15,6 +15,7 @@ const { registerWorkerRoutes } = require('./modules/workers/workerRoutes.cjs');
 const { registerAdminDashboardRoutes } = require('./modules/admin/adminDashboardRoutes.cjs');
 const { registerWarehouseDeviceRoutes, registerCuttingRoutes } = require('./modules/warehouse/warehouseRoutes.cjs');
 const { registerAccessoriesDeviceRoutes } = require('./modules/accessories/accessoriesRoutes.cjs');
+const { registerAttendanceDeviceRoutes } = require('./modules/attendance/attendanceRoutes.cjs');
 const { getPeriodArchive } = require('./modules/sync/workbookOperations.cjs');
 const { createAllocationResolutionHandler, createAllocationReviewListHandler, readAudit } = require('./modules/sync/allocationResolution.cjs');
 const { createWorker } = require('./modules/workers/workerCreation.cjs');
@@ -194,6 +195,9 @@ function buildFastifyServer(options = {}) {
 
     // Salary payouts ("Oylik berildi") on the Umumiy hisobot sheet.
     registerPayoutDeviceRoutes(apiScope, { pool, businessMutationFence });
+
+    // Daily worker attendance ("Davomat").
+    registerAttendanceDeviceRoutes(apiScope, { pool, businessMutationFence });
 
     // Party Sequence Leases Endpoints
     apiScope.post('/api/leases/party', { preHandler: businessMutationFence }, leasesHandler.acquirePartyLease);

@@ -1,4 +1,5 @@
 import {
+  CalendarCheck,
   ClipboardCheck,
   ChevronsLeft,
   ChevronsRight,
@@ -558,6 +559,18 @@ export const SheetTabs: React.FC = () => {
             >
               <Package size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
               <span className="excel-sidebar-nav-label">Aksesuarlar</span>
+            </button>
+
+            {/* 3e. Davomat — kunlik ishchilar davomati */}
+            <button
+              type="button"
+              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.DAVOMAT ? 'active' : ''}`}
+              onClick={() => handleSheetClick(SYSTEM_SHEETS.DAVOMAT)}
+              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.DAVOMAT)}
+              title="Kunlik ishchilar davomati (hamma belgilangan, kelmaganlarni olib tashlash)"
+            >
+              <CalendarCheck size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+              <span className="excel-sidebar-nav-label">Davomat</span>
             </button>
 
             {/* 4. Konveyer */}
