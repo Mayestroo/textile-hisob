@@ -7,13 +7,13 @@
   <meta name="theme-color" content="#ffffff" />
   <meta name="color-scheme" content="light" />
   <meta name="supported-color-schemes" content="light" />
-  <meta name="novda-admin-webapp-version" content="-20261206" />
+  <meta name="novda-admin-webapp-version" content="-20261224" />
   <title>Novda — Boshqaruv paneli</title>
-  <link rel="stylesheet" href="/admin-app/admin.css" />
-  <link rel="stylesheet" href="/admin-app/company-admin.css" />
+  <link rel="stylesheet" href="/admin-app/admin.css?v=20261224" />
+  <link rel="stylesheet" href="/admin-app/company-admin.css?v=20261224" />
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <script src="/admin-app/financial-intent.js" defer></script>
-  <script src="/admin-app/admin.js" defer></script>
+  <script src="/admin-app/admin.js?v=20261224" defer></script>
 </head>
 
 <body>
@@ -135,6 +135,15 @@
             <small id="companyWarningSubtitle">Bu ishlar summasi hisoblanmagan</small>
           </div>
           <button id="companyWarningAction" data-co-go="models" type="button">Narx qo‘yish</button>
+        </div>
+
+        <div id="companyDeviceWarning" class="co-warning" hidden>
+          <svg class="co-i co-warning-icon"><use href="#i-shield"/></svg>
+          <div>
+            <strong id="companyDeviceWarningTitle">Qurilmalar tasdiq kutmoqda</strong>
+            <small>Superadmin tasdiqlashi kerak</small>
+          </div>
+          <button id="companyDeviceWarningBtn" type="button">Ochish</button>
         </div>
 
         <article class="co-card co-daily">

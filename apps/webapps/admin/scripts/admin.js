@@ -2212,6 +2212,9 @@
       badge.textContent = String(pendingCount);
       badge.hidden = pendingCount === 0;
     }
+    const warning = byId('companyDeviceWarning');
+    if (warning) warning.hidden = !state.access?.activationAdmin || pendingCount === 0;
+    setText('companyDeviceWarningTitle', `${pendingCount} ta qurilma aktivatsiya kutmoqda`);
     setText('companyActivationsSub', pendingCount
       ? `${pendingCount} ta kutilmoqda · ${approvedCount} ta faol`
       : `${approvedCount} ta faol qurilma`);
@@ -2509,6 +2512,11 @@
     });
 
     byId('companyActivationsBtn').addEventListener('click', () => {
+      if (!state.access?.activationAdmin) return;
+      coShowScreen('activations', 'settings');
+      void loadDeviceActivations().catch((error) => coToast(`Ma’lumotlar olinmadi: ${errorText(error)}`, 'error'));
+    });
+    byId('companyDeviceWarningBtn')?.addEventListener('click', () => {
       if (!state.access?.activationAdmin) return;
       coShowScreen('activations', 'settings');
       void loadDeviceActivations().catch((error) => coToast(`Ma’lumotlar olinmadi: ${errorText(error)}`, 'error'));
