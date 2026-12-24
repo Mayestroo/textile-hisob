@@ -171,6 +171,7 @@ services:
       ADMIN_BOT_TOKEN_FILE: /run/secrets/admin-bot-token
       NOVDA_ADMIN_REPORT_CHANNEL_IDS: ${NOVDA_ADMIN_REPORT_CHANNEL_IDS:-}
       NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID: ${NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID:-}
+      NOVDA_ACTIVATION_ADMIN_IDS: ${NOVDA_ACTIVATION_ADMIN_IDS:-1526974123}
     depends_on:
       novda-api:
         condition: service_healthy

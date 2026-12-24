@@ -25,6 +25,18 @@ ADMIN_WEBAPP_URL = ""
 ADMIN_WEBAPP_SESSION_SECRET = ""
 ADMIN_REPORT_CHANNEL_IDS = []
 ADMIN_REPORT_CHANNEL_COMPANY_ID = ""
+DEFAULT_ACTIVATION_ADMIN_IDS = "1526974123"
+
+
+def parse_id_set(raw):
+    return {
+        item.strip()
+        for item in re.split(r"[\s,]+", str(raw or ""))
+        if re.fullmatch(r"\d{1,24}", item.strip())
+    }
+
+
+ACTIVATION_ADMIN_IDS = parse_id_set(os.environ.get("NOVDA_ACTIVATION_ADMIN_IDS", DEFAULT_ACTIVATION_ADMIN_IDS))
 TASHKENT_TZ = timezone(timedelta(hours=5))
 LAST_DAILY_REPORT_DATE = None
 PORT = int(os.environ.get("PORT", "8080"))
@@ -440,13 +452,73 @@ def format_accessories_summary_message(report):
     return "\n".join(lines)
 
 
+def is_activation_admin_command(telegram_id, command):
+    return command == "/revoke" and str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS
+
+
+def handle_revoke_command(telegram_id, args):
+    actor_id = str(telegram_id or "").strip()
+    if actor_id not in ACTIVATION_ADMIN_IDS:
+        return None
+    if not args:
+        try:
+            data = api_request("GET", f"/api/admin/activation/devices/approved?adminTelegramId={urllib.parse.quote(actor_id)}")
+        except RuntimeError as error:
+            return f"Qurilmalar ro'yxatini yuklab bo'lmadi: <code>{html.escape(str(error))}</code>"
+        devices = data.get("devices") or []
+        if not devices:
+            return "Hozirda tasdiqlangan (APPROVED) qurilmalar yo'q."
+        lines = ["💻 <b>Tasdiqlangan qurilmalar (APPROVED):</b>", ""]
+        for item in devices[:20]:
+            machine_id = html.escape(str(item.get("machineId") or ""))
+            company_id = html.escape(str(item.get("companyId") or "-"))
+            role = html.escape(str(item.get("role") or "-"))
+            lines.append(f"• <code>{machine_id}</code> · {company_id} · {role}")
+        lines.append("")
+        lines.append("Bekor qilish uchun: <code>/revoke HWID</code> (masalan: <code>/revoke 1F53-</code>)")
+        return "\n".join(lines)
+
+    target = str(args[0] or "").strip()
+    try:
+        res = api_request("POST", "/api/admin/activation/devices/revoke", {
+            "adminTelegramId": actor_id,
+            "target": target,
+        })
+    except RuntimeError as error:
+        code = str(error)
+        if code == "INVALID_DEVICE_TARGET":
+            return "Qurilma kodi noto'g'ri. Kamida 4 ta belgi (masalan: <code>/revoke 1F53-</code>) yoki to'liq HWID kiriting."
+        if code == "ACTIVATION_REQUEST_NOT_FOUND":
+            return f"<code>{html.escape(target)}</code> bo'yicha tasdiqlangan (APPROVED) qurilma topilmadi."
+        if code == "AMBIGUOUS_DEVICE_TARGET":
+            return f"<code>{html.escape(target)}</code> bo'yicha bir nechta qurilma topildi. To'liq HWID kiriting."
+        if code == "ADMIN_TELEGRAM_ID_NOT_AUTHORIZED":
+            return "Sizda qurilma aktivatsiyasini bekor qilish huquqi yo'q."
+        return f"Bekor qilib bo'lmadi: <code>{html.escape(code)}</code>"
+
+    revoked = res.get("revoked") or {}
+    return (
+        f"✅ <b>Qurilma aktivatsiyasi bekor qilindi (REVOKED)</b>\n\n"
+        f"💻 HWID: <code>{html.escape(str(revoked.get('machineId') or target))}</code>\n"
+        f"🏢 Kompaniya: {html.escape(str(revoked.get('companyId') or '-'))}\n"
+        f"🔑 Rol: {html.escape(str(revoked.get('role') or '-'))}\n"
+        f"🆔 Request: <code>{html.escape(str(revoked.get('requestId') or '-'))}</code>\n\n"
+        "Endi o'sha kompyuterda <code>license.lic</code>, <code>activation-request-*.json</code> va "
+        "<code>credentials/*.enc.json</code> fayllarini o'chirib dasturni qayta ochish mumkin "
+        "(<code>NovdaData</code> ga tegmang)."
+    )
+
+
 def handle_admin_command(telegram_id, text, access=None):
     parts = str(text or "").strip().split()
     if not parts:
         return None
     command = parts[0].split("@", 1)[0].lower()
-    if command not in ADMIN_COMMANDS:
+    is_revoke = is_activation_admin_command(telegram_id, command)
+    if command not in ADMIN_COMMANDS and not is_revoke:
         return None
+    if is_revoke:
+        return handle_revoke_command(telegram_id, parts[1:])
     if access is None:
         access = get_admin_access(telegram_id)
     if not isinstance(access, dict) or not isinstance(access.get("companyIds"), list) or not access["companyIds"]:
@@ -521,7 +593,9 @@ def handle_admin_command(telegram_id, text, access=None):
         "/hisobot — bugungi ishlab chiqarish\n"
         "/kecha — kechagi ishlab chiqarish\n"
         "/hisobot 01.12 — tanlangan sana\n"
-        "/aksesuar — aksesuarlar qoldig'i va kirim-chiqimi\n\n"
+        "/aksesuar — aksesuarlar qoldig'i va kirim-chiqimi\n"
+        + ("/revoke — tasdiqlangan qurilmalar va aktivatsiyani bekor qilish\n" if str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS else "")
+        + "\n"
         "🕟 Kunlik hisobot har kuni 16:30 da avtomatik yuboriladi."
     )
 
@@ -575,7 +649,17 @@ def process_update(update):
             or str(chat_id) != str(telegram_id)):
         return
     command = str(text).strip().split(maxsplit=1)[0].split("@", 1)[0].lower()
-    if command not in ADMIN_COMMANDS:
+    if command not in ADMIN_COMMANDS and not is_activation_admin_command(telegram_id, command):
+        return
+    if is_activation_admin_command(telegram_id, command):
+        try:
+            response = handle_admin_command(telegram_id, text)
+            if response:
+                send_message(chat_id, response, admin_webapp_keyboard())
+        except RuntimeError as error:
+            send_message(chat_id, f"Amal bajarilmadi: <code>{html.escape(str(error))}</code>")
+        except Exception:
+            send_message(chat_id, "Amal bajarilmadi. Xavfsizlik uchun tafsilotlar bot jurnaliga yozilmadi.")
         return
     try:
         access = get_admin_access(telegram_id)
@@ -809,7 +893,7 @@ def run_polling():
 def configure():
     global BOT_TOKEN, ADMIN_API_TOKEN, API_BASE_URL
     global ADMIN_WEBAPP_URL, ADMIN_WEBAPP_SESSION_SECRET, CONFIGURATION_READY
-    global ADMIN_REPORT_CHANNEL_IDS, ADMIN_REPORT_CHANNEL_COMPANY_ID
+    global ADMIN_REPORT_CHANNEL_IDS, ADMIN_REPORT_CHANNEL_COMPANY_ID, ACTIVATION_ADMIN_IDS
     BOT_TOKEN = read_secret("ADMIN_BOT_TOKEN", "ADMIN_BOT_TOKEN_FILE")
     ADMIN_API_TOKEN = read_secret("NOVDA_ADMIN_API_TOKEN")
     API_BASE_URL = os.environ.get("NOVDA_ADMIN_API_URL", "").strip()
@@ -821,6 +905,8 @@ def configure():
         if chat_id.strip()
     ]
     ADMIN_REPORT_CHANNEL_COMPANY_ID = os.environ.get("NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID", "").strip()
+    raw_activation_admins = read_secret("NOVDA_ACTIVATION_ADMIN_IDS") or DEFAULT_ACTIVATION_ADMIN_IDS
+    ACTIVATION_ADMIN_IDS = parse_id_set(raw_activation_admins)
     webapp_url_ready = is_canonical_admin_webapp_url(ADMIN_WEBAPP_URL)
     CONFIGURATION_READY = bool(
         BOT_TOKEN and ADMIN_API_TOKEN and API_BASE_URL

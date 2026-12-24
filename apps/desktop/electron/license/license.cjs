@@ -18,7 +18,8 @@ const DEFAULT_LICENSE_VERIFICATION_KEYS = Object.freeze([
 const {
   storeDeviceCredential,
   readDeviceCredential,
-  deleteDeviceCredential
+  deleteDeviceCredential,
+  writeAtomicDurable
 } = require('../security/deviceCredentialStore.cjs');
 
 const LICENSE_SCHEMA = 'novda-license-v1';
@@ -146,19 +147,22 @@ function getLicenseFilePath(userDataDir) {
   return path.join(userDataDir, 'license.lic');
 }
 
+function getLicenseBackupFilePath(userDataDir) {
+  return path.join(userDataDir, 'license.lic.bak');
+}
+
 function persistVerifiedActivation(userDataDir, machineId, record, publicKey) {
   const verified = verifyActivationRecord(machineId, record, publicKey);
   if (!verified.valid) return { success: false, error: verified.reason };
   if (verified.payload.status !== 'active') return { success: false, error: 'Litsenziya faol emas yoki bekor qilingan' };
-  const data = { payload: verified.payload, signature: verified.signature, persistedAt: new Date().toISOString() };
+  const serialized = JSON.stringify({ payload: verified.payload, signature: verified.signature, persistedAt: new Date().toISOString() });
   const target = getLicenseFilePath(userDataDir);
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const backup = getLicenseBackupFilePath(userDataDir);
   try {
-    fs.writeFileSync(temp, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temp, target);
+    writeAtomicDurable(target, serialized, { mode: 0o600, flag: 'w' });
+    try { writeAtomicDurable(backup, serialized, { mode: 0o600, flag: 'w' }); } catch {}
     return { success: true, licenseInfo: verified.payload };
   } catch (err) {
-    try { fs.unlinkSync(temp); } catch {}
     return { success: false, error: `Litsenziyani saqlashda xatolik: ${err.message}` };
   }
 }
@@ -174,12 +178,22 @@ function statusFromVerified(verified, machineId) {
 
 function checkLicenseStatus(userDataDir, publicKey) {
   const machineId = getHardwareId();
-  try {
-    const data = JSON.parse(fs.readFileSync(getLicenseFilePath(userDataDir), 'utf8'));
-    const verified = verifyActivationRecord(machineId, data, publicKey);
-    if (verified.valid && verified.payload.status === 'active') return statusFromVerified(verified, machineId);
-    if (verified.valid && verified.payload.status === 'revoked') return pendingStatus(machineId, 'Litsenziya administrator tomonidan bekor qilingan');
-  } catch {}
+  const primaryPath = getLicenseFilePath(userDataDir);
+  const backupPath = getLicenseBackupFilePath(userDataDir);
+  for (const candidatePath of [primaryPath, backupPath]) {
+    try {
+      const raw = fs.readFileSync(candidatePath, 'utf8');
+      const data = JSON.parse(raw);
+      const verified = verifyActivationRecord(machineId, data, publicKey);
+      if (verified.valid && verified.payload.status === 'active') {
+        if (candidatePath === backupPath) {
+          try { writeAtomicDurable(primaryPath, raw, { mode: 0o600, flag: 'w' }); } catch {}
+        }
+        return statusFromVerified(verified, machineId);
+      }
+      if (verified.valid && verified.payload.status === 'revoked') return pendingStatus(machineId, 'Litsenziya administrator tomonidan bekor qilingan');
+    } catch {}
+  }
   return pendingStatus(machineId);
 }
 
@@ -216,30 +230,51 @@ function decryptActivationRequestToken(value, options = {}) {
   return safeStorage.decryptString(Buffer.from(value, 'hex'));
 }
 
+function parseActivationRequestStateFile(targetPath, machineId, options = {}) {
+  const raw = fs.readFileSync(targetPath, 'utf8');
+  const storedState = JSON.parse(raw);
+  const encryptedToken = storedState.requestTokenCiphertext;
+  let requestToken = storedState.requestToken || '';
+  if (!requestToken && typeof encryptedToken === 'string' && /^[a-f0-9]+$/i.test(encryptedToken)) {
+    requestToken = decryptActivationRequestToken(encryptedToken, options);
+  }
+  const state = { ...storedState, requestToken: requestToken || null };
+  if (state.machineId !== machineId
+    || typeof state.requestId !== 'string'
+    || !/^[0-9a-f-]{36}$/i.test(state.requestId)
+    || (state.requestToken !== null && state.requestToken !== undefined
+      && (typeof state.requestToken !== 'string' || !/^[a-f0-9]{64}$/.test(state.requestToken)))
+    || (state.requestTokenCiphertext !== undefined
+      && (typeof state.requestTokenCiphertext !== 'string' || !/^[a-f0-9]+$/i.test(state.requestTokenCiphertext)))
+    || (state.credentialCompanyId !== undefined && !isValidCompanyId(state.credentialCompanyId))) {
+    throw new Error('Activation request state is invalid');
+  }
+  return { state, raw };
+}
+
 function loadOrCreateActivationRequest(userDataDir, machineId, options = {}) {
   const filePath = activationRequestFilePath(userDataDir, machineId);
+  const backupPath = `${filePath}.bak`;
+  let primaryError = null;
   try {
-    const storedState = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    const encryptedToken = storedState.requestTokenCiphertext;
-    let requestToken = storedState.requestToken || '';
-    if (!requestToken && typeof encryptedToken === 'string' && /^[a-f0-9]+$/i.test(encryptedToken)) {
-      requestToken = decryptActivationRequestToken(encryptedToken, options);
-    }
-    const state = { ...storedState, requestToken: requestToken || null };
-    if (state.machineId !== machineId
-      || typeof state.requestId !== 'string'
-      || !/^[0-9a-f-]{36}$/i.test(state.requestId)
-      || (state.requestToken !== null && state.requestToken !== undefined
-        && (typeof state.requestToken !== 'string' || !/^[a-f0-9]{64}$/.test(state.requestToken)))
-      || (state.requestTokenCiphertext !== undefined
-        && (typeof state.requestTokenCiphertext !== 'string' || !/^[a-f0-9]+$/i.test(state.requestTokenCiphertext)))
-      || (state.credentialCompanyId !== undefined && !isValidCompanyId(state.credentialCompanyId))) {
-      throw new Error('Activation request state is invalid');
-    }
+    const { state } = parseActivationRequestStateFile(filePath, machineId, options);
     if (state.requestToken && !state.requestTokenCiphertext) saveActivationRequestState(filePath, state, options);
     return { filePath, state };
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
+    primaryError = error;
+    if (error?.code !== 'ENOENT') {
+      try {
+        const { state, raw } = parseActivationRequestStateFile(backupPath, machineId, options);
+        try { writeAtomicDurable(filePath, raw, { mode: 0o600, flag: 'wx' }); } catch {}
+        return { filePath, state };
+      } catch {}
+      throw primaryError;
+    }
+    try {
+      const { state, raw } = parseActivationRequestStateFile(backupPath, machineId, options);
+      try { writeAtomicDurable(filePath, raw, { mode: 0o600, flag: 'wx' }); } catch {}
+      return { filePath, state };
+    } catch {}
   }
 
   const state = {
@@ -258,21 +293,18 @@ function loadOrCreateActivationRequest(userDataDir, machineId, options = {}) {
 }
 
 function saveActivationRequestState(filePath, state, options = {}) {
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    const safeState = { ...state };
-    const requestToken = safeState.requestToken;
-    delete safeState.requestToken;
-    delete safeState.requestTokenCiphertext;
-    if (typeof requestToken === 'string' && requestToken) {
-      safeState.requestTokenCiphertext = encryptActivationRequestToken(requestToken, options);
-    }
-    fs.writeFileSync(tempPath, JSON.stringify(safeState), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    fs.renameSync(tempPath, filePath);
-  } catch (error) {
-    try { fs.unlinkSync(tempPath); } catch {}
-    throw error;
+  const safeState = { ...state };
+  const requestToken = safeState.requestToken;
+  delete safeState.requestToken;
+  delete safeState.requestTokenCiphertext;
+  if (typeof requestToken === 'string' && requestToken) {
+    safeState.requestTokenCiphertext = encryptActivationRequestToken(requestToken, options);
   }
+  const serialized = JSON.stringify(safeState);
+  writeAtomicDurable(filePath, serialized, { mode: 0o600, flag: 'wx' });
+  try {
+    writeAtomicDurable(`${filePath}.bak`, serialized, { mode: 0o600, flag: 'wx' });
+  } catch {}
 }
 
 function activationApiUrl(baseUrl, pathname, allowHttp = false) {
@@ -399,12 +431,16 @@ async function checkRemoteActivation(userDataDir, options = {}) {
       const activationStatus = checkLicenseStatus(userDataDir, options.publicKey);
       try {
         const saveCredential = options.storeDeviceCredential || storeDeviceCredential;
-        saveCredential(activationStatus.companyId, requestToken, { deviceId: machineId });
-        saveActivationRequestState(filePath, {
-          ...state,
-          requestToken: null,
-          credentialCompanyId: activationStatus.companyId
-        }, options);
+        if (readCredential(activationStatus.companyId) !== requestToken) {
+          saveCredential(activationStatus.companyId, requestToken, { deviceId: machineId });
+        }
+        if (state.requestToken || state.credentialCompanyId !== activationStatus.companyId) {
+          saveActivationRequestState(filePath, {
+            ...state,
+            requestToken: null,
+            credentialCompanyId: activationStatus.companyId
+          }, options);
+        }
         return { ...activationStatus, deviceCredentialReady: true };
       } catch (error) {
         return {
@@ -421,7 +457,9 @@ async function checkRemoteActivation(userDataDir, options = {}) {
           try { (options.deleteDeviceCredential || deleteDeviceCredential)(localStatus.companyId); } catch {}
         }
         try { fs.unlinkSync(getLicenseFilePath(userDataDir)); } catch {}
+        try { fs.unlinkSync(getLicenseBackupFilePath(userDataDir)); } catch {}
         try { fs.unlinkSync(filePath); } catch {}
+        try { fs.unlinkSync(`${filePath}.bak`); } catch {}
         return pendingStatus(machineId, 'Litsenziya administrator tomonidan bekor qilingan');
       }
       return localStatus.isActivated ? localStatus : pendingStatus(machineId, 'Bekor qilish yozuvi imzo tekshiruvidan o‘tmadi');

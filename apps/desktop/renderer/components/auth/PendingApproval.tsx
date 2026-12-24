@@ -10,9 +10,10 @@ import { useWorkbookStore } from '../../store/workbookStore';
 
 interface PendingApprovalProps {
   isBlocked?: boolean;
+  isMissingCredential?: boolean;
 }
 
-export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: propBlocked }) => {
+export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: propBlocked, isMissingCredential: propMissingCredential }) => {
   const licenseStatus = useWorkbookStore((s) => s.licenseStatus);
   const authCompanyId = useAuthStore((s) => s.companyId);
   const authDeviceId = useAuthStore((s) => s.deviceId);
@@ -25,8 +26,9 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
   const deviceId = licenseStatus?.machineId || authDeviceId || 'DEVICE-HWID-PENDING';
 
   const isBlocked = propBlocked || licenseStatus?.isBlocked;
+  const isMissingCredential = Boolean(propMissingCredential || licenseStatus?.deviceCredentialReady === false);
   const isActivated = licenseStatus?.isActivated;
-  const isMissingCompany = !isBlocked && isActivated && !companyId;
+  const isMissingCompany = !isBlocked && !isMissingCredential && isActivated && !companyId;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(deviceId);
@@ -81,7 +83,7 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             width: '64px',
             height: '64px',
             borderRadius: 'var(--radius-full)',
-            backgroundColor: isBlocked
+            backgroundColor: isBlocked || isMissingCredential
               ? 'rgba(239, 68, 68, 0.15)'
               : isMissingCompany
               ? 'rgba(59, 130, 246, 0.15)'
@@ -91,7 +93,7 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             justifyContent: 'center',
             margin: '0 auto 20px',
             border: `1.5px solid ${
-              isBlocked
+              isBlocked || isMissingCredential
                 ? 'rgba(239, 68, 68, 0.35)'
                 : isMissingCompany
                 ? 'rgba(59, 130, 246, 0.35)'
@@ -99,7 +101,7 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             }`
           }}
         >
-          {isBlocked ? (
+          {isBlocked || isMissingCredential ? (
             <ShieldAlert size={32} color="#ef4444" />
           ) : isMissingCompany ? (
             <Building2 size={32} color="#3b82f6" />
@@ -111,6 +113,8 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
         <h1 style={{ fontSize: '23px', fontWeight: 800, marginBottom: '10px' }}>
           {isBlocked
             ? "Qurilma Bloklangan"
+            : isMissingCredential
+            ? "Qurilma Xavfsiz Kaliti Topilmadi"
             : isMissingCompany
             ? "Korxona (Sex) Biriktirilmagan"
             : "Tasdiq Kutilmoqda..."}
@@ -120,6 +124,10 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
           {isBlocked ? (
             <>
               {licenseStatus?.message || "Ushbu qurilma administrator tomonidan bloklangan. Dasturdan foydalanish uchun adminga murojaat qiling."}
+            </>
+          ) : isMissingCredential ? (
+            <>
+              Elektr uzilishi yoki Windows foydalanuvchisi o'zgargani sabab qurilmaning shifrlangan kaliti (<code>DEVICE_CREDENTIAL_REQUIRED</code>) o'qilmadi. Tiklash uchun administrator Telegram botda ushbu qurilmaning eski aktivatsiyasini bekor qilib qayta tasdiqlashi kerak.
             </>
           ) : isMissingCompany ? (
             <>

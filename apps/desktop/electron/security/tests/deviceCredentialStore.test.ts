@@ -10,7 +10,8 @@ const {
   readDeviceCredential,
   deleteDeviceCredential,
   hasDeviceCredential,
-  getCredentialFilePath
+  getCredentialFilePath,
+  getBackupCredentialFilePath
 } = require('../deviceCredentialStore.cjs');
 
 // Mock safeStorage implementation for Vitest/Node environment
@@ -187,5 +188,47 @@ describe('DeviceCredentialStore Unit & Security Tests', () => {
       expect(err.message).not.toContain(secretToken);
       expect(err.message).toContain('SECURITY_ERROR');
     }
+  });
+
+  it('9. recovers seamlessly from backup when primary file is NUL-corrupted after power loss', () => {
+    const companyId = 'comp_novda';
+    const secret = 'power_loss_resilient_token_123';
+
+    storeDeviceCredential(companyId, secret, {
+      safeStorage: mockSafeStorage,
+      baseDir: testBaseDir
+    });
+
+    const primaryPath = getCredentialFilePath(companyId, testBaseDir);
+    const backupPath = getBackupCredentialFilePath(companyId, testBaseDir);
+    expect(fs.existsSync(backupPath)).toBe(true);
+
+    // Simulate power loss leaving NUL bytes in primary credential file
+    fs.writeFileSync(primaryPath, Buffer.alloc(128, 0));
+
+    expect(hasDeviceCredential(companyId, { baseDir: testBaseDir })).toBe(true);
+    const recovered = readDeviceCredential(companyId, {
+      safeStorage: mockSafeStorage,
+      baseDir: testBaseDir
+    });
+    expect(recovered).toBe(secret);
+
+    // Primary file should be self-healed back to valid JSON
+    const healed = JSON.parse(fs.readFileSync(primaryPath, 'utf8'));
+    expect(healed.companyId).toBe(companyId);
+  });
+
+  it('10. deletion removes both primary and backup credential files', () => {
+    const companyId = 'comp_novda';
+    storeDeviceCredential(companyId, 'secret_to_delete', {
+      safeStorage: mockSafeStorage,
+      baseDir: testBaseDir
+    });
+    const backupPath = getBackupCredentialFilePath(companyId, testBaseDir);
+    expect(fs.existsSync(backupPath)).toBe(true);
+
+    expect(deleteDeviceCredential(companyId, { baseDir: testBaseDir })).toBe(true);
+    expect(fs.existsSync(backupPath)).toBe(false);
+    expect(hasDeviceCredential(companyId, { baseDir: testBaseDir })).toBe(false);
   });
 });

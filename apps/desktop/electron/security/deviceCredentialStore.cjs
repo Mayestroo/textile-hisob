@@ -78,6 +78,73 @@ function getCredentialFilePath(companyId, baseDir) {
   return path.join(dir, `${companyId}.enc.json`);
 }
 
+function getBackupCredentialFilePath(companyId, baseDir) {
+  if (!isSafeCompanyId(companyId)) {
+    throw new Error(`SECURITY_ERROR: Invalid or unsafe company ID "${companyId}"`);
+  }
+  const dir = getCredentialsDir(baseDir);
+  return path.join(dir, `${companyId}.enc.bak.json`);
+}
+
+let tempCounter = 0;
+
+/**
+ * Atomically persists UTF-8 text to disk by flushing file data to hardware
+ * (fsync) before renaming over the target path so abrupt power loss cannot
+ * leave an empty or NUL-filled target file.
+ *
+ * @param {string} targetPath
+ * @param {string} content
+ * @param {object} [options={}]
+ */
+function writeAtomicDurable(targetPath, content, options = {}) {
+  const mode = options.mode ?? 0o600;
+  const flag = options.flag ?? 'wx';
+  tempCounter += 1;
+  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${tempCounter}.tmp`;
+  let fd = null;
+  try {
+    fd = fs.openSync(tempPath, flag, mode);
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tempPath, targetPath);
+  } catch (err) {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw err;
+  }
+}
+
+function parseCredentialRecord(rawContent, companyId) {
+  const record = JSON.parse(rawContent);
+  if (!record || record.companyId !== companyId) return null;
+  if (!record.encryptedCredential || typeof record.encryptedCredential !== 'string') return null;
+  return record;
+}
+
+function tryReadEncryptedCredential(targetPath, companyId, safeStorage) {
+  if (!fs.existsSync(targetPath)) {
+    return { ok: false };
+  }
+  try {
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    const record = parseCredentialRecord(raw, companyId);
+    if (!record) return { ok: false };
+    const encBuffer = Buffer.from(record.encryptedCredential, 'hex');
+    const decrypted = safeStorage.decryptString(encBuffer);
+    return { ok: true, credential: decrypted, raw };
+  } catch (err) {
+    if (err?.code === 'ENCRYPTION_UNAVAILABLE') {
+      throw err;
+    }
+    return { ok: false };
+  }
+}
+
 /**
  * Securely stores a device credential for a company using OS-backed encryption (DPAPI on Windows).
  *
@@ -119,11 +186,27 @@ function storeDeviceCredential(companyId, credential, options = {}) {
   };
 
   const filePath = getCredentialFilePath(companyId, options.baseDir);
-  const tempPath = `${filePath}.${Date.now()}.tmp`;
+  const backupPath = getBackupCredentialFilePath(companyId, options.baseDir);
+  const serialized = JSON.stringify(record, null, 2);
 
-  // Atomic write
-  fs.writeFileSync(tempPath, JSON.stringify(record, null, 2), 'utf8');
-  fs.renameSync(tempPath, filePath);
+  // Preserve previous valid ciphertext in backup before replacing primary.
+  if (fs.existsSync(filePath)) {
+    try {
+      const existingRaw = fs.readFileSync(filePath, 'utf8');
+      if (parseCredentialRecord(existingRaw, companyId)) {
+        writeAtomicDurable(backupPath, existingRaw);
+      }
+    } catch {
+      // Ignore corrupt prior primary; new durable write supersedes it.
+    }
+  }
+
+  writeAtomicDurable(filePath, serialized);
+  try {
+    writeAtomicDurable(backupPath, serialized);
+  } catch {
+    // Primary write already succeeded and is fsynced on disk.
+  }
 
   return true;
 }
@@ -145,7 +228,10 @@ function readDeviceCredential(companyId, options = {}) {
   }
 
   const filePath = getCredentialFilePath(companyId, options.baseDir);
-  if (!fs.existsSync(filePath)) {
+  const backupPath = getBackupCredentialFilePath(companyId, options.baseDir);
+  const primaryExists = fs.existsSync(filePath);
+  const backupExists = fs.existsSync(backupPath);
+  if (!primaryExists && !backupExists) {
     return null;
   }
 
@@ -156,28 +242,23 @@ function readDeviceCredential(companyId, options = {}) {
     throw err;
   }
 
-  try {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const record = JSON.parse(content);
-
-    if (record.companyId !== companyId) {
-      return null;
-    }
-
-    if (!record.encryptedCredential || typeof record.encryptedCredential !== 'string') {
-      return null;
-    }
-
-    const encBuffer = Buffer.from(record.encryptedCredential, 'hex');
-    const decrypted = safeStorage.decryptString(encBuffer);
-    return decrypted;
-  } catch (err) {
-    if (err.code === 'ENCRYPTION_UNAVAILABLE') {
-      throw err;
-    }
-    // Corrupt or tampered record fails closed
-    return null;
+  const primary = tryReadEncryptedCredential(filePath, companyId, safeStorage);
+  if (primary.ok) {
+    return primary.credential;
   }
+
+  const backup = tryReadEncryptedCredential(backupPath, companyId, safeStorage);
+  if (backup.ok) {
+    try {
+      writeAtomicDurable(filePath, backup.raw);
+    } catch {
+      // Returning the recovered credential remains safe even if heal fails.
+    }
+    return backup.credential;
+  }
+
+  // Corrupt or tampered record fails closed
+  return null;
 }
 
 /**
@@ -194,15 +275,18 @@ function deleteDeviceCredential(companyId, options = {}) {
   }
 
   const filePath = getCredentialFilePath(companyId, options.baseDir);
-  if (fs.existsSync(filePath)) {
-    try {
-      fs.unlinkSync(filePath);
-      return true;
-    } catch {
-      return false;
+  const backupPath = getBackupCredentialFilePath(companyId, options.baseDir);
+  let ok = true;
+  for (const target of [filePath, backupPath]) {
+    if (fs.existsSync(target)) {
+      try {
+        fs.unlinkSync(target);
+      } catch {
+        ok = false;
+      }
     }
   }
-  return true;
+  return ok;
 }
 
 /**
@@ -218,18 +302,19 @@ function hasDeviceCredential(companyId, options = {}) {
     return false;
   }
 
-  const filePath = getCredentialFilePath(companyId, options.baseDir);
-  if (!fs.existsSync(filePath)) {
-    return false;
+  for (const target of [
+    getCredentialFilePath(companyId, options.baseDir),
+    getBackupCredentialFilePath(companyId, options.baseDir)
+  ]) {
+    if (!fs.existsSync(target)) continue;
+    try {
+      const content = fs.readFileSync(target, 'utf8');
+      if (parseCredentialRecord(content, companyId)) return true;
+    } catch {
+      // Try fallback copy
+    }
   }
-
-  try {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const record = JSON.parse(content);
-    return record.companyId === companyId && Boolean(record.encryptedCredential);
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 module.exports = {
@@ -237,5 +322,7 @@ module.exports = {
   readDeviceCredential,
   deleteDeviceCredential,
   hasDeviceCredential,
-  getCredentialFilePath
+  getCredentialFilePath,
+  getBackupCredentialFilePath,
+  writeAtomicDurable
 };

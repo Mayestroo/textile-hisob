@@ -298,4 +298,19 @@ describe('Ed25519 license verification', () => {
     expect(result).toMatchObject({ isActivated: false, machineId: license.getHardwareId() });
     expect(result.message).toContain('TLS');
   });
+
+  it('recovers active license from license.lic.bak when primary license.lic is corrupted by NUL bytes', () => {
+    const machineId = license.getHardwareId();
+    const target = path.join(userData, 'license.lic');
+    const persisted = license.persistVerifiedActivation(userData, machineId, record({ machineId }), publicPem);
+    expect(persisted.success).toBe(true);
+    const backup = path.join(userData, 'license.lic.bak');
+    expect(fs.existsSync(backup)).toBe(true);
+
+    // Simulate power-loss NUL corruption on primary license.lic
+    fs.writeFileSync(target, Buffer.alloc(64, 0));
+    const recovered = license.checkLicenseStatus(userData, publicPem);
+    expect(recovered).toMatchObject({ isActivated: true, companyId: 'company-a', machineId });
+    expect(() => JSON.parse(fs.readFileSync(target, 'utf8'))).not.toThrow();
+  });
 });

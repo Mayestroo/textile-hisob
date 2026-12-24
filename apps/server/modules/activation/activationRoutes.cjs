@@ -12,7 +12,9 @@ const {
   getAdminActivationRequest,
   approveActivationRequest,
   rejectActivationRequest,
-  revokeActivationRequest
+  revokeActivationRequest,
+  listApprovedActivationDevices,
+  revokeApprovedDeviceByAdmin
 } = require('./activationRequests.cjs');
 
 function readSecret(env, name) {
@@ -44,12 +46,16 @@ function serviceTokenGuard(tokenName, configuredToken) {
 
 function sendActivationError(reply, error) {
   const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+  const payload = {
+    code: error?.code || 'ACTIVATION_REQUEST_FAILED',
+    message: statusCode < 500 ? (error?.message || error?.code) : 'Activation service unavailable'
+  };
+  if (Array.isArray(error?.matches)) {
+    payload.matches = error.matches;
+  }
   return reply.code(statusCode).send({
     success: false,
-    error: {
-      code: error?.code || 'ACTIVATION_REQUEST_FAILED',
-      message: statusCode < 500 ? (error?.message || error?.code) : 'Activation service unavailable'
-    }
+    error: payload
   });
 }
 
@@ -126,6 +132,20 @@ function registerActivationRoutes(app, options = {}) {
       try {
         const revoked = await revokeActivationRequest(pool, request.params.requestId, request.body, { allowedAdminIds, publicKey });
         return reply.send({ success: true, request: revoked });
+      } catch (error) { return sendActivationError(reply, error); }
+    });
+
+    admin.get('/api/admin/activation/devices/approved', async (request, reply) => {
+      try {
+        const devices = await listApprovedActivationDevices(pool, { adminTelegramId: request.query?.adminTelegramId }, allowedAdminIds);
+        return reply.header('Cache-Control', 'no-store').send({ success: true, devices });
+      } catch (error) { return sendActivationError(reply, error); }
+    });
+
+    admin.post('/api/admin/activation/devices/revoke', async (request, reply) => {
+      try {
+        const revoked = await revokeApprovedDeviceByAdmin(pool, request.body, allowedAdminIds);
+        return reply.header('Cache-Control', 'no-store').send({ success: true, revoked });
       } catch (error) { return sendActivationError(reply, error); }
     });
   });

@@ -21,6 +21,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const licenseStatus = useWorkbookStore((s) => s.licenseStatus);
   const companyId = useAuthStore((s) => s.companyId) || licenseStatus?.companyId;
   const isBlocked = licenseStatus?.isBlocked || authStatus === 'suspended';
+  const isMissingCredential = licenseStatus?.deviceCredentialReady === false;
 
   useEffect(() => {
     // Check license on initial app boot
@@ -38,6 +39,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         Litsenziya holati tekshirilmoqda...
       </div>
     );
+  }
+
+  if (isMissingCredential) {
+    return <PendingApproval isMissingCredential={true} />;
   }
 
   // Agar litsenziya kutilayotgan, unauthenticated yoki korxona biriktirilmagan bo'lsa -> PendingApproval

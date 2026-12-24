@@ -375,6 +375,97 @@ function parseAdminTelegramIds(raw) {
   return new Set(values.map((value) => String(value).trim()).filter((value) => /^\d{1,24}$/.test(value)));
 }
 
+async function listApprovedActivationDevices(pool, input, allowedAdminIds) {
+  validateAdminTelegramId(input?.adminTelegramId, allowedAdminIds || new Set());
+  const result = await pool.query(
+    `SELECT request_id, machine_id, company_id, company_name, role, approved_at, requested_at
+     FROM activation_requests
+     WHERE status = 'APPROVED'
+     ORDER BY approved_at DESC NULLS LAST, requested_at DESC
+     LIMIT 100`
+  );
+  return result.rows.map((row) => ({
+    requestId: row.request_id,
+    machineId: row.machine_id,
+    companyId: row.company_id,
+    companyName: row.company_name,
+    role: row.role,
+    approvedAt: row.approved_at
+  }));
+}
+
+async function revokeApprovedDeviceByAdmin(pool, input, allowedAdminIds) {
+  const actor = validateAdminTelegramId(input?.adminTelegramId, allowedAdminIds || new Set());
+  const rawTarget = String(input?.target || '').trim();
+  const isUuid = UUID_PATTERN.test(rawTarget);
+  const normalizedPrefix = rawTarget.toUpperCase();
+  if (!isUuid && !/^[A-F0-9-]{4,19}$/.test(normalizedPrefix)) {
+    throw activationError('INVALID_DEVICE_TARGET', 400);
+  }
+
+  return withTransaction(pool, async (client) => {
+    const matched = isUuid
+      ? await client.query(
+        `SELECT request_id, machine_id, company_id, company_name, role
+         FROM activation_requests
+         WHERE request_id = $1 AND status = 'APPROVED'
+         FOR UPDATE`,
+        [rawTarget]
+      )
+      : await client.query(
+        `SELECT request_id, machine_id, company_id, company_name, role
+         FROM activation_requests
+         WHERE status = 'APPROVED' AND machine_id LIKE $1
+         ORDER BY approved_at DESC NULLS LAST
+         FOR UPDATE`,
+        [`${normalizedPrefix}%`]
+      );
+    if (!matched.rows.length) {
+      throw activationError('ACTIVATION_REQUEST_NOT_FOUND', 404);
+    }
+    if (matched.rows.length > 1) {
+      const error = activationError('AMBIGUOUS_DEVICE_TARGET', 409);
+      error.matches = matched.rows.map((row) => row.machine_id);
+      throw error;
+    }
+
+    const row = matched.rows[0];
+    const updated = await client.query(
+      `UPDATE activation_requests
+       SET status = 'REVOKED',
+           revoked_by_telegram_id = $2,
+           revoked_at = NOW(),
+           updated_at = NOW()
+       WHERE request_id = $1 AND status = 'APPROVED'
+       RETURNING request_id, machine_id, company_id, company_name, role, status, revoked_at`,
+      [row.request_id, actor]
+    );
+    await client.query(
+      `UPDATE server_devices
+       SET is_revoked = true
+       WHERE device_id = $1 AND company_id = $2 AND is_revoked = false`,
+      [row.machine_id, row.company_id]
+    );
+    await client.query(
+      `INSERT INTO activation_events (request_id, event_type, actor_telegram_id, event_metadata)
+       VALUES ($1, 'REVOKED', $2, $3::jsonb)`,
+      [row.request_id, actor, JSON.stringify({ source: 'admin_bot_revoke', machineId: row.machine_id })]
+    );
+
+    const revoked = updated.rows[0];
+    return {
+      requestId: revoked.request_id,
+      machineId: revoked.machine_id,
+      companyId: revoked.company_id,
+      companyName: revoked.company_name,
+      role: revoked.role,
+      status: revoked.status,
+      revokedAt: revoked.revoked_at,
+      revokedBy: actor
+    };
+  });
+}
+
 module.exports = {
   REQUEST_LIMIT,
   REQUEST_WINDOW_MS,
@@ -390,5 +481,7 @@ module.exports = {
   getAdminActivationRequest,
   approveActivationRequest,
   rejectActivationRequest,
-  revokeActivationRequest
+  revokeActivationRequest,
+  listApprovedActivationDevices,
+  revokeApprovedDeviceByAdmin
 };

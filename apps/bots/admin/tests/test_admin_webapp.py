@@ -314,5 +314,50 @@ class AdminWebAppAuthTests(unittest.TestCase):
                 thread.join(timeout=3)
 
 
+class AdminBotActivationRevokeTests(unittest.TestCase):
+    def test_superadmin_can_list_approved_devices_and_revoke_by_hwid_prefix(self):
+        calls = []
+
+        def fake_api(method, route, payload=None):
+            calls.append((method, route, payload))
+            if method == "GET" and route.startswith("/api/admin/activation/devices/approved"):
+                return {
+                    "success": True,
+                    "devices": [{
+                        "requestId": "95ef272f-3a57-48a7-b8c3-3570f3295a97",
+                        "machineId": "1F53-D9B6-9EA5-D0B8",
+                        "companyId": "comp_novda",
+                        "role": "type",
+                    }],
+                }
+            if method == "POST" and route == "/api/admin/activation/devices/revoke":
+                return {
+                    "success": True,
+                    "revoked": {
+                        "requestId": "95ef272f-3a57-48a7-b8c3-3570f3295a97",
+                        "machineId": "1F53-D9B6-9EA5-D0B8",
+                        "companyId": "comp_novda",
+                        "role": "type",
+                        "status": "REVOKED",
+                    },
+                }
+            raise AssertionError((method, route))
+
+        with patch.object(admin_bot, "ACTIVATION_ADMIN_IDS", {"1526974123"}), \
+                patch.object(admin_bot, "api_request", side_effect=fake_api):
+            listed = handle_admin_command("1526974123", "/revoke")
+            revoked = handle_admin_command("1526974123", "/revoke 1F53-")
+            denied = handle_admin_command("274466315", "/revoke 1F53-")
+
+        self.assertIn("1F53-D9B6-9EA5-D0B8", listed)
+        self.assertIn("REVOKED", revoked)
+        self.assertIn("1F53-D9B6-9EA5-D0B8", revoked)
+        self.assertIsNone(denied)
+        self.assertEqual(calls, [
+            ("GET", "/api/admin/activation/devices/approved?adminTelegramId=1526974123", None),
+            ("POST", "/api/admin/activation/devices/revoke", {"adminTelegramId": "1526974123", "target": "1F53-"}),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
