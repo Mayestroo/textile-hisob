@@ -15,8 +15,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import admin_bot
-from admin_bot import (
+import admin_bot  # pyrefly: ignore[missing-import]
+from admin_bot import (  # pyrefly: ignore[missing-import]
     create_admin_web_session,
     handle_admin_command,
     issue_admin_webapp_session,
