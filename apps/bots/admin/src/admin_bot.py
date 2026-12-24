@@ -551,6 +551,42 @@ def handle_pending_command():
     return "\n".join(lines)
 
 
+def approve_pending_device_request(actor_id, target, company_id="comp_novda", role="type"):
+    actor = str(actor_id or "").strip()
+    if actor not in ACTIVATION_ADMIN_IDS:
+        raise ValueError("ADMIN_TELEGRAM_ID_NOT_AUTHORIZED")
+    normalized_company = str(company_id or "comp_novda").strip() or "comp_novda"
+    normalized_role = str(role or "type").strip().lower() or "type"
+    if normalized_role not in VALID_ACTIVATION_ROLES:
+        raise ValueError("INVALID_ACTIVATION_ROLE")
+
+    req = resolve_pending_request(target)
+    if not req or req.get("status") != "PENDING":
+        raise RuntimeError("ACTIVATION_REQUEST_NOT_PENDING")
+    companies = api_request("GET", "/api/admin/activation/companies").get("companies") or []
+    company = next((c for c in companies if c.get("company_id") == normalized_company), None)
+    if not company:
+        raise RuntimeError("ACTIVATION_COMPANY_NOT_FOUND")
+    signed_activation = sign_device_activation_record(
+        machine_id=req["machine_id"],
+        company_id=company["company_id"],
+        company_name=company["company_name"],
+        role=normalized_role,
+        require_ticket_validation=bool(company.get("require_ticket_validation", True)),
+    )
+    res = api_request(
+        "POST",
+        f"/api/admin/activation/requests/{urllib.parse.quote(req['request_id'])}/approve",
+        {
+            "adminTelegramId": actor,
+            "companyId": company["company_id"],
+            "role": normalized_role,
+            "signedActivation": signed_activation,
+        },
+    )
+    return req, (res.get("request") or {})
+
+
 def handle_approve_command(telegram_id, args):
     actor_id = str(telegram_id or "").strip()
     if not args:
@@ -562,32 +598,17 @@ def handle_approve_command(telegram_id, args):
         return "Rol noto'g'ri. Ruxsat etilgan rollar: <code>admin</code>, <code>type</code>, <code>print</code>."
 
     try:
-        req = resolve_pending_request(target)
-        if not req or req.get("status") != "PENDING":
-            return "Ushbu so'rov PENDING holatda emas."
-        companies = api_request("GET", "/api/admin/activation/companies").get("companies") or []
-        company = next((c for c in companies if c.get("company_id") == company_id), None)
-        if not company:
-            return f"Kompaniya topilmadi: <code>{html.escape(company_id)}</code>"
-        signed_activation = sign_device_activation_record(
-            machine_id=req["machine_id"],
-            company_id=company["company_id"],
-            company_name=company["company_name"],
-            role=role,
-            require_ticket_validation=bool(company.get("require_ticket_validation", True)),
-        )
-        res = api_request(
-            "POST",
-            f"/api/admin/activation/requests/{urllib.parse.quote(req['request_id'])}/approve",
-            {
-                "adminTelegramId": actor_id,
-                "companyId": company["company_id"],
-                "role": role,
-                "signedActivation": signed_activation,
-            },
-        )
+        req, approved = approve_pending_device_request(actor_id, target, company_id, role)
+    except ValueError as error:
+        if str(error) == "ADMIN_TELEGRAM_ID_NOT_AUTHORIZED":
+            return None
+        return "Rol noto'g'ri. Ruxsat etilgan rollar: <code>admin</code>, <code>type</code>, <code>print</code>."
     except RuntimeError as error:
         code = str(error)
+        if code == "ACTIVATION_REQUEST_NOT_PENDING":
+            return "Ushbu so'rov PENDING holatda emas."
+        if code == "ACTIVATION_COMPANY_NOT_FOUND":
+            return f"Kompaniya topilmadi: <code>{html.escape(company_id)}</code>"
         if code.startswith("SIGNER_KEY_MISSING:"):
             missing_path = code.split(":", 1)[1]
             return (
@@ -602,7 +623,6 @@ def handle_approve_command(telegram_id, args):
             return f"<code>{html.escape(target)}</code> bo'yicha bir nechta so'rov topildi. To'liq HWID yoki Request ID kiriting."
         return f"Tasdiqlab bo'lmadi: <code>{html.escape(code)}</code>"
 
-    approved = res.get("request") or {}
     return (
         f"✅ <b>Qurilma tasdiqlandi (APPROVED)</b>\n\n"
         f"💻 HWID: <code>{html.escape(str(approved.get('machine_id') or req['machine_id']))}</code>\n"
@@ -900,6 +920,16 @@ class HealthHandler(BaseHTTPRequestHandler):
                 result = issue_admin_webapp_session(request_body.get("initData"))
                 self._send_json(200, {"success": True, **result})
                 return
+            if request_path == "/internal/admin/activation/approve":
+                actor_id = str(request_body.get("adminTelegramId") or "").strip()
+                target = str(request_body.get("requestId") or "").strip()
+                company_id = str(request_body.get("companyId") or "comp_novda").strip() or "comp_novda"
+                role = str(request_body.get("role") or "type").strip().lower() or "type"
+                if not target:
+                    raise ValueError("INVALID_REQUEST_BODY")
+                _req, approved = approve_pending_device_request(actor_id, target, company_id, role)
+                self._send_json(200, {"success": True, "request": approved})
+                return
             if request_path == "/internal/admin/trigger-daily-report":
                 target_date = request_body.get("date")
                 target_company_id = request_body.get("companyId")
@@ -916,10 +946,25 @@ class HealthHandler(BaseHTTPRequestHandler):
             code = str(error) if str(error).isupper() and len(str(error)) <= 80 else "ADMIN_WEBAPP_REQUEST_REJECTED"
             if code in {"ADMIN_TELEGRAM_ID_NOT_AUTHORIZED", "ADMIN_SESSION_NOT_AUTHORIZED", "ADMIN_COMPANY_SCOPE_REQUIRED"}:
                 status = 403
-            elif code == "INVALID_REQUEST_BODY":
+            elif code in {"INVALID_REQUEST_BODY", "INVALID_ACTIVATION_ROLE"}:
                 status = 400
             else:
                 status = 401
+            self._send_json(status, {"success": False, "error": {"code": code}})
+        except RuntimeError as error:
+            raw = str(error)
+            if raw.startswith("SIGNER_KEY_MISSING:"):
+                self._send_json(503, {"success": False, "error": {"code": "SIGNER_KEY_MISSING"}})
+                return
+            code = raw if raw.isupper() and len(raw) <= 80 else "ACTIVATION_APPROVAL_FAILED"
+            if code == "INVALID_DEVICE_TARGET":
+                status = 400
+            elif code in {"ACTIVATION_REQUEST_NOT_FOUND", "ACTIVATION_COMPANY_NOT_FOUND"}:
+                status = 404
+            elif code in {"ACTIVATION_REQUEST_NOT_PENDING", "AMBIGUOUS_DEVICE_TARGET"}:
+                status = 409
+            else:
+                status = 502
             self._send_json(status, {"success": False, "error": {"code": code}})
         except Exception:
             self._send_json(503, {"success": False, "error": {"code": "ADMIN_WEBAPP_AUTH_UNAVAILABLE"}})

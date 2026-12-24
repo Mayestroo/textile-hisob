@@ -784,3 +784,10 @@ select.co-text-input { cursor: pointer; background-color: var(--surface); }
 @media (min-width: 821px) {
   .co-bottom-nav { left: 50%; right: auto; width: 560px; transform: translateX(-50%); border-radius: 18px 18px 0 0; border: 1px solid var(--line); }
 }
+.dev-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.dev-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.dev-hwid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; font-weight: 700; color: var(--ink); word-break: break-all; }
+.dev-meta { font-size: 12px; color: var(--muted); word-break: break-word; }
+.dev-controls { display: grid; grid-template-columns: 1fr 116px; gap: 8px; }
+.dev-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); }
+.dev-actions .acc-mini-btn { flex: 1; text-align: center; padding: 8px 12px; }

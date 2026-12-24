@@ -63,7 +63,14 @@
     FINANCIAL_INTENT_IN_FLIGHT: 'Oldingi amal hali yakunlanmagan',
     FINANCIAL_INTENT_SCOPE_CHANGED: 'Kompaniya yoki sessiya o‘zgardi',
     FINANCIAL_INTENT_STORAGE_UNAVAILABLE: 'Brauzer xotirasi o‘chirilgan',
-    ADMIN_COMPANY_SCOPE_REQUIRED: 'Bu kompaniyaga ruxsat yo‘q'
+    ADMIN_COMPANY_SCOPE_REQUIRED: 'Bu kompaniyaga ruxsat yo‘q',
+    SIGNER_KEY_MISSING: 'Imzolovchi maxfiy kalit topilmadi',
+    ACTIVATION_REQUEST_NOT_PENDING: 'So‘rov kutilayotgan holatda emas',
+    ACTIVATION_REQUEST_NOT_FOUND: 'Qurilma so‘rovi topilmadi',
+    AMBIGUOUS_DEVICE_TARGET: 'Bir nechta qurilma topildi',
+    REJECTION_REASON_REQUIRED: 'Rad etish sababini kiriting',
+    ADMIN_BOT_INTERNAL_UNAVAILABLE: 'Admin bot xizmati bilan aloqa yo‘q',
+    DEVICE_ALREADY_REGISTERED: 'Ushbu qurilma allaqachon faol'
   };
   function errorText(error) {
     const code = error?.code || error?.message || 'API_UNAVAILABLE';
@@ -227,12 +234,13 @@
     rateDraft: null, dailyDate: '', lastSync: null,
     accTab: 'stock', accCatalog: null, accMovements: [], accStats: null, accAccessUsers: [],
     accSearch: '', accOnlyLow: false, accHistoryKind: '', accStatsDays: 30,
-    accMoveKind: 'IN', accMoveOpId: null, accEditItem: null
+    accMoveKind: 'IN', accMoveOpId: null, accEditItem: null,
+    devicePending: [], deviceApproved: [], deviceCompanies: [], deviceRejectTarget: null, deviceBusyId: ''
   };
 
   function isAccessoriesOnly() { return state.access?.role === 'ACCESSORIES_ONLY'; }
 
-  const SUBSCREENS = new Set(['models', 'worker-detail', 'tickets', 'advance', 'advance-success']);
+  const SUBSCREENS = new Set(['models', 'worker-detail', 'tickets', 'advance', 'advance-success', 'activations']);
   const nativeBackButton = Boolean(telegram?.BackButton && telegram?.isVersionAtLeast?.('6.1'));
 
   function currentScreen() { return document.querySelector('.co-screen.is-active')?.dataset.coScreen || 'home'; }
@@ -281,6 +289,7 @@
     if (!byId('companyModelSheet').hidden) return closeSheet('companyModelSheet');
     if (!byId('companyPriceSheet').hidden) return closeSheet('companyPriceSheet');
     if (!byId('companyExpenseSheet').hidden) return closeSheet('companyExpenseSheet');
+    if (!byId('companyDeviceRejectSheet').hidden) return closeSheet('companyDeviceRejectSheet');
     const screen = currentScreen();
     if (screen === 'advance-success') {
       if (companyPanel.selectedWorker) openCompanyWorker(companyPanel.selectedWorker);
@@ -290,6 +299,7 @@
       else coShowScreen(companyPanel.adjustReturn || 'home');
     } else if (screen === 'tickets') coShowScreen('worker-detail', 'workers');
     else if (screen === 'worker-detail') coShowScreen('workers');
+    else if (screen === 'activations') coShowScreen('settings');
     else if (screen === 'models') {
       if (await leaveModelsIfAllowed()) coShowScreen(companyPanel.modelsReturn, companyPanel.modelsReturn);
     } else if (!isAccessoriesOnly() && screen !== 'home') coShowScreen('home');
@@ -2184,6 +2194,178 @@
     }
   }
 
+  function formatActivationDate(iso) {
+    if (!iso) return '—';
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return new Intl.DateTimeFormat('uz-UZ', {
+      timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).format(parsed);
+  }
+
+  function updateActivationSummaryUI() {
+    const pendingCount = companyPanel.devicePending.length;
+    const approvedCount = companyPanel.deviceApproved.length;
+    const badge = byId('companyActivationsBadge');
+    if (badge) {
+      badge.textContent = String(pendingCount);
+      badge.hidden = pendingCount === 0;
+    }
+    setText('companyActivationsSub', pendingCount
+      ? `${pendingCount} ta kutilmoqda · ${approvedCount} ta faol`
+      : `${approvedCount} ta faol qurilma`);
+    setText('companyPendingDevicesCount', String(pendingCount));
+    setText('companyApprovedDevicesCount', String(approvedCount));
+  }
+
+  function openDeviceRejectModal(item) {
+    companyPanel.deviceRejectTarget = item;
+    setText('companyDeviceRejectHwid', item.machineId || item.requestId);
+    const input = byId('companyDeviceRejectReason');
+    if (input) input.value = '';
+    openSheet('companyDeviceRejectSheet');
+  }
+
+  async function runDeviceMutation(requestId, action, payload, successMessage) {
+    if (companyPanel.deviceBusyId) return;
+    companyPanel.deviceBusyId = requestId;
+    renderDeviceActivations();
+    try {
+      await request(`${API}/device-activations/${encodeURIComponent(requestId)}/${action}`, {
+        method: 'POST',
+        body: payload
+      });
+      haptic('success');
+      coToast(successMessage);
+      await loadDeviceActivations();
+    } catch (error) {
+      coToast(`Amal bajarilmadi: ${errorText(error)}`, 'error');
+    } finally {
+      companyPanel.deviceBusyId = '';
+      renderDeviceActivations();
+    }
+  }
+
+  function renderDeviceActivations() {
+    updateActivationSummaryUI();
+    const pendingHost = byId('companyPendingDevices');
+    const approvedHost = byId('companyApprovedDevices');
+    if (!pendingHost || !approvedHost) return;
+    const busy = Boolean(companyPanel.deviceBusyId);
+    const companies = companyPanel.deviceCompanies.length
+      ? companyPanel.deviceCompanies
+      : [{ companyId: companyPanel.companyId || 'comp_novda', companyName: 'Novda', allowedRoles: ['admin', 'type', 'print'] }];
+
+    pendingHost.replaceChildren();
+    if (!companyPanel.devicePending.length) {
+      pendingHost.appendChild(coText('p', 'co-empty', 'Tasdiq kutayotgan qurilmalar yo‘q.'));
+    } else {
+      for (const item of companyPanel.devicePending) {
+        const card = node('article', 'co-card dev-card');
+        const head = node('div', 'dev-card-head');
+        const info = node('div');
+        info.appendChild(node('div', 'dev-hwid', item.machineId || '—'));
+        info.appendChild(node('div', 'dev-meta', `${formatActivationDate(item.requestedAt)} · ${item.requestId}`));
+        head.appendChild(info);
+        head.appendChild(node('em', 'co-pill', 'PENDING'));
+        card.appendChild(head);
+
+        const controls = node('div', 'dev-controls');
+        const companySelect = node('select', 'co-text-input');
+        for (const company of companies) {
+          const opt = node('option', '', `${company.companyName || company.companyId} (${company.companyId})`);
+          opt.value = company.companyId;
+          companySelect.appendChild(opt);
+        }
+        const preferredCompany = companies.find((c) => c.companyId === (companyPanel.companyId || 'comp_novda')) || companies[0];
+        if (preferredCompany) companySelect.value = preferredCompany.companyId;
+        companySelect.disabled = busy;
+
+        const roleSelect = node('select', 'co-text-input');
+        const populateRoles = () => {
+          const chosen = companies.find((c) => c.companyId === companySelect.value);
+          const roles = Array.isArray(chosen?.allowedRoles) && chosen.allowedRoles.length ? chosen.allowedRoles : ['admin', 'type', 'print'];
+          const prev = roleSelect.value;
+          roleSelect.replaceChildren();
+          for (const roleName of roles) {
+            const opt = node('option', '', roleName);
+            opt.value = roleName;
+            roleSelect.appendChild(opt);
+          }
+          roleSelect.value = roles.includes(prev) ? prev : (roles.includes('type') ? 'type' : roles[0]);
+        };
+        populateRoles();
+        companySelect.addEventListener('change', populateRoles);
+        roleSelect.disabled = busy;
+
+        controls.appendChild(companySelect);
+        controls.appendChild(roleSelect);
+        card.appendChild(controls);
+
+        const actions = node('div', 'dev-actions');
+        const approveBtn = node('button', 'acc-mini-btn is-in', companyPanel.deviceBusyId === item.requestId ? 'Bajarilmoqda…' : 'Tasdiqlash');
+        approveBtn.type = 'button';
+        approveBtn.disabled = busy;
+        approveBtn.addEventListener('click', async () => {
+          const companyId = companySelect.value;
+          const role = roleSelect.value;
+          const ok = await confirmAction('Qurilmani tasdiqlash',
+            `${item.machineId} qurilmasini ${companyId} (${role}) uchun tasdiqlaysizmi?`, 'Tasdiqlash');
+          if (!ok) return;
+          void runDeviceMutation(item.requestId, 'approve', { companyId, role }, 'Qurilma tasdiqlandi');
+        });
+        const rejectBtn = node('button', 'acc-mini-btn is-danger', 'Rad etish');
+        rejectBtn.type = 'button';
+        rejectBtn.disabled = busy;
+        rejectBtn.addEventListener('click', () => openDeviceRejectModal(item));
+        actions.appendChild(approveBtn);
+        actions.appendChild(rejectBtn);
+        card.appendChild(actions);
+        pendingHost.appendChild(card);
+      }
+    }
+
+    approvedHost.replaceChildren();
+    if (!companyPanel.deviceApproved.length) {
+      approvedHost.appendChild(coText('p', 'co-empty', 'Tasdiqlangan qurilmalar yo‘q.'));
+    } else {
+      for (const item of companyPanel.deviceApproved) {
+        const card = node('article', 'co-card dev-card');
+        const head = node('div', 'dev-card-head');
+        const info = node('div');
+        info.appendChild(node('div', 'dev-hwid', item.machineId || '—'));
+        info.appendChild(node('div', 'dev-meta', `${item.companyName || item.companyId || '—'} · ${item.role || '—'} · ${formatActivationDate(item.approvedAt)}`));
+        head.appendChild(info);
+        head.appendChild(node('em', 'co-pill', 'APPROVED'));
+        card.appendChild(head);
+
+        const actions = node('div', 'dev-actions');
+        const revokeBtn = node('button', 'acc-mini-btn is-danger', companyPanel.deviceBusyId === item.requestId ? 'Bajarilmoqda…' : 'Bekor qilish');
+        revokeBtn.type = 'button';
+        revokeBtn.disabled = busy;
+        revokeBtn.addEventListener('click', async () => {
+          const ok = await confirmAction('Aktivatsiyani bekor qilish',
+            `${item.machineId} (${item.companyId}) qurilmasining aktivatsiyasini bekor qilasizmi?`, 'Bekor qilish');
+          if (!ok) return;
+          void runDeviceMutation(item.requestId, 'revoke', { target: item.requestId }, 'Aktivatsiya bekor qilindi');
+        });
+        actions.appendChild(revokeBtn);
+        card.appendChild(actions);
+        approvedHost.appendChild(card);
+      }
+    }
+  }
+
+  async function loadDeviceActivations() {
+    if (!state.access?.activationAdmin) return;
+    const result = await request(`${API}/device-activations`);
+    companyPanel.devicePending = Array.isArray(result.pending) ? result.pending : [];
+    companyPanel.deviceApproved = Array.isArray(result.approved) ? result.approved : [];
+    companyPanel.deviceCompanies = Array.isArray(result.companies) ? result.companies : [];
+    renderDeviceActivations();
+  }
+
   function bindCompanyAdminApp() {
     document.querySelectorAll('.co-bottom-nav [data-co-tab]').forEach((button) => button.addEventListener('click', () => {
       const screen = button.dataset.coTab;
@@ -2314,7 +2496,7 @@
     });
     byId('companyConfirmOk').addEventListener('click', () => settleConfirm(true));
     byId('companyConfirmCancel').addEventListener('click', () => settleConfirm(false));
-    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet', 'companyPriceSheet', 'companyExpenseSheet', 'companyAccItemSheet']) {
+    for (const id of ['companyModelSheet', 'companyPeriodSheet', 'companyConfirmSheet', 'companyPriceSheet', 'companyExpenseSheet', 'companyAccItemSheet', 'companyDeviceRejectSheet']) {
       byId(id).addEventListener('click', (event) => {
         if (event.target !== byId(id)) return;
         if (id === 'companyConfirmSheet') settleConfirm(false); else closeSheet(id);
@@ -2323,7 +2505,27 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (!byId('companyConfirmSheet').hidden) settleConfirm(false);
-      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); closeSheet('companyPriceSheet'); closeSheet('companyExpenseSheet'); closeSheet('companyAccItemSheet'); }
+      else { closeSheet('companyModelSheet'); closeSheet('companyPeriodSheet'); closeSheet('companyPriceSheet'); closeSheet('companyExpenseSheet'); closeSheet('companyAccItemSheet'); closeSheet('companyDeviceRejectSheet'); }
+    });
+
+    byId('companyActivationsBtn').addEventListener('click', () => {
+      if (!state.access?.activationAdmin) return;
+      coShowScreen('activations', 'settings');
+      void loadDeviceActivations().catch((error) => coToast(`Ma’lumotlar olinmadi: ${errorText(error)}`, 'error'));
+    });
+    byId('companyActivationsRefresh').addEventListener('click', () => {
+      void loadDeviceActivations()
+        .then(() => coToast('Ro‘yxat yangilandi'))
+        .catch((error) => coToast(`Yangilanmadi: ${errorText(error)}`, 'error'));
+    });
+    byId('companyDeviceRejectCancel').addEventListener('click', () => closeSheet('companyDeviceRejectSheet'));
+    byId('companyDeviceRejectConfirm').addEventListener('click', () => {
+      const target = companyPanel.deviceRejectTarget;
+      const reason = String(byId('companyDeviceRejectReason')?.value || '').trim();
+      if (!target) return closeSheet('companyDeviceRejectSheet');
+      if (!reason) return coToast('Rad etish sababini kiriting.', 'error');
+      closeSheet('companyDeviceRejectSheet');
+      void runDeviceMutation(target.requestId, 'reject', { reason }, 'So‘rov rad etildi');
     });
 
     // Accessories bindings
@@ -2381,6 +2583,10 @@
     }
     const accessBtn = byId('accAccessTabBtn');
     if (accessBtn) accessBtn.hidden = onlyAcc;
+    const actBtn = byId('companyActivationsBtn');
+    const canActivate = Boolean(state.access?.activationAdmin);
+    if (actBtn) actBtn.hidden = !canActivate;
+    if (canActivate) void loadDeviceActivations().catch(() => {});
     if (onlyAcc && companyPanel.accTab === 'access') showAccTab('stock');
   }
 

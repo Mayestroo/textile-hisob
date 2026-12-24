@@ -75,6 +75,8 @@ function buildFastifyServer(options = {}) {
     pool,
     env,
     adminApiToken: options.adminApiToken,
+    adminTelegramIds: options.adminTelegramIds,
+    allowedAdminIds: options.allowedAdminIds,
     sessionSecret: options.adminWebAppSessionSecret,
     adminBotInternalUrl: options.adminBotInternalUrl,
     adminWebAppPath: options.adminWebAppPath,

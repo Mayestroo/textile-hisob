@@ -144,4 +144,18 @@ describe('company admin WebApp security and usability', () => {
     expect(javascript).toContain('/accessories/access');
     expect(css).toContain('has-6-tabs');
   });
+
+  it('provides superadmin-gated device activation management without exposing retired routes', () => {
+    expect(html).toContain('data-co-screen="activations"');
+    for (const id of [
+      'companyActivationsBtn', 'companyActivationsRefresh',
+      'companyPendingDevices', 'companyApprovedDevices',
+      'companyDeviceRejectSheet', 'companyDeviceRejectReason'
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(javascript).toContain('state.access?.activationAdmin');
+    expect(javascript).toContain('${API}/device-activations');
+    expect(css).toContain('.dev-card');
+  });
 });

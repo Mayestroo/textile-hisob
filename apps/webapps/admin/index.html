@@ -206,10 +206,30 @@
 
         <p class="co-section-caption">TIZIM HOLATI</p>
         <div class="co-settings-list">
+          <button id="companyActivationsBtn" type="button" hidden><i class="blue"><svg class="co-i"><use href="#i-shield"/></svg></i><span><strong>Qurilmalar aktivatsiyasi</strong><small id="companyActivationsSub">Kutilayotgan va faol qurilmalar</small></span><em id="companyActivationsBadge" class="co-pill" hidden>0</em><svg class="co-i co-chevron"><use href="#i-chev"/></svg></button>
           <article><i class="purple"><svg class="co-i"><use href="#i-bot"/></svg></i><span><strong>Ishchilar boti</strong><small id="companyWorkerBotStatus">Tekshirilmoqda…</small></span><em id="companyWorkerBotBadge" class="co-pill">—</em></article>
           <article><i class="green"><svg class="co-i"><use href="#i-shield"/></svg></i><span><strong>Litsenziya</strong><small id="companyLicenseStatus">Holat olinmoqda</small></span><em id="companyLicenseBadge" class="co-pill">—</em></article>
         </div>
         <p id="companyLastSync" class="co-footnote">—</p>
+      </section>
+
+      <!-- DEVICE ACTIVATIONS (SUPERADMIN ONLY) -->
+      <section class="co-screen" data-co-screen="activations">
+        <div class="co-heading">
+          <h1>Qurilmalar aktivatsiyasi</h1>
+          <button id="companyActivationsRefresh" class="co-icon-btn" type="button" aria-label="Qurilmalarni yangilash">
+            <svg class="co-i"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
+        <div class="co-section-row">
+          <strong>KUTILAYOTGAN SO‘ROVLAR · <span id="companyPendingDevicesCount">0</span></strong>
+        </div>
+        <div id="companyPendingDevices" class="co-list"></div>
+
+        <div class="co-section-row">
+          <strong>TASDIQLANGAN QURILMALAR · <span id="companyApprovedDevicesCount">0</span></strong>
+        </div>
+        <div id="companyApprovedDevices" class="co-list"></div>
       </section>
 
       <!-- NET PROFIT -->
@@ -674,6 +694,22 @@
           </div>
         </div>
         <button id="accItemSaveBtn" class="co-primary-button acc-mt" type="button">Saqlash</button>
+      </div>
+    </div>
+
+    <!-- Device reject sheet -->
+    <div id="companyDeviceRejectSheet" class="co-sheet-backdrop" hidden>
+      <div class="co-sheet-card" role="dialog" aria-modal="true" aria-labelledby="companyDeviceRejectTitle">
+        <div class="co-sheet-header">
+          <div>
+            <h3 id="companyDeviceRejectTitle">So‘rovni rad etish</h3>
+            <span id="companyDeviceRejectHwid" class="co-muted">—</span>
+          </div>
+          <button id="companyDeviceRejectCancel" class="co-icon-btn" type="button" aria-label="Yopish"><svg class="co-i"><use href="#i-close"/></svg></button>
+        </div>
+        <label class="co-field-label" for="companyDeviceRejectReason">Rad etish sababi</label>
+        <input id="companyDeviceRejectReason" class="co-text-input" type="text" maxlength="500" placeholder="Masalan: Noto‘g‘ri qurilma yoki kompyuter" autocomplete="off" />
+        <button id="companyDeviceRejectConfirm" class="co-danger-button" type="button">Rad etish</button>
       </div>
     </div>
 

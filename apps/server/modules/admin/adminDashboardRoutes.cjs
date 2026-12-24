@@ -8,9 +8,18 @@ const { createCompanyProfitService } = require('./companyProfit.cjs');
 const { createAdminWebSession, verifyAdminWebSession } = require('./adminWebAuth.cjs');
 const { assertCompanyAccess, formatWebAppAccess, resolveAdminAccess, resolveWebAppAccess, scopeCompanyFilters } = require('./adminAccess.cjs');
 const { registerAccessoriesAdminRoutes } = require('../accessories/accessoriesRoutes.cjs');
+const {
+  listActivationCompanies,
+  listApprovedActivationDevices,
+  listPendingActivationRequests,
+  parseAdminTelegramIds,
+  rejectActivationRequest,
+  revokeApprovedDeviceByAdmin
+} = require('../activation/activationRequests.cjs');
 const { readSecret, serviceTokenGuard } = require('../activation/activationRoutes.cjs');
 
 const INTERNAL_SESSION_PATH = '/internal/admin/webapp/session';
+const INTERNAL_ACTIVATION_APPROVE_PATH = '/internal/admin/activation/approve';
 const WEBAPP_VERSION_MARKER = 'novda-admin-webapp-version';
 const MAX_INIT_DATA_LENGTH = 8192;
 const MAX_SESSION_REQUESTS_PER_MINUTE = 20;
@@ -87,6 +96,9 @@ function registerAdminDashboardRoutes(app, options = {}) {
   const adminApiToken = options.adminApiToken ?? readSecret(env, 'NOVDA_ADMIN_API_TOKEN');
   const adminBotInternalUrl = String(options.adminBotInternalUrl ?? env.NOVDA_ADMIN_BOT_INTERNAL_URL ?? '').trim().replace(/\/$/, '');
   const adminBotInternalUrlReady = isInternalAdminBotUrl(adminBotInternalUrl);
+  const activationAdminIds = options.allowedAdminIds instanceof Set
+    ? options.allowedAdminIds
+    : parseAdminTelegramIds(options.adminTelegramIds ?? readSecret(env, 'NOVDA_ADMIN_TELEGRAM_IDS'));
   const workerBotHealthUrl = String(options.workerBotHealthUrl ?? env.NOVDA_WORKER_BOT_HEALTH_URL ?? '').trim();
   const workerBotHealthUrlReady = isInternalWorkerBotHealthUrl(workerBotHealthUrl);
   const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -124,6 +136,26 @@ function registerAdminDashboardRoutes(app, options = {}) {
 
   const adminSessionGuard = buildSessionGuard(resolveAdminAccess);
   const webAppSessionGuard = buildSessionGuard(resolveWebAppAccess);
+
+  function formatSessionAccess(access, telegramId) {
+    const formatted = formatWebAppAccess(access);
+    if (activationAdminIds.has(String(telegramId || '').trim())) {
+      return { ...formatted, activationAdmin: true };
+    }
+    return formatted;
+  }
+
+  async function activationAdminGuard(request, reply) {
+    await webAppSessionGuard(request, reply);
+    if (reply.sent) return reply;
+    if (!activationAdminIds.has(String(request.adminSession?.telegramId || ''))) {
+      return reply.code(403).header('Cache-Control', 'no-store').send({
+        success: false,
+        error: { code: 'ADMIN_TELEGRAM_ID_NOT_AUTHORIZED' }
+      });
+    }
+    return undefined;
+  }
 
   function scopedCompany(request, companyId) {
     return assertCompanyAccess(request.adminAccess, companyId);
@@ -267,7 +299,7 @@ function registerAdminDashboardRoutes(app, options = {}) {
         success: true,
         session: { token: result.session.token, expiresAt: verified.expiresAt },
         user: safeUser,
-        access: formatWebAppAccess(access)
+        access: formatSessionAccess(access, verified.telegramId)
       });
     } catch (error) {
       if (error?.code === 'ADMIN_TELEGRAM_ID_NOT_AUTHORIZED' || error?.code === 'ADMIN_SESSION_NOT_AUTHORIZED'
@@ -284,13 +316,13 @@ function registerAdminDashboardRoutes(app, options = {}) {
   app.get('/api/admin/webapp/session', { preHandler: webAppSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => ({
       session: request.adminSession,
-      access: formatWebAppAccess(request.adminAccess)
+      access: formatSessionAccess(request.adminAccess, request.adminSession.telegramId)
     })));
   // Renews a still-valid session; the guard re-checks admin access, so a revoked admin cannot renew.
   app.post('/api/admin/webapp/session/refresh', { preHandler: webAppSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => {
       const session = createAdminWebSession(request.adminSession.telegramId, sessionSecret);
-      return { session, access: formatWebAppAccess(request.adminAccess) };
+      return { session, access: formatSessionAccess(request.adminAccess, request.adminSession.telegramId) };
     }));
   app.get('/api/admin/webapp/overview', { preHandler: adminSessionGuard }, async (request, reply) =>
     invoke(request, reply, async () => ({ overview: await dashboard.overview(scopeCompanyFilters(request.adminAccess, request.query || {})) })));
@@ -397,6 +429,92 @@ function registerAdminDashboardRoutes(app, options = {}) {
     adminApiToken,
     accessoriesService: options.accessoriesService
   });
+
+  // Superadmin-only device activation management (Ed25519 signing stays isolated in novda-admin-bot).
+  app.get('/api/admin/webapp/device-activations', { preHandler: activationAdminGuard }, async (request, reply) =>
+    invoke(request, reply, async () => {
+      const [pendingRows, approvedRows, companyRows] = await Promise.all([
+        listPendingActivationRequests(pool),
+        listApprovedActivationDevices(pool, { adminTelegramId: request.adminSession.telegramId }, activationAdminIds),
+        listActivationCompanies(pool)
+      ]);
+      return {
+        pending: pendingRows.map((row) => ({
+          requestId: row.request_id,
+          machineId: row.machine_id,
+          clientContext: row.client_context || null,
+          requestedAt: row.requested_at
+        })),
+        approved: approvedRows,
+        companies: companyRows.map((row) => ({
+          companyId: row.company_id,
+          companyName: row.company_name,
+          allowedRoles: Array.isArray(row.allowed_roles) ? row.allowed_roles : ['admin', 'type', 'print'],
+          requireTicketValidation: Boolean(row.require_ticket_validation)
+        }))
+      };
+    }));
+
+  app.post('/api/admin/webapp/device-activations/:requestId/approve', { preHandler: activationAdminGuard }, async (request, reply) => {
+    if (!adminApiToken || !adminBotInternalUrlReady || typeof fetchImpl !== 'function') {
+      return reply.code(503).header('Cache-Control', 'no-store').send({
+        success: false,
+        error: { code: 'ADMIN_BOT_INTERNAL_UNAVAILABLE' }
+      });
+    }
+    try {
+      const response = await fetchImpl(`${adminBotInternalUrl}${INTERNAL_ACTIVATION_APPROVE_PATH}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-novda-admin-token': adminApiToken
+        },
+        body: JSON.stringify({
+          adminTelegramId: request.adminSession.telegramId,
+          requestId: request.params.requestId,
+          companyId: request.body?.companyId,
+          role: request.body?.role
+        })
+      });
+      let result;
+      try { result = await response.json(); } catch { result = null; }
+      if (!response.ok || result?.success !== true) {
+        const code = typeof result?.error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(result.error.code)
+          ? result.error.code
+          : 'ACTIVATION_APPROVAL_FAILED';
+        const status = response.status >= 400 && response.status <= 599 ? response.status : 502;
+        return reply.code(status).header('Cache-Control', 'no-store').send({
+          success: false,
+          error: { code }
+        });
+      }
+      return reply.header('Cache-Control', 'no-store').send({
+        success: true,
+        request: result.request || null
+      });
+    } catch {
+      return reply.code(503).header('Cache-Control', 'no-store').send({
+        success: false,
+        error: { code: 'ADMIN_BOT_INTERNAL_UNAVAILABLE' }
+      });
+    }
+  });
+
+  app.post('/api/admin/webapp/device-activations/:requestId/reject', { preHandler: activationAdminGuard }, async (request, reply) =>
+    invoke(request, reply, async () => ({
+      request: await rejectActivationRequest(pool, request.params.requestId, {
+        adminTelegramId: request.adminSession.telegramId,
+        reason: request.body?.reason
+      }, activationAdminIds)
+    })));
+
+  app.post('/api/admin/webapp/device-activations/:requestId/revoke', { preHandler: activationAdminGuard }, async (request, reply) =>
+    invoke(request, reply, async () => ({
+      revoked: await revokeApprovedDeviceByAdmin(pool, {
+        adminTelegramId: request.adminSession.telegramId,
+        target: request.body?.target || request.params.requestId
+      }, activationAdminIds)
+    })));
 }
 
 module.exports = {

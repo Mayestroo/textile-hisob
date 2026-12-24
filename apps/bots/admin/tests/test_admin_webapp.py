@@ -444,6 +444,102 @@ class AdminBotActivationRevokeTests(unittest.TestCase):
             except OSError:
                 pass
 
+    def test_internal_activation_approve_endpoint_requires_superadmin_and_signs(self):
+        import tempfile
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        priv = Ed25519PrivateKey.generate()
+        pub_der = priv.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        fp = hashlib.sha256(pub_der).hexdigest()
+        pem = priv.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pem") as key_file:
+            key_file.write(pem)
+            key_path = key_file.name
+
+        def fake_api(method, route, payload=None):
+            if method == "GET" and route == "/api/admin/activation/requests/422097d2-d1d1-42da-877f-086697f96675":
+                return {"success": True, "request": {
+                    "request_id": "422097d2-d1d1-42da-877f-086697f96675",
+                    "machine_id": "1F53-D9B6-9EA5-D0B8",
+                    "status": "PENDING",
+                }}
+            if method == "GET" and route == "/api/admin/activation/companies":
+                return {"success": True, "companies": [{
+                    "company_id": "comp_novda",
+                    "company_name": "comp_novda",
+                    "require_ticket_validation": True,
+                }]}
+            if method == "POST" and route == "/api/admin/activation/requests/422097d2-d1d1-42da-877f-086697f96675/approve":
+                return {"success": True, "request": {
+                    "request_id": "422097d2-d1d1-42da-877f-086697f96675",
+                    "machine_id": "1F53-D9B6-9EA5-D0B8",
+                    "company_id": payload["companyId"],
+                    "role": payload["role"],
+                }}
+            raise AssertionError((method, route))
+
+        with patch.object(admin_bot, "ADMIN_API_TOKEN", "svc-token"), \
+                patch.object(admin_bot, "ACTIVATION_ADMIN_IDS", {"1526974123"}), \
+                patch.object(admin_bot, "SIGNER_KEY_FILE", key_path), \
+                patch.object(admin_bot, "PINNED_PUBLIC_KEY_FINGERPRINT", fp), \
+                patch.object(admin_bot, "api_request", side_effect=fake_api):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), admin_bot.HealthHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base_url = f"http://127.0.0.1:{port}"
+                # Unauthorized telegramId returns 403
+                req_forbidden = urllib.request.Request(
+                    f"{base_url}/internal/admin/activation/approve",
+                    data=json.dumps({
+                        "adminTelegramId": "274466315",
+                        "requestId": "422097d2-d1d1-42da-877f-086697f96675",
+                        "companyId": "comp_novda",
+                        "role": "type",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "x-novda-admin-token": "svc-token"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_forbidden, timeout=5)
+                self.assertEqual(ctx.exception.code, 403)
+                ctx.exception.close()
+
+                # Authorized superadmin returns 200
+                req_ok = urllib.request.Request(
+                    f"{base_url}/internal/admin/activation/approve",
+                    data=json.dumps({
+                        "adminTelegramId": "1526974123",
+                        "requestId": "422097d2-d1d1-42da-877f-086697f96675",
+                        "companyId": "comp_novda",
+                        "role": "type",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "x-novda-admin-token": "svc-token"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_ok, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(body["success"])
+                self.assertEqual(body["request"]["machine_id"], "1F53-D9B6-9EA5-D0B8")
+            finally:
+                server.shutdown()
+                server.server_close()
+                try:
+                    Path(key_path).unlink()
+                except OSError:
+                    pass
+
 
 if __name__ == "__main__":
     unittest.main()

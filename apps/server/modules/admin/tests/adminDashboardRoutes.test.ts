@@ -80,7 +80,8 @@ describe(' Admin WebApp routes', () => {
       adminBotInternalUrl: options.adminBotInternalUrl || 'http://novda-admin-bot:8080',
       workerBotHealthUrl: options.workerBotHealthUrl,
       adminWebAppPath: tempDir,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      allowedAdminIds: options.allowedAdminIds
     });
     return { app, dashboard };
   }
@@ -559,5 +560,104 @@ describe(' Admin WebApp routes', () => {
       companyId: 'comp_novda',
       date: '2026-11-10'
     });
+  });
+
+  it('allows superadmin to list, approve via internal bot signer, reject, and revoke devices while blocking regular admins', async () => {
+    const SUPER_ID = '1526974123';
+    const REQ_ID = '422097d2-d1d1-42da-877f-086697f96675';
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (/UPDATE activation_requests[\s\S]*SET status = 'REJECTED'/i.test(sql)) {
+          return { rows: [{ request_id: REQ_ID, status: 'REJECTED', machine_id: '1F53-D9B6-9EA5-D0B8', rejection_reason: 'noto‘g‘ri' }] };
+        }
+        if (/FROM activation_requests[\s\S]*WHERE request_id = \$1 AND status = 'APPROVED'/i.test(sql)) {
+          return { rows: [{ request_id: REQ_ID, machine_id: '1F53-D9B6-9EA5-D0B8', company_id: 'comp_novda', company_name: 'Novda', role: 'type' }] };
+        }
+        if (/UPDATE activation_requests[\s\S]*SET status = 'REVOKED'/i.test(sql)) {
+          return { rows: [{ request_id: REQ_ID, machine_id: '1F53-D9B6-9EA5-D0B8', company_id: 'comp_novda', company_name: 'Novda', role: 'type', status: 'REVOKED', revoked_at: '2026-12-24T12:00:00Z' }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn()
+    };
+    const pool = {
+      connect: vi.fn(async () => client),
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (/FROM activation_companies/i.test(sql)) {
+          return { rows: [{ company_id: 'comp_novda', company_name: 'Novda', allowed_roles: ['admin', 'type', 'print'], require_ticket_validation: true }] };
+        }
+        if (/FROM activation_requests[\s\S]*WHERE status = 'PENDING'/i.test(sql)) {
+          return { rows: [{ request_id: REQ_ID, machine_id: '1F53-D9B6-9EA5-D0B8', client_context: {}, requested_at: '2026-12-24T10:00:00Z' }] };
+        }
+        if (/FROM activation_requests[\s\S]*WHERE status = 'APPROVED'/i.test(sql)) {
+          return { rows: [{ request_id: REQ_ID, machine_id: '1F53-D9B6-9EA5-D0B8', company_id: 'comp_novda', company_name: 'Novda', role: 'type', approved_at: '2026-12-24T11:00:00Z' }] };
+        }
+        if (/FROM company_admins/i.test(sql) || /SELECT company_id/i.test(sql)) {
+          const tid = String(params[0] || '');
+          if (tid === ADMIN_ID || tid === SUPER_ID) return { rows: [{ company_id: 'comp_novda' }] };
+          return { rows: [] };
+        }
+        return { rows: [] };
+      })
+    };
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        expect(url).toBe('http://novda-admin-bot:8080/internal/admin/activation/approve');
+        expect((init?.headers as Record<string, string>)['x-novda-admin-token']).toBe('internal-admin-service-token');
+        return { success: true, request: { request_id: REQ_ID, machine_id: '1F53-D9B6-9EA5-D0B8', company_id: 'comp_novda', role: 'type' } };
+      }
+    }));
+
+    const { app: server } = startApp({ pool, fetchImpl, allowedAdminIds: new Set([SUPER_ID]) });
+    await server.ready();
+
+    const regularSession = await server.inject({ method: 'GET', url: '/api/admin/webapp/session', headers: { authorization: `Bearer ${createSession(ADMIN_ID)}` } });
+    expect(regularSession.statusCode).toBe(200);
+    expect(regularSession.json().access).toEqual({ companyIds: ['comp_novda'] });
+
+    const forbiddenList = await server.inject({ method: 'GET', url: '/api/admin/webapp/device-activations', headers: { authorization: `Bearer ${createSession(ADMIN_ID)}` } });
+    expect(forbiddenList.statusCode).toBe(403);
+    expect(forbiddenList.json().error.code).toBe('ADMIN_TELEGRAM_ID_NOT_AUTHORIZED');
+
+    const superHeaders = { authorization: `Bearer ${createSession(SUPER_ID)}` };
+    const superSession = await server.inject({ method: 'GET', url: '/api/admin/webapp/session', headers: superHeaders });
+    expect(superSession.statusCode).toBe(200);
+    expect(superSession.json().access).toEqual({ companyIds: ['comp_novda'], activationAdmin: true });
+
+    const listRes = await server.inject({ method: 'GET', url: '/api/admin/webapp/device-activations', headers: superHeaders });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().pending).toHaveLength(1);
+    expect(listRes.json().approved).toHaveLength(1);
+    expect(listRes.json().companies[0].companyId).toBe('comp_novda');
+
+    const approveRes = await server.inject({
+      method: 'POST',
+      url: `/api/admin/webapp/device-activations/${REQ_ID}/approve`,
+      headers: superHeaders,
+      payload: { companyId: 'comp_novda', role: 'type' }
+    });
+    expect(approveRes.statusCode).toBe(200);
+    expect(approveRes.json().request.machine_id).toBe('1F53-D9B6-9EA5-D0B8');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    const rejectRes = await server.inject({
+      method: 'POST',
+      url: `/api/admin/webapp/device-activations/${REQ_ID}/reject`,
+      headers: superHeaders,
+      payload: { reason: 'noto‘g‘ri' }
+    });
+    expect(rejectRes.statusCode).toBe(200);
+    expect(rejectRes.json().request.status).toBe('REJECTED');
+
+    const revokeRes = await server.inject({
+      method: 'POST',
+      url: `/api/admin/webapp/device-activations/${REQ_ID}/revoke`,
+      headers: superHeaders,
+      payload: { target: REQ_ID }
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    expect(revokeRes.json().revoked.status).toBe('REVOKED');
   });
 });
