@@ -358,6 +358,92 @@ class AdminBotActivationRevokeTests(unittest.TestCase):
             ("POST", "/api/admin/activation/devices/revoke", {"adminTelegramId": "1526974123", "target": "1F53-"}),
         ])
 
+    def test_superadmin_can_list_pending_approve_with_ed25519_and_reject(self):
+        import base64
+        import tempfile
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        priv = Ed25519PrivateKey.generate()
+        pub = priv.public_key()
+        pub_der = pub.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        fp = hashlib.sha256(pub_der).hexdigest()
+        pem = priv.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pem") as key_file:
+            key_file.write(pem)
+            key_path = key_file.name
+
+        try:
+            posted_approvals = []
+            rejected_calls = []
+
+            def fake_api(method, route, payload=None):
+                if method == "GET" and route == "/api/admin/activation/requests":
+                    return {"success": True, "requests": [{
+                        "request_id": "422097d2-d1d1-42da-877f-086697f96675",
+                        "machine_id": "1F53-D9B6-9EA5-D0B8",
+                    }]}
+                if method == "GET" and route == "/api/admin/activation/requests/422097d2-d1d1-42da-877f-086697f96675":
+                    return {"success": True, "request": {
+                        "request_id": "422097d2-d1d1-42da-877f-086697f96675",
+                        "machine_id": "1F53-D9B6-9EA5-D0B8",
+                        "status": "PENDING",
+                    }}
+                if method == "GET" and route == "/api/admin/activation/companies":
+                    return {"success": True, "companies": [{
+                        "company_id": "comp_novda",
+                        "company_name": "comp_novda",
+                        "require_ticket_validation": True,
+                    }]}
+                if method == "POST" and route == "/api/admin/activation/requests/422097d2-d1d1-42da-877f-086697f96675/approve":
+                    posted_approvals.append(payload)
+                    return {"success": True, "request": {
+                        "request_id": "422097d2-d1d1-42da-877f-086697f96675",
+                        "machine_id": "1F53-D9B6-9EA5-D0B8",
+                        "company_id": "comp_novda",
+                        "role": "type",
+                    }}
+                if method == "POST" and route == "/api/admin/activation/requests/422097d2-d1d1-42da-877f-086697f96675/reject":
+                    rejected_calls.append(payload)
+                    return {"success": True, "request": {"machine_id": "1F53-D9B6-9EA5-D0B8"}}
+                raise AssertionError((method, route))
+
+            with patch.object(admin_bot, "ACTIVATION_ADMIN_IDS", {"1526974123"}), \
+                    patch.object(admin_bot, "SIGNER_KEY_FILE", key_path), \
+                    patch.object(admin_bot, "PINNED_PUBLIC_KEY_FINGERPRINT", fp), \
+                    patch.object(admin_bot, "api_request", side_effect=fake_api):
+                pending_reply = handle_admin_command("1526974123", "/pending")
+                approve_reply = handle_admin_command("1526974123", "/approve 1F53- comp_novda type")
+                reject_reply = handle_admin_command("1526974123", "/reject 1F53- test sabab")
+                non_super_pending = handle_admin_command("274466315", "/pending")
+
+            self.assertIn("1F53-D9B6-9EA5-D0B8", pending_reply)
+            self.assertIn("APPROVED", approve_reply)
+            self.assertEqual(len(posted_approvals), 1)
+            signed = posted_approvals[0]["signedActivation"]
+            canonical = json.dumps(signed["payload"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            pub.verify(base64.b64decode(signed["signature"]), canonical)
+            self.assertIn("REJECTED", reject_reply)
+            self.assertEqual(rejected_calls, [{"adminTelegramId": "1526974123", "reason": "test sabab"}])
+            self.assertIsNone(non_super_pending)
+
+            with patch.object(admin_bot, "ACTIVATION_ADMIN_IDS", {"1526974123"}), \
+                    patch.object(admin_bot, "SIGNER_KEY_FILE", key_path + ".missing"), \
+                    patch.object(admin_bot, "api_request", side_effect=fake_api):
+                missing_reply = handle_admin_command("1526974123", "/approve 1F53- comp_novda type")
+            self.assertIn("kalit topilmadi", missing_reply)
+            self.assertEqual(len(posted_approvals), 1)
+        finally:
+            try:
+                Path(key_path).unlink()
+            except OSError:
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

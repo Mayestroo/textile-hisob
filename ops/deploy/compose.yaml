@@ -172,6 +172,7 @@ services:
       NOVDA_ADMIN_REPORT_CHANNEL_IDS: ${NOVDA_ADMIN_REPORT_CHANNEL_IDS:-}
       NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID: ${NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID:-}
       NOVDA_ACTIVATION_ADMIN_IDS: ${NOVDA_ACTIVATION_ADMIN_IDS:-1526974123}
+      NOVDA_SIGNER_KEY_FILE: ${NOVDA_SIGNER_KEY_FILE:-/run/secrets/novda-license-ed25519-private-key}
     depends_on:
       novda-api:
         condition: service_healthy
@@ -202,6 +203,7 @@ services:
       - admin-bot-token
       - admin-api-token
       - admin-webapp-session-secret
+      - novda-license-ed25519-private-key
 
   novda-worker-bot:
     build:
@@ -320,3 +322,5 @@ secrets:
     file: /srv/novda/secrets/bots/worker-auth-hmac-secret
   cloudflare-tunnel-token:
     file: /srv/novda/secrets/bots/cloudflare-tunnel-token
+  novda-license-ed25519-private-key:
+    file: /srv/novda/secrets/bots/novda-license-ed25519-private-key

@@ -14,8 +14,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ADMIN_WEBAPP_CANONICAL_URL = "https://sync.novdatextile.uz/admin-app"
 BOT_TOKEN = ""
@@ -26,6 +29,22 @@ ADMIN_WEBAPP_SESSION_SECRET = ""
 ADMIN_REPORT_CHANNEL_IDS = []
 ADMIN_REPORT_CHANNEL_COMPANY_ID = ""
 DEFAULT_ACTIVATION_ADMIN_IDS = "1526974123"
+DEFAULT_SIGNER_KEY_FILE = "/run/secrets/novda-license-ed25519-private-key"
+PINNED_PUBLIC_KEY_FINGERPRINT = "ce8ddbad7b368f8d0896e3f2d8d5c78545be0cb1c14755d3350a24f5a4bfdf68"
+ACTIVATION_PAYLOAD_FIELDS = (
+    "activationId",
+    "companyId",
+    "companyName",
+    "expiresAt",
+    "issuedAt",
+    "machineId",
+    "requireTicketValidation",
+    "role",
+    "schema",
+    "status",
+)
+VALID_ACTIVATION_ROLES = ("admin", "type", "print")
+SIGNER_KEY_FILE = DEFAULT_SIGNER_KEY_FILE
 
 
 def parse_id_set(raw):
@@ -452,8 +471,170 @@ def format_accessories_summary_message(report):
     return "\n".join(lines)
 
 
+ACTIVATION_COMMANDS = ("/pending", "/approve", "/reject", "/revoke")
+
+
 def is_activation_admin_command(telegram_id, command):
-    return command == "/revoke" and str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS
+    return command in ACTIVATION_COMMANDS and str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS
+
+
+def sign_device_activation_record(machine_id, company_id, company_name, role, require_ticket_validation=True, key_file=None, expected_fingerprint=None):
+    target_path = str(key_file or SIGNER_KEY_FILE or DEFAULT_SIGNER_KEY_FILE).strip()
+    expected_fp = PINNED_PUBLIC_KEY_FINGERPRINT if expected_fingerprint is None else expected_fingerprint
+    if not target_path or not os.path.isfile(target_path):
+        raise RuntimeError(f"SIGNER_KEY_MISSING:{target_path}")
+    try:
+        with open(target_path, "rb") as pem_file:
+            pem_bytes = pem_file.read()
+        private_key = serialization.load_pem_private_key(pem_bytes, password=None)
+    except Exception:
+        raise RuntimeError("SIGNER_KEY_INVALID") from None
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise RuntimeError("SIGNER_KEY_NOT_ED25519")
+    pub_der = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    fingerprint = hashlib.sha256(pub_der).hexdigest()
+    if expected_fp and fingerprint != expected_fp:
+        raise RuntimeError("SIGNER_KEY_FINGERPRINT_MISMATCH")
+
+    payload = {
+        "activationId": str(uuid.uuid4()),
+        "companyId": company_id,
+        "companyName": company_name,
+        "expiresAt": None,
+        "issuedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "machineId": machine_id,
+        "requireTicketValidation": bool(require_ticket_validation),
+        "role": role,
+        "schema": "novda-license-v1",
+        "status": "active",
+    }
+    ordered = {field: payload[field] for field in ACTIVATION_PAYLOAD_FIELDS}
+    canonical_bytes = json.dumps(ordered, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    signature_b64 = base64.b64encode(private_key.sign(canonical_bytes)).decode("ascii")
+    return {"payload": ordered, "signature": signature_b64}
+
+
+def resolve_pending_request(target):
+    raw = str(target or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}", raw):
+        return api_request("GET", f"/api/admin/activation/requests/{urllib.parse.quote(raw)}").get("request")
+    prefix = raw.upper()
+    if not re.fullmatch(r"[A-F0-9-]{4,19}", prefix):
+        raise RuntimeError("INVALID_DEVICE_TARGET")
+    pending = api_request("GET", "/api/admin/activation/requests").get("requests") or []
+    matches = [item for item in pending if str(item.get("machine_id") or "").upper().startswith(prefix)]
+    if not matches:
+        raise RuntimeError("ACTIVATION_REQUEST_NOT_FOUND")
+    if len(matches) > 1:
+        raise RuntimeError("AMBIGUOUS_DEVICE_TARGET")
+    return api_request("GET", f"/api/admin/activation/requests/{urllib.parse.quote(matches[0]['request_id'])}").get("request")
+
+
+def handle_pending_command():
+    try:
+        pending = api_request("GET", "/api/admin/activation/requests").get("requests") or []
+    except RuntimeError as error:
+        return f"Kutilayotgan so'rovlarni yuklab bo'lmadi: <code>{html.escape(str(error))}</code>"
+    if not pending:
+        return "Hozirda tasdiq kutayotgan (PENDING) qurilmalar yo'q."
+    lines = ["⏳ <b>Tasdiq kutayotgan qurilmalar (PENDING):</b>", ""]
+    for item in pending[:20]:
+        req_id = html.escape(str(item.get("request_id") or "-"))
+        hwid = html.escape(str(item.get("machine_id") or "-"))
+        lines.append(f"• 💻 <code>{hwid}</code>\n  🆔 <code>{req_id}</code>")
+    lines.append("")
+    lines.append("Tasdiqlash: <code>/approve HWID comp_novda type</code>")
+    lines.append("Rad etish: <code>/reject HWID sabab</code>")
+    return "\n".join(lines)
+
+
+def handle_approve_command(telegram_id, args):
+    actor_id = str(telegram_id or "").strip()
+    if not args:
+        return "Foydalanish: <code>/approve HWID_yoki_RequestID [comp_novda] [type|admin|print]</code>"
+    target = args[0]
+    company_id = args[1].strip() if len(args) >= 2 and args[1].strip() else "comp_novda"
+    role = args[2].strip().lower() if len(args) >= 3 and args[2].strip() else "type"
+    if role not in VALID_ACTIVATION_ROLES:
+        return "Rol noto'g'ri. Ruxsat etilgan rollar: <code>admin</code>, <code>type</code>, <code>print</code>."
+
+    try:
+        req = resolve_pending_request(target)
+        if not req or req.get("status") != "PENDING":
+            return "Ushbu so'rov PENDING holatda emas."
+        companies = api_request("GET", "/api/admin/activation/companies").get("companies") or []
+        company = next((c for c in companies if c.get("company_id") == company_id), None)
+        if not company:
+            return f"Kompaniya topilmadi: <code>{html.escape(company_id)}</code>"
+        signed_activation = sign_device_activation_record(
+            machine_id=req["machine_id"],
+            company_id=company["company_id"],
+            company_name=company["company_name"],
+            role=role,
+            require_ticket_validation=bool(company.get("require_ticket_validation", True)),
+        )
+        res = api_request(
+            "POST",
+            f"/api/admin/activation/requests/{urllib.parse.quote(req['request_id'])}/approve",
+            {
+                "adminTelegramId": actor_id,
+                "companyId": company["company_id"],
+                "role": role,
+                "signedActivation": signed_activation,
+            },
+        )
+    except RuntimeError as error:
+        code = str(error)
+        if code.startswith("SIGNER_KEY_MISSING:"):
+            missing_path = code.split(":", 1)[1]
+            return (
+                "⚠️ Imzolovchi maxfiy kalit topilmadi.\n"
+                f"VPS'da Ed25519 <code>.pem</code> faylini <code>{html.escape(missing_path)}</code> manziliga joylang."
+            )
+        if code == "INVALID_DEVICE_TARGET":
+            return "Qurilma kodi noto'g'ri. Kamida 4 ta belgi (masalan <code>1F53-</code>) yoki to'liq Request ID kiriting."
+        if code == "ACTIVATION_REQUEST_NOT_FOUND":
+            return f"<code>{html.escape(target)}</code> bo'yicha kutilayotgan so'rov topilmadi."
+        if code == "AMBIGUOUS_DEVICE_TARGET":
+            return f"<code>{html.escape(target)}</code> bo'yicha bir nechta so'rov topildi. To'liq HWID yoki Request ID kiriting."
+        return f"Tasdiqlab bo'lmadi: <code>{html.escape(code)}</code>"
+
+    approved = res.get("request") or {}
+    return (
+        f"✅ <b>Qurilma tasdiqlandi (APPROVED)</b>\n\n"
+        f"💻 HWID: <code>{html.escape(str(approved.get('machine_id') or req['machine_id']))}</code>\n"
+        f"🏢 Kompaniya: {html.escape(str(approved.get('company_id') or company_id))}\n"
+        f"🔑 Rol: {html.escape(str(approved.get('role') or role))}\n"
+        f"🆔 Request: <code>{html.escape(str(approved.get('request_id') or req['request_id']))}</code>"
+    )
+
+
+def handle_reject_command(telegram_id, args):
+    actor_id = str(telegram_id or "").strip()
+    if len(args) < 2:
+        return "Foydalanish: <code>/reject HWID_yoki_RequestID rad_etish_sababi</code>"
+    target = args[0]
+    reason = " ".join(args[1:]).strip()
+    try:
+        req = resolve_pending_request(target)
+        if not req or req.get("status") != "PENDING":
+            return "Ushbu so'rov PENDING holatda emas."
+        res = api_request(
+            "POST",
+            f"/api/admin/activation/requests/{urllib.parse.quote(req['request_id'])}/reject",
+            {"adminTelegramId": actor_id, "reason": reason},
+        )
+    except RuntimeError as error:
+        return f"Rad etib bo'lmadi: <code>{html.escape(str(error))}</code>"
+    rejected = res.get("request") or {}
+    return (
+        f"❌ <b>So'rov rad etildi (REJECTED)</b>\n\n"
+        f"💻 HWID: <code>{html.escape(str(rejected.get('machine_id') or req['machine_id']))}</code>\n"
+        f"📝 Sabab: {html.escape(reason)}"
+    )
 
 
 def handle_revoke_command(telegram_id, args):
@@ -514,10 +695,16 @@ def handle_admin_command(telegram_id, text, access=None):
     if not parts:
         return None
     command = parts[0].split("@", 1)[0].lower()
-    is_revoke = is_activation_admin_command(telegram_id, command)
-    if command not in ADMIN_COMMANDS and not is_revoke:
+    is_activation = is_activation_admin_command(telegram_id, command)
+    if command not in ADMIN_COMMANDS and not is_activation:
         return None
-    if is_revoke:
+    if is_activation:
+        if command == "/pending":
+            return handle_pending_command()
+        if command == "/approve":
+            return handle_approve_command(telegram_id, parts[1:])
+        if command == "/reject":
+            return handle_reject_command(telegram_id, parts[1:])
         return handle_revoke_command(telegram_id, parts[1:])
     if access is None:
         access = get_admin_access(telegram_id)
@@ -594,7 +781,7 @@ def handle_admin_command(telegram_id, text, access=None):
         "/kecha — kechagi ishlab chiqarish\n"
         "/hisobot 01.12 — tanlangan sana\n"
         "/aksesuar — aksesuarlar qoldig'i va kirim-chiqimi\n"
-        + ("/revoke — tasdiqlangan qurilmalar va aktivatsiyani bekor qilish\n" if str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS else "")
+        + ("/pending — tasdiq kutayotgan qurilmalar\n/approve HWID comp_novda type — qurilmani tasdiqlash\n/reject HWID sabab — so'rovni rad etish\n/revoke — tasdiqlangan qurilmalar va aktivatsiyani bekor qilish\n" if str(telegram_id or "").strip() in ACTIVATION_ADMIN_IDS else "")
         + "\n"
         "🕟 Kunlik hisobot har kuni 16:30 da avtomatik yuboriladi."
     )
@@ -893,7 +1080,7 @@ def run_polling():
 def configure():
     global BOT_TOKEN, ADMIN_API_TOKEN, API_BASE_URL
     global ADMIN_WEBAPP_URL, ADMIN_WEBAPP_SESSION_SECRET, CONFIGURATION_READY
-    global ADMIN_REPORT_CHANNEL_IDS, ADMIN_REPORT_CHANNEL_COMPANY_ID, ACTIVATION_ADMIN_IDS
+    global ADMIN_REPORT_CHANNEL_IDS, ADMIN_REPORT_CHANNEL_COMPANY_ID, ACTIVATION_ADMIN_IDS, SIGNER_KEY_FILE
     BOT_TOKEN = read_secret("ADMIN_BOT_TOKEN", "ADMIN_BOT_TOKEN_FILE")
     ADMIN_API_TOKEN = read_secret("NOVDA_ADMIN_API_TOKEN")
     API_BASE_URL = os.environ.get("NOVDA_ADMIN_API_URL", "").strip()
@@ -907,6 +1094,7 @@ def configure():
     ADMIN_REPORT_CHANNEL_COMPANY_ID = os.environ.get("NOVDA_ADMIN_REPORT_CHANNEL_COMPANY_ID", "").strip()
     raw_activation_admins = read_secret("NOVDA_ACTIVATION_ADMIN_IDS") or DEFAULT_ACTIVATION_ADMIN_IDS
     ACTIVATION_ADMIN_IDS = parse_id_set(raw_activation_admins)
+    SIGNER_KEY_FILE = os.environ.get("NOVDA_SIGNER_KEY_FILE", DEFAULT_SIGNER_KEY_FILE).strip() or DEFAULT_SIGNER_KEY_FILE
     webapp_url_ready = is_canonical_admin_webapp_url(ADMIN_WEBAPP_URL)
     CONFIGURATION_READY = bool(
         BOT_TOKEN and ADMIN_API_TOKEN and API_BASE_URL
