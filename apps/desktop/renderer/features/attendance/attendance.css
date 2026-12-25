@@ -545,13 +545,16 @@
   font-weight: 900;
 }
 
-/* ===== Monthly Calendar Matrix (Tabel) ===== */
+/* ===== Monthly Calendar Matrix (Tabel) — GPU-fast 60fps scroll ===== */
 .att-cal-scroll {
   flex: 1;
   min-height: 220px;
   overflow: auto;
   position: relative;
   isolation: isolate;
+  contain: layout style paint;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .att-cal-table {
@@ -581,8 +584,7 @@
   padding: 8px 4px;
   text-align: center;
   white-space: nowrap;
-  border-bottom: 1px solid var(--border-default);
-  box-shadow: 0 2px 4px -1px rgba(15, 23, 42, 0.08);
+  border-bottom: 2px solid var(--border-default);
 }
 
 .att-cal-sticky-id {
@@ -623,7 +625,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: 3px 0 6px -3px rgba(15, 23, 42, 0.12);
+  border-right: 2px solid var(--border-default) !important;
 }
 
 .att-cal-table thead th.att-cal-sticky-id,
@@ -633,7 +635,7 @@
 }
 
 .att-cal-table thead th.att-cal-sticky-name {
-  box-shadow: 3px 2px 6px -2px rgba(15, 23, 42, 0.12);
+  border-right: 2px solid var(--border-default) !important;
 }
 
 .att-cal-day-th {
@@ -674,12 +676,10 @@
   border-radius: 8px;
   line-height: 1.15;
   gap: 2px;
-  transition: all var(--transition-fast);
 }
 
 .att-cal-day-btn:hover:not(:disabled) {
   background: rgba(15, 23, 42, 0.06);
-  transform: translateY(-1px);
 }
 
 .att-cal-day-btn:disabled {
@@ -687,9 +687,8 @@
 }
 
 .att-cal-day-th.today .att-cal-day-btn {
-  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  background: #047857;
   color: #fff;
-  box-shadow: 0 3px 8px -2px rgba(4, 120, 87, 0.45);
 }
 
 .att-cal-day-th.today .att-cal-day-wd,
@@ -731,22 +730,34 @@
   text-align: center;
   width: 34px;
   min-width: 34px;
-  height: 44px;
+  height: 48px;
   padding: 0 !important;
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  contain: layout style;
 }
 
 .att-cal-cell.weekend {
-  background: rgba(148, 163, 184, 0.06);
+  background: #f8fafc;
+}
+
+[data-theme="dark"] .att-cal-cell.weekend {
+  background: #172033;
 }
 
 .att-cal-cell.today {
-  background: rgba(5, 150, 105, 0.05);
+  background: #f0fdf4;
+}
+
+[data-theme="dark"] .att-cal-cell.today {
+  background: #0d3328;
 }
 
 .att-cal-cell.absent {
-  background: rgba(239, 68, 68, 0.09) !important;
+  background: #fee2e2 !important;
+}
+
+[data-theme="dark"] .att-cal-cell.absent {
+  background: #3b1a22 !important;
 }
 
 .att-cal-cell.saving {
@@ -754,119 +765,77 @@
 }
 
 .att-cal-cell:hover {
-  background: rgba(5, 150, 105, 0.08);
+  background: #ecfdf5;
 }
 
-/* Custom Tactile Tile Checkbox (stays a real accessible <input type="checkbox">) */
+[data-theme="dark"] .att-cal-cell:hover {
+  background: #18322e;
+}
+
+/* Lightweight Flat Tile Checkbox (no per-cell shadows, gradients or transitions) */
 .att-cal-check,
 .att-checkbox {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  display: inline-grid;
-  place-content: center;
+  display: inline-block;
   margin: 0;
   vertical-align: middle;
   cursor: pointer;
-  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  background-repeat: no-repeat;
+  background-position: center;
 }
 
-.att-cal-check {
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  border: 1.5px solid #cbd5e1;
-  background: var(--bg-surface);
-}
-
+.att-cal-check,
 .att-checkbox {
   width: 22px;
   height: 22px;
   border-radius: 7px;
   border: 1.5px solid #cbd5e1;
-  background: var(--bg-surface);
-}
-
-.att-cal-check:hover:not(:disabled),
-.att-checkbox:hover:not(:disabled) {
-  transform: scale(1.1);
+  background-color: var(--bg-surface);
 }
 
 .att-cal-check:focus-visible,
 .att-checkbox:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--primary-glow);
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 .att-cal-check:checked,
 .att-checkbox:checked {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  background-color: #059669;
   border-color: #059669;
-  box-shadow: 0 2px 5px -1px rgba(5, 150, 105, 0.35);
-}
-
-.att-cal-check:checked::after,
-.att-checkbox:checked::after {
-  content: '';
-  width: 5px;
-  height: 9px;
-  border: solid #fff;
-  border-width: 0 2.2px 2.2px 0;
-  transform: translateY(-1px) rotate(45deg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
+  background-size: 14px 14px;
 }
 
 /* Soft unconfirmed state in calendar */
 .att-cal-check.unconfirmed:checked {
-  background: rgba(148, 163, 184, 0.14);
+  background-color: #f1f5f9;
   border: 1.5px dashed #94a3b8;
-  box-shadow: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
 }
 
-.att-cal-check.unconfirmed:checked::after {
+[data-theme="dark"] .att-cal-check.unconfirmed:checked {
+  background-color: #1e293b;
   border-color: #64748b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
 }
 
 /* Absent tile state */
 .att-cal-check.absent:not(:checked),
 .att-checkbox:not(:checked) {
-  background: #fee2e2;
+  background-color: #fee2e2;
   border-color: #f87171;
-  box-shadow: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23dc2626' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4.5 4.5l7 7M11.5 4.5l-7 7'/%3E%3C/svg%3E");
+  background-size: 13px 13px;
 }
 
 [data-theme="dark"] .att-cal-check.absent:not(:checked),
 [data-theme="dark"] .att-checkbox:not(:checked) {
-  background: rgba(239, 68, 68, 0.22);
+  background-color: #4c1d24;
   border-color: #f87171;
-}
-
-.att-cal-check.absent:not(:checked)::before,
-.att-cal-check.absent:not(:checked)::after,
-.att-checkbox:not(:checked)::before,
-.att-checkbox:not(:checked)::after {
-  content: '';
-  position: absolute;
-  width: 10px;
-  height: 2px;
-  border-radius: 2px;
-  background: #dc2626;
-}
-
-[data-theme="dark"] .att-cal-check.absent:not(:checked)::before,
-[data-theme="dark"] .att-cal-check.absent:not(:checked)::after,
-[data-theme="dark"] .att-checkbox:not(:checked)::before,
-[data-theme="dark"] .att-checkbox:not(:checked)::after {
-  background: #fca5a5;
-}
-
-.att-cal-check.absent:not(:checked)::before,
-.att-checkbox:not(:checked)::before {
-  transform: rotate(45deg);
-}
-
-.att-cal-check.absent:not(:checked)::after,
-.att-checkbox:not(:checked)::after {
-  transform: rotate(-45deg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fca5a5' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4.5 4.5l7 7M11.5 4.5l-7 7'/%3E%3C/svg%3E");
 }
 
 .att-cal-check:disabled,
@@ -895,7 +864,7 @@
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #e0f2fe 0%, #dbeafe 100%);
+  background: #e0f2fe;
   color: #0369a1;
   font-size: 11px;
   font-weight: 700;
@@ -965,7 +934,6 @@
   border-radius: 8px;
   background: var(--bg-surface-subtle);
   color: var(--text-primary);
-  transition: all var(--transition-fast);
 }
 
 .att-rate-input:hover:not(:disabled) {
@@ -1037,8 +1005,7 @@
   color: var(--text-muted);
   padding: 10px 12px;
   background: var(--bg-surface-subtle);
-  border-bottom: 1px solid var(--border-default);
-  box-shadow: 0 2px 4px -1px rgba(15, 23, 42, 0.08);
+  border-bottom: 2px solid var(--border-default);
 }
 
 .att-table tbody td {
@@ -1088,7 +1055,6 @@
 
 .att-row {
   cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
 .att-row:hover td {
@@ -1194,7 +1160,19 @@
 }
 
 .att-cal-cell.partial {
-  background: rgba(245, 158, 11, 0.1) !important;
+  background: #fffbeb !important;
+}
+
+[data-theme="dark"] .att-cal-cell.partial {
+  background: #362912 !important;
+}
+
+.att-cal-cell.excused {
+  background: #f5f3ff !important;
+}
+
+[data-theme="dark"] .att-cal-cell.excused {
+  background: #271f3d !important;
 }
 
 .att-cal-partial-btn {
@@ -1206,13 +1184,12 @@
   padding: 0 3px;
   border-radius: 7px;
   border: 1.5px solid #f59e0b;
-  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  background: #fef3c7;
   color: #92400e;
   font-family: var(--font-heading);
   font-size: 10px;
   font-weight: 800;
   cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
 [data-theme="dark"] .att-cal-partial-btn {
@@ -1222,8 +1199,7 @@
 }
 
 .att-cal-partial-btn:hover:not(:disabled) {
-  transform: scale(1.1);
-  box-shadow: 0 2px 6px -1px rgba(245, 158, 11, 0.45);
+  border-color: #d97706;
 }
 
 .att-hours-sub {
@@ -1440,9 +1416,6 @@
   font-weight: 900;
 }
 
-.att-cal-cell.excused {
-  background: rgba(139, 92, 246, 0.08) !important;
-}
 
 .att-cal-excused-btn {
   display: inline-flex;
@@ -1459,7 +1432,6 @@
   font-size: 11px;
   font-weight: 800;
   cursor: pointer;
-  transition: transform 120ms ease;
 }
 
 [data-theme="dark"] .att-cal-excused-btn {
@@ -1469,7 +1441,7 @@
 }
 
 .att-cal-excused-btn:hover:not(:disabled) {
-  transform: scale(1.1);
+  border-color: #7c3aed;
 }
 
 .att-reason-checks {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertTriangle,
   CalendarCheck,
@@ -63,6 +64,7 @@ interface CellPopoverState {
   isoDate: string;
   isAbsent: boolean;
   absenceReason: AbsenceReason;
+  pendingCommitAbsent?: boolean;
   x: number;
   y: number;
   draft: string;
@@ -74,6 +76,228 @@ function getInitials(name: string): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
+
+interface WorkerLike {
+  id: number;
+  name: string;
+  status?: 'ACTIVE' | 'INACTIVE';
+}
+
+interface MonthWorkerStats {
+  absentSet: Set<string>;
+  excusedSet: Set<string>;
+  unexcusedSet: Set<string>;
+  partialMap: Map<string, number>;
+  workedHours: number;
+  workedDays: number;
+  partialCount: number;
+  penaltyAmount: number;
+}
+
+interface CalendarWorkerRowProps {
+  worker: WorkerLike;
+  monthDays: ReturnType<typeof getMonthDays>;
+  markedDaysSet: Set<string>;
+  stats: MonthWorkerStats | undefined;
+  monthTotalDays: number;
+  monthStdHours: number;
+  unexcusedPenalty: number;
+  today: string;
+  dailyRate: number;
+  rateDraft: string;
+  isRateSaving: boolean;
+  calculatedOklad: number;
+  currentOklad: number;
+  isSynced: boolean;
+  isValuationReady: boolean;
+  canEdit: boolean;
+  syncOkladBusy: boolean;
+  hasMonthError: boolean;
+  pendingCellKeys: Set<string>;
+  onToggleCell: (workerId: number, isoDate: string, nextPresent: boolean, nextHours: number | null, nextReason: AbsenceReason, syncPenaltyNow: boolean) => void;
+  onOpenPopover: (e: React.MouseEvent, worker: WorkerLike, isoDate: string, currentHours: number | null, isAbsent: boolean, absenceReason: AbsenceReason, pendingCommitAbsent?: boolean) => void;
+  onRateDraftChange: (workerId: number, value: string) => void;
+  onSaveRate: (workerId: number) => void;
+}
+
+const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
+  worker,
+  monthDays,
+  markedDaysSet,
+  stats,
+  monthTotalDays,
+  monthStdHours,
+  unexcusedPenalty,
+  today,
+  dailyRate,
+  rateDraft,
+  isRateSaving,
+  calculatedOklad,
+  currentOklad,
+  isSynced,
+  isValuationReady,
+  canEdit,
+  syncOkladBusy,
+  hasMonthError,
+  pendingCellKeys,
+  onToggleCell,
+  onOpenPopover,
+  onRateDraftChange,
+  onSaveRate
+}) => {
+  const absentInMonth = stats?.absentSet.size || 0;
+  const workedInMonth = stats ? stats.workedDays : monthTotalDays;
+  const workedHoursInMonth = stats ? stats.workedHours : round2(monthTotalDays * monthStdHours);
+  const hasPartialInMonth = (stats?.partialCount || 0) > 0;
+  const monthPenalty = stats?.penaltyAmount || 0;
+  const baseDisabled = !canEdit || syncOkladBusy || hasMonthError;
+
+  return (
+    <tr className="att-cal-row">
+      <td className="att-cal-sticky-id">
+        <span className="att-id-pill">{worker.id}</span>
+      </td>
+      <td className="att-cal-sticky-name" title={worker.name}>
+        <div className="att-worker-cell">
+          <span className="att-avatar" aria-hidden="true">
+            {getInitials(worker.name)}
+          </span>
+          <span className="att-worker-name">{worker.name}</span>
+          {worker.status === 'INACTIVE' && (
+            <span className="att-worker-meta">(Nofaol)</span>
+          )}
+        </div>
+      </td>
+      {monthDays.map((day) => {
+        const isConfirmed = markedDaysSet.has(day.isoDate);
+        const isAbsent = stats?.absentSet.has(day.isoDate) ?? false;
+        const isExcused = isAbsent && (stats?.excusedSet.has(day.isoDate) ?? false);
+        const isUnexcused = isAbsent && (stats?.unexcusedSet.has(day.isoDate) ?? false);
+        const absenceReason: AbsenceReason = isExcused ? 'EXCUSED' : isUnexcused ? 'UNEXCUSED' : null;
+        const partialHours = stats?.partialMap.get(day.isoDate) ?? null;
+        const isPartial = !isAbsent && partialHours !== null;
+        const isPresent = !isAbsent;
+        const isToday = day.isoDate === today;
+        const isSaving = pendingCellKeys.size > 0 && pendingCellKeys.has(`${worker.id}:${day.isoDate}`);
+        const disabled = baseDisabled || isSaving;
+
+        return (
+          <td
+            key={day.isoDate}
+            className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isExcused ? 'excused' : isAbsent ? 'absent' : isPartial ? 'partial' : ''} ${isSaving ? 'saving' : ''}`}
+            onContextMenu={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
+            onDoubleClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
+            onClick={(e) => {
+              if (disabled) return;
+              if (isPartial || isAbsent) {
+                onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason);
+              } else {
+                // Open Sababli / Sababsiz popover first to avoid double-POST race conditions
+                onOpenPopover(e, worker, day.isoDate, null, true, null, true);
+              }
+            }}
+          >
+            {isPartial ? (
+              <button
+                type="button"
+                className="att-cal-partial-btn"
+                disabled={disabled}
+                aria-label={`${worker.name} ${day.isoDate} (${partialHours} soat)`}
+                onClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, false, null)}
+              >
+                {formatHoursShort(partialHours)}
+              </button>
+            ) : isExcused ? (
+              <button
+                type="button"
+                className="att-cal-excused-btn"
+                disabled={disabled}
+                aria-label={`${worker.name} ${day.isoDate} (Sababli)`}
+                onClick={(e) => onOpenPopover(e, worker, day.isoDate, null, true, 'EXCUSED')}
+              >
+                S
+              </button>
+            ) : (
+              <input
+                type="checkbox"
+                className={`att-cal-check ${isAbsent ? 'absent' : isConfirmed ? '' : 'unconfirmed'}`}
+                checked={isPresent}
+                disabled={disabled}
+                aria-label={`${worker.name} ${day.isoDate}`}
+                title={isUnexcused && unexcusedPenalty > 0 ? `Sababsiz (+${formatMoney(unexcusedPenalty)})` : undefined}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  if (!e.target.checked) {
+                    // Open Sababli / Sababsiz popover first to avoid double-POST race conditions
+                    onOpenPopover(
+                      e as unknown as React.MouseEvent,
+                      worker,
+                      day.isoDate,
+                      null,
+                      true,
+                      null,
+                      true
+                    );
+                  } else {
+                    onToggleCell(worker.id, day.isoDate, true, null, null, true);
+                  }
+                }}
+              />
+            )}
+          </td>
+        );
+      })}
+      <td className="att-cal-rate-col">
+        <input
+          type="text"
+          inputMode="numeric"
+          className="att-rate-input"
+          aria-label={`${worker.name} kunlik summasi`}
+          placeholder="0 so‘m"
+          disabled={!canEdit || isRateSaving || syncOkladBusy || hasMonthError}
+          value={rateDraft}
+          onChange={(e) => onRateDraftChange(worker.id, e.target.value)}
+          onBlur={() => onSaveRate(worker.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+        />
+      </td>
+      <td className="att-cal-sum-col" title={`${workedHoursInMonth} soat`}>
+        <span className="att-days-pill">{formatDaysShort(workedInMonth)}</span>
+        {hasPartialInMonth && (
+          <span className="att-hours-sub">{formatHoursShort(workedHoursInMonth)}</span>
+        )}
+      </td>
+      <td className="att-cal-sum-col">
+        {absentInMonth > 0 ? (
+          <>
+            <span className="att-badge absent">{absentInMonth}</span>
+            {monthPenalty > 0 && (
+              <span className="att-penalty-sub">+{formatMoney(monthPenalty)}</span>
+            )}
+          </>
+        ) : (
+          <span className="att-muted">0</span>
+        )}
+      </td>
+      <td className="att-cal-sum-col">
+        {dailyRate > 0 ? (
+          <div className="att-oklad-cell">
+            <span className="att-oklad-val">{formatMoney(calculatedOklad)}</span>
+            {isValuationReady && (
+              <span className={`att-oklad-sync ${isSynced ? 'synced' : 'pending'}`}>
+                {isSynced ? '✓ Umumiy’da' : `Umumiy: ${formatMoney(currentOklad)}`}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="att-muted">—</span>
+        )}
+      </td>
+    </tr>
+  );
+});
 
 export const AttendanceView: React.FC = () => {
   const companyId = useWorkbookStore((s) => s.licenseStatus?.companyId || '');
@@ -311,15 +535,6 @@ export const AttendanceView: React.FC = () => {
       void loadDay(selectedDate);
     }
   }, [tab, selectedDate, loadDay]);
-
-  useEffect(() => {
-    if (!cellPopover) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCellPopover(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [cellPopover]);
 
   const monthDays = useMemo(() => getMonthDays(selectedMonth), [selectedMonth]);
 
@@ -815,7 +1030,8 @@ export const AttendanceView: React.FC = () => {
     isoDate: string,
     currentHours: number | null,
     isAbsent: boolean,
-    absenceReason: AbsenceReason
+    absenceReason: AbsenceReason,
+    pendingCommitAbsent = false
   ) => {
     if (!canEdit || monthError || syncOkladBusy) return;
     e.preventDefault();
@@ -842,11 +1058,30 @@ export const AttendanceView: React.FC = () => {
       isoDate,
       isAbsent,
       absenceReason,
+      pendingCommitAbsent,
       x,
       y,
       draft
     });
   }, [canEdit, monthError, syncOkladBusy, standardDayHours]);
+
+  const dismissCellPopover = useCallback(() => {
+    setCellPopover((current) => {
+      if (current?.pendingCommitAbsent) {
+        void applyCalendarCell(current.workerId, current.isoDate, false, null, current.absenceReason, true);
+      }
+      return null;
+    });
+  }, [applyCalendarCell]);
+
+  useEffect(() => {
+    if (!cellPopover) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissCellPopover();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cellPopover, dismissCellPopover]);
 
   const submitHoursPopover = useCallback((e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -858,8 +1093,7 @@ export const AttendanceView: React.FC = () => {
     }
     const target = cellPopover;
     if (parsed === 0) {
-      setCellPopover((prev) => (prev ? { ...prev, isAbsent: true } : null));
-      void applyCalendarCell(target.workerId, target.isoDate, false, null, target.absenceReason, true);
+      setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, pendingCommitAbsent: true } : null));
       return;
     }
     setCellPopover(null);
@@ -1292,6 +1526,57 @@ export const AttendanceView: React.FC = () => {
   const isBusy = monthLoading || dayLoading || bulkBusy || confirmBusy || syncOkladBusy || syncJarimaBusy || settingsSaving
     || pendingIds.size > 0 || pendingCellKeys.size > 0 || rateSavingIds.size > 0;
 
+  const calScrollRef = useRef<HTMLDivElement>(null);
+  const dailyScrollRef = useRef<HTMLDivElement>(null);
+
+  const handleRateDraftChange = useCallback((workerId: number, value: string) => {
+    setRateDrafts((prev) => ({ ...prev, [workerId]: value }));
+  }, []);
+
+  const handleToggleCellStable = useCallback((
+    workerId: number,
+    isoDate: string,
+    nextPresent: boolean,
+    nextHours: number | null,
+    nextReason: AbsenceReason,
+    syncPenaltyNow: boolean
+  ) => {
+    void applyCalendarCell(workerId, isoDate, nextPresent, nextHours, nextReason, syncPenaltyNow);
+  }, [applyCalendarCell]);
+
+  const handleSaveRateStable = useCallback((workerId: number) => {
+    void handleSaveRate(workerId);
+  }, [handleSaveRate]);
+
+  const useCalVirtual = tab === 'calendar' && filteredMonthWorkers.length > 20;
+  const calVirtualizer = useVirtualizer({
+    count: filteredMonthWorkers.length,
+    getScrollElement: () => calScrollRef.current,
+    estimateSize: () => 48,
+    overscan: 6,
+    enabled: useCalVirtual
+  });
+  const calVirtualItems = useCalVirtual ? calVirtualizer.getVirtualItems() : [];
+  const calPadTop = calVirtualItems.length > 0 ? calVirtualItems[0].start : 0;
+  const calPadBottom = calVirtualItems.length > 0
+    ? calVirtualizer.getTotalSize() - calVirtualItems[calVirtualItems.length - 1].end
+    : 0;
+  const calColSpan = 2 + monthDays.length + 4;
+
+  const useDailyVirtual = tab === 'daily' && filteredDailyWorkers.length > 25;
+  const dailyVirtualizer = useVirtualizer({
+    count: filteredDailyWorkers.length,
+    getScrollElement: () => dailyScrollRef.current,
+    estimateSize: () => 64,
+    overscan: 8,
+    enabled: useDailyVirtual
+  });
+  const dailyVirtualItems = useDailyVirtual ? dailyVirtualizer.getVirtualItems() : [];
+  const dailyPadTop = dailyVirtualItems.length > 0 ? dailyVirtualItems[0].start : 0;
+  const dailyPadBottom = dailyVirtualItems.length > 0
+    ? dailyVirtualizer.getTotalSize() - dailyVirtualItems[dailyVirtualItems.length - 1].end
+    : 0;
+
   return (
     <div className="att-view">
       {/* Header Banner */}
@@ -1593,7 +1878,7 @@ export const AttendanceView: React.FC = () => {
               ) : filteredMonthWorkers.length === 0 ? (
                 <div className="att-empty">Qidiruv bo‘yicha ishchi topilmadi.</div>
               ) : (
-                <div className="att-cal-scroll">
+                <div className="att-cal-scroll" ref={calScrollRef}>
                   <table className="att-cal-table">
                     <thead>
                       <tr>
@@ -1638,183 +1923,55 @@ export const AttendanceView: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredMonthWorkers.map((worker) => {
-                        const stats = monthWorkerMap.get(worker.id);
-                        const absentInMonth = stats?.absentSet.size || 0;
-                        const workedInMonth = stats ? stats.workedDays : monthTotalDays;
-                        const workedHoursInMonth = stats ? stats.workedHours : round2(monthTotalDays * monthStdHours);
-                        const hasPartialInMonth = (stats?.partialCount || 0) > 0;
-                        const monthPenalty = stats?.penaltyAmount || 0;
-
+                      {useCalVirtual && calPadTop > 0 && (
+                        <tr aria-hidden="true">
+                          <td colSpan={calColSpan} style={{ height: calPadTop, padding: 0, border: 0 }} />
+                        </tr>
+                      )}
+                      {(useCalVirtual
+                        ? calVirtualItems.map((vRow) => filteredMonthWorkers[vRow.index])
+                        : filteredMonthWorkers
+                      ).map((worker) => {
                         const dailyRate = getDailyRate(worker.id);
                         const pStats = getPeriodStats(worker.id);
                         const calculatedOklad = computeOklad(pStats.workedHours, periodStdHours, dailyRate);
                         const currentOklad = currentOkladByWorker.get(worker.id) ?? 0;
                         const isSynced = dailyRate > 0 && isValuationReady && calculatedOklad === currentOklad;
-                        const isRateSaving = rateSavingIds.has(worker.id);
 
                         return (
-                          <tr key={worker.id} className="att-cal-row">
-                            <td className="att-cal-sticky-id">
-                              <span className="att-id-pill">{worker.id}</span>
-                            </td>
-                            <td className="att-cal-sticky-name" title={worker.name}>
-                              <div className="att-worker-cell">
-                                <span className="att-avatar" aria-hidden="true">
-                                  {getInitials(worker.name)}
-                                </span>
-                                <span className="att-worker-name">{worker.name}</span>
-                                {worker.status === 'INACTIVE' && (
-                                  <span className="att-worker-meta">(Nofaol)</span>
-                                )}
-                              </div>
-                            </td>
-                            {monthDays.map((day) => {
-                              const isConfirmed = markedDaysSet.has(day.isoDate);
-                              const isAbsent = stats?.absentSet.has(day.isoDate) ?? false;
-                              const isExcused = isAbsent && (stats?.excusedSet.has(day.isoDate) ?? false);
-                              const isUnexcused = isAbsent && (stats?.unexcusedSet.has(day.isoDate) ?? false);
-                              const absenceReason: AbsenceReason = isExcused ? 'EXCUSED' : isUnexcused ? 'UNEXCUSED' : null;
-                              const partialHours = stats?.partialMap.get(day.isoDate) ?? null;
-                              const isPartial = !isAbsent && partialHours !== null;
-                              const isPresent = !isAbsent;
-                              const isToday = day.isoDate === today;
-                              const cellKey = `${worker.id}:${day.isoDate}`;
-                              const isSaving = pendingCellKeys.has(cellKey);
-                              const disabled = !canEdit || isSaving || syncOkladBusy || Boolean(monthError);
-
-                              const titleState = isExcused
-                                ? 'Sababli kelmagan'
-                                : isUnexcused
-                                  ? `Sababsiz kelmagan${unexcusedPenalty > 0 ? ` (+${formatMoney(unexcusedPenalty)} jarima)` : ''}`
-                                  : isAbsent
-                                    ? 'Kelmadi'
-                                    : isPartial
-                                      ? `${partialHours} / ${monthStdHours} soat`
-                                      : isConfirmed
-                                        ? `Keldi (${monthStdHours} soat)`
-                                        : 'Standart (tasdiqlanmagan)';
-
-                              return (
-                                <td
-                                  key={day.isoDate}
-                                  className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isExcused ? 'excused' : isAbsent ? 'absent' : isPartial ? 'partial' : ''} ${isSaving ? 'saving' : ''}`}
-                                  title={`${worker.id}. ${worker.name} — ${formatShortDateUz(day.isoDate)}: ${titleState}`}
-                                  onContextMenu={(e) => openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
-                                  onDoubleClick={(e) => openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
-                                  onClick={(e) => {
-                                    if (disabled) return;
-                                    if (isPartial || isAbsent) {
-                                      openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason);
-                                    } else {
-                                      // Mark absent and immediately open Sababli / Sababsiz checkboxes
-                                      void applyCalendarCell(worker.id, day.isoDate, false, null, null, false);
-                                      openCellPopover(e, worker, day.isoDate, null, true, null);
-                                    }
-                                  }}
-                                >
-                                  {isPartial ? (
-                                    <button
-                                      type="button"
-                                      className="att-cal-partial-btn"
-                                      disabled={disabled}
-                                      aria-label={`${worker.name} ${day.isoDate} (${partialHours} soat)`}
-                                      onClick={(e) => openCellPopover(e, worker, day.isoDate, partialHours, false, null)}
-                                    >
-                                      {formatHoursShort(partialHours)}
-                                    </button>
-                                  ) : isExcused ? (
-                                    <button
-                                      type="button"
-                                      className="att-cal-excused-btn"
-                                      disabled={disabled}
-                                      aria-label={`${worker.name} ${day.isoDate} (Sababli)`}
-                                      onClick={(e) => openCellPopover(e, worker, day.isoDate, null, true, 'EXCUSED')}
-                                    >
-                                      S
-                                    </button>
-                                  ) : (
-                                    <input
-                                      type="checkbox"
-                                      className={`att-cal-check ${isAbsent ? 'absent' : isConfirmed ? '' : 'unconfirmed'}`}
-                                      checked={isPresent}
-                                      disabled={disabled}
-                                      aria-label={`${worker.name} ${day.isoDate}`}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => {
-                                        if (!e.target.checked) {
-                                          void applyCalendarCell(worker.id, day.isoDate, false, null, null, false);
-                                          openCellPopover(
-                                            e as unknown as React.MouseEvent,
-                                            worker,
-                                            day.isoDate,
-                                            null,
-                                            true,
-                                            null
-                                          );
-                                        } else {
-                                          void applyCalendarCell(worker.id, day.isoDate, true, null, null, true);
-                                        }
-                                      }}
-                                    />
-                                  )}
-                                </td>
-                              );
-                            })}
-                            <td className="att-cal-rate-col">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                className="att-rate-input"
-                                aria-label={`${worker.name} kunlik summasi`}
-                                placeholder="0 so‘m"
-                                disabled={!canEdit || isRateSaving || syncOkladBusy || Boolean(monthError)}
-                                value={rateDrafts[worker.id] ?? ''}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setRateDrafts((prev) => ({ ...prev, [worker.id]: val }));
-                                }}
-                                onBlur={() => void handleSaveRate(worker.id)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur();
-                                }}
-                              />
-                            </td>
-                            <td className="att-cal-sum-col" title={`${workedHoursInMonth} soat`}>
-                              <span className="att-days-pill">{formatDaysShort(workedInMonth)}</span>
-                              {hasPartialInMonth && (
-                                <span className="att-hours-sub">{formatHoursShort(workedHoursInMonth)}</span>
-                              )}
-                            </td>
-                            <td className="att-cal-sum-col">
-                              {absentInMonth > 0 ? (
-                                <>
-                                  <span className="att-badge absent">{absentInMonth}</span>
-                                  {monthPenalty > 0 && (
-                                    <span className="att-penalty-sub">+{formatMoney(monthPenalty)}</span>
-                                  )}
-                                </>
-                              ) : (
-                                <span className="att-muted">0</span>
-                              )}
-                            </td>
-                            <td className="att-cal-sum-col">
-                              {dailyRate > 0 ? (
-                                <div className="att-oklad-cell">
-                                  <span className="att-oklad-val">{formatMoney(calculatedOklad)}</span>
-                                  {isValuationReady && (
-                                    <span className={`att-oklad-sync ${isSynced ? 'synced' : 'pending'}`}>
-                                      {isSynced ? '✓ Umumiy’da' : `Umumiy: ${formatMoney(currentOklad)}`}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="att-muted">—</span>
-                              )}
-                            </td>
-                          </tr>
+                          <CalendarWorkerRow
+                            key={worker.id}
+                            worker={worker}
+                            monthDays={monthDays}
+                            markedDaysSet={markedDaysSet}
+                            stats={monthWorkerMap.get(worker.id)}
+                            monthTotalDays={monthTotalDays}
+                            monthStdHours={monthStdHours}
+                            unexcusedPenalty={unexcusedPenalty}
+                            today={today}
+                            dailyRate={dailyRate}
+                            rateDraft={rateDrafts[worker.id] ?? ''}
+                            isRateSaving={rateSavingIds.has(worker.id)}
+                            calculatedOklad={calculatedOklad}
+                            currentOklad={currentOklad}
+                            isSynced={isSynced}
+                            isValuationReady={isValuationReady}
+                            canEdit={canEdit}
+                            syncOkladBusy={syncOkladBusy}
+                            hasMonthError={Boolean(monthError)}
+                            pendingCellKeys={pendingCellKeys}
+                            onToggleCell={handleToggleCellStable}
+                            onOpenPopover={openCellPopover}
+                            onRateDraftChange={handleRateDraftChange}
+                            onSaveRate={handleSaveRateStable}
+                          />
                         );
                       })}
+                      {useCalVirtual && calPadBottom > 0 && (
+                        <tr aria-hidden="true">
+                          <td colSpan={calColSpan} style={{ height: calPadBottom, padding: 0, border: 0 }} />
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -2023,7 +2180,7 @@ export const AttendanceView: React.FC = () => {
             ) : filteredDailyWorkers.length === 0 ? (
               <div className="att-empty">Filtr bo‘yicha ishchi topilmadi.</div>
             ) : (
-              <div className="att-table-wrap">
+              <div className="att-table-wrap" ref={dailyScrollRef}>
                 <table className="att-table">
                   <thead>
                     <tr>
@@ -2039,7 +2196,15 @@ export const AttendanceView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredDailyWorkers.map((worker) => {
+                    {useDailyVirtual && dailyPadTop > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={9} style={{ height: dailyPadTop, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {(useDailyVirtual
+                      ? dailyVirtualItems.map((vRow) => filteredDailyWorkers[vRow.index])
+                      : filteredDailyWorkers
+                    ).map((worker) => {
                       const rec = recordsByWorker.get(worker.id);
                       const present = rec ? rec.present : true;
                       const absenceReason: AbsenceReason = !present ? (rec?.absenceReason ?? null) : null;
@@ -2234,6 +2399,11 @@ export const AttendanceView: React.FC = () => {
                         </tr>
                       );
                     })}
+                    {useDailyVirtual && dailyPadBottom > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={9} style={{ height: dailyPadBottom, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2245,7 +2415,7 @@ export const AttendanceView: React.FC = () => {
       {/* Inline Absence Reason & Hours Popover for Calendar Matrix */}
       {cellPopover && (
         <>
-          <div className="att-popover-backdrop" onClick={() => setCellPopover(null)} />
+          <div className="att-popover-backdrop" onClick={dismissCellPopover} />
           <form
             className="att-popover"
             style={{ left: cellPopover.x, top: cellPopover.y, width: 264 }}
@@ -2264,7 +2434,7 @@ export const AttendanceView: React.FC = () => {
                 type="button"
                 className="att-popover-close"
                 aria-label="Yopish"
-                onClick={() => setCellPopover(null)}
+                onClick={dismissCellPopover}
               >
                 <X size={15} />
               </button>
@@ -2337,9 +2507,7 @@ export const AttendanceView: React.FC = () => {
                 type="button"
                 className="att-preset-btn absent"
                 onClick={() => {
-                  const target = cellPopover;
-                  setCellPopover((prev) => (prev ? { ...prev, isAbsent: true } : null));
-                  void applyCalendarCell(target.workerId, target.isoDate, false, null, target.absenceReason, false);
+                  setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, pendingCommitAbsent: true } : null));
                 }}
               >
                 Kelmadi
