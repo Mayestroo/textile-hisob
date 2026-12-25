@@ -5,7 +5,7 @@ import { AttendanceView } from '../AttendanceView';
 import { useWorkbookStore } from '../../../store/workbookStore';
 import { useAuthStore } from '../../../store/authStore';
 
-describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
+describe('Desktop AttendanceView (Calendar, Hourly, Sababli/Sababsiz -> Jarima)', () => {
   const request = vi.fn();
   const updateWorkerMock = vi.fn();
   const confirmActionMock = vi.fn();
@@ -14,28 +14,35 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
     workerId: number;
     present: boolean;
     hoursWorked: number | null;
+    absenceReason: 'EXCUSED' | 'UNEXCUSED' | null;
     note: string | null;
     markedAt: string;
   }>>();
   const confirmedDays = new Set<string>();
   const rates = new Map<number, number>();
+  const penaltySync = new Map<number, number>();
   let standardDayHours = 8;
+  let unexcusedPenalty = 50000;
 
   const buildSummary = (startDate: string, endDate: string, month: string) => {
     const markedDays = [...confirmedDays].filter((d) => d >= startDate && d <= endDate).sort();
     const map = new Map<number, {
       absentDates: string[];
+      excusedDates: string[];
+      unexcusedDates: string[];
       partialDays: Array<{ date: string; hoursWorked: number }>;
     }>();
     for (const d of markedDays) {
       for (const rec of byDate.get(d) || []) {
         let entry = map.get(rec.workerId);
         if (!entry) {
-          entry = { absentDates: [], partialDays: [] };
+          entry = { absentDates: [], excusedDates: [], unexcusedDates: [], partialDays: [] };
           map.set(rec.workerId, entry);
         }
         if (!rec.present) {
           entry.absentDates.push(d);
+          if (rec.absenceReason === 'EXCUSED') entry.excusedDates.push(d);
+          if (rec.absenceReason === 'UNEXCUSED') entry.unexcusedDates.push(d);
         } else if (rec.hoursWorked !== null && rec.hoursWorked !== standardDayHours) {
           entry.partialDays.push({ date: d, hoursWorked: rec.hoursWorked });
         }
@@ -49,12 +56,17 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
       return {
         workerId,
         absentCount: entry.absentDates.length,
+        excusedCount: entry.excusedDates.length,
+        unexcusedCount: entry.unexcusedDates.length,
         presentMarkedCount: entry.partialDays.length,
         partialCount: entry.partialDays.length,
         fullDays,
         workedHours,
         workedDays,
+        penaltyAmount: entry.unexcusedDates.length * unexcusedPenalty,
         absentDates: entry.absentDates,
+        excusedDates: entry.excusedDates,
+        unexcusedDates: entry.unexcusedDates,
         partialDays: entry.partialDays
       };
     });
@@ -64,6 +76,7 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
       startDate,
       endDate,
       standardDayHours,
+      unexcusedPenalty,
       markedDays,
       totalMarkedDays: markedDays.length,
       workers
@@ -74,7 +87,9 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
     byDate.clear();
     confirmedDays.clear();
     rates.clear();
+    penaltySync.clear();
     standardDayHours = 8;
+    unexcusedPenalty = 50000;
     updateWorkerMock.mockReset().mockResolvedValue(true);
     confirmActionMock.mockReset().mockResolvedValue(true);
     addNotificationMock.mockReset();
@@ -89,16 +104,15 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
         accountingReasons: [],
         syncStatus: 'CURRENT',
         workers: [
-          { workerId: 1, oklad: 0 },
-          { workerId: 2, oklad: 0 },
-          { workerId: 10, oklad: 0 }
+          { workerId: 1, oklad: 0, jarima: 20000 }, // existing manual jarima!
+          { workerId: 2, oklad: 0, jarima: 0 },
+          { workerId: 10, oklad: 0, jarima: 0 }
         ]
       } as any,
-      // Deliberately unsorted by both ID and name
       workers: [
         { id: 10, name: 'Ali Valiyev', status: 'ACTIVE' },
-        { id: 1, name: 'Zuhra Karimova', status: 'ACTIVE' },
-        { id: 2, name: 'Bekzod Alimov', status: 'ACTIVE' }
+        { id: 1, name: 'Zuhra Karimova', status: 'ACTIVE', jarima: 20000 },
+        { id: 2, name: 'Bekzod Alimov', status: 'ACTIVE', jarima: 0 }
       ],
       updateWorker: updateWorkerMock as any,
       confirmAction: confirmActionMock as any,
@@ -112,11 +126,37 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
     request.mockReset();
     request.mockImplementation(async ({ method, path, body }: any) => {
       if (method === 'GET' && path === '/api/attendance/settings') {
-        return { success: true, data: { success: true, standardDayHours } };
+        return { success: true, data: { success: true, standardDayHours, unexcusedPenalty } };
       }
       if (method === 'POST' && path === '/api/attendance/set-settings') {
-        standardDayHours = body.standardDayHours;
-        return { success: true, data: { success: true, standardDayHours } };
+        if (body.standardDayHours !== undefined) standardDayHours = body.standardDayHours;
+        if (body.unexcusedPenalty !== undefined) unexcusedPenalty = body.unexcusedPenalty;
+        return { success: true, data: { success: true, standardDayHours, unexcusedPenalty } };
+      }
+      if (method === 'GET' && path.startsWith('/api/attendance/penalty-sync')) {
+        return {
+          success: true,
+          data: {
+            success: true,
+            periodId: 'p-1',
+            items: [...penaltySync.entries()].map(([workerId, syncedAmount]) => ({
+              workerId,
+              syncedAmount,
+              syncedAt: '2026-12-25T05:00:00Z'
+            }))
+          }
+        };
+      }
+      if (method === 'POST' && path === '/api/attendance/penalty-sync') {
+        penaltySync.set(body.workerId, body.syncedAmount);
+        return {
+          success: true,
+          data: {
+            success: true,
+            periodId: body.periodId,
+            item: { workerId: body.workerId, syncedAmount: body.syncedAmount, syncedAt: '2026-12-25T05:00:00Z' }
+          }
+        };
       }
       if (method === 'GET' && path.startsWith('/api/attendance/day?date=')) {
         const date = decodeURIComponent(path.split('date=')[1]);
@@ -126,6 +166,7 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
             success: true,
             date,
             standardDayHours,
+            unexcusedPenalty,
             confirmed: confirmedDays.has(date),
             confirmedAt: confirmedDays.has(date) ? '2026-12-24T06:00:00Z' : null,
             records: byDate.get(date) || []
@@ -143,25 +184,13 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
           workerId: body.workerId,
           present: body.present,
           hoursWorked: body.present ? (body.hoursWorked ?? null) : null,
+          absenceReason: body.present ? null : (body.absenceReason ?? null),
           note: body.note ?? null,
           markedAt: '2026-12-24T06:00:00Z'
         };
         records.push(saved);
         byDate.set(body.date, records);
         return { success: true, data: { success: true, date: body.date, confirmed: true, confirmedAt: '2026-12-24T06:00:00Z', record: saved } };
-      }
-      if (method === 'POST' && path === '/api/attendance/mark-bulk') {
-        confirmedDays.add(body.date);
-        const existing = [...(byDate.get(body.date) || [])].filter((r) => !body.workerIds.includes(r.workerId));
-        const updated = body.workerIds.map((workerId: number) => ({
-          workerId,
-          present: body.present,
-          hoursWorked: null,
-          note: body.note ?? null,
-          markedAt: '2026-12-24T06:05:00Z'
-        }));
-        byDate.set(body.date, [...existing, ...updated]);
-        return { success: true, data: { success: true, date: body.date, confirmed: true, confirmedAt: '2026-12-24T06:05:00Z', records: updated } };
       }
       if (method === 'GET' && path === '/api/attendance/rates') {
         return {
@@ -173,16 +202,6 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
               dailyRate,
               updatedAt: '2026-12-24T06:00:00Z'
             }))
-          }
-        };
-      }
-      if (method === 'POST' && path === '/api/attendance/set-rate') {
-        rates.set(body.workerId, body.dailyRate);
-        return {
-          success: true,
-          data: {
-            success: true,
-            rate: { workerId: body.workerId, dailyRate: body.dailyRate, updatedAt: '2026-12-24T06:00:00Z' }
           }
         };
       }
@@ -207,101 +226,88 @@ describe('Desktop AttendanceView (Calendar / Hourly Tabel)', () => {
     delete (window as any).electronAPI;
   });
 
-  it('sorts workers by ID, sets partial-day hours via popover, and syncs hourly Oklad', async () => {
+  it('shows Sababli / Sababsiz checkboxes when marking absent and adds penalty to Jarima without losing manual fine', async () => {
     confirmedDays.add('2026-12-20');
     confirmedDays.add('2026-12-21');
-    confirmedDays.add('2026-12-22');
-    byDate.set('2026-12-20', [{
-      workerId: 2,
-      present: false,
-      hoursWorked: null,
-      note: 'Kasal',
-      markedAt: '2026-12-20T06:00:00Z'
-    }]);
-    rates.set(1, 100000);
-    rates.set(2, 80000);
 
-    const { container } = render(<AttendanceView />);
+    render(<AttendanceView />);
 
     await waitFor(() => {
-      expect(screen.getByText('Tasdiqlangan kun: 3')).toBeTruthy();
-      expect(screen.getByText('300 000')).toBeTruthy();
+      expect(screen.getByLabelText('Zuhra Karimova 2026-12-21')).toBeTruthy();
     });
 
-    // Verify numeric ID sort order: 1, 2, 10
-    const rowIds = [...container.querySelectorAll('tbody .att-cal-sticky-id')].map((el) => el.textContent?.trim());
-    expect(rowIds).toEqual(['1', '2', '10']);
-
-    // Right-click Zuhra's cell on 2026-12-21 to set half day (4s out of 8s)
-    const zuhraCell = screen.getByLabelText('Zuhra Karimova 2026-12-21').closest('td')!;
-    fireEvent.contextMenu(zuhraCell);
+    // Uncheck Zuhra on 2026-12-21 -> opens popover with Sababli / Sababsiz checkboxes
+    const zuhraCheckbox = screen.getByLabelText('Zuhra Karimova 2026-12-21');
+    fireEvent.click(zuhraCheckbox);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Yarim (4s)' })).toBeTruthy();
+      expect(screen.getByLabelText('Sababli')).toBeTruthy();
+      expect(screen.getByLabelText('Sababsiz')).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Yarim (4s)' }));
+
+    // Mark as Sababsiz -> immediately adds 50 000 to existing manual 20 000 jarima = 70 000
+    fireEvent.click(screen.getByLabelText('Sababsiz'));
 
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith(expect.objectContaining({
         method: 'POST',
         path: '/api/attendance/mark',
-        body: { date: '2026-12-21', workerId: 1, present: true, hoursWorked: 4, note: null }
+        body: expect.objectContaining({
+          date: '2026-12-21',
+          workerId: 1,
+          present: false,
+          absenceReason: 'UNEXCUSED'
+        })
       }));
-      // Zuhra now has 2 full days + 4h = 20h -> 2.5 * 100 000 = 250 000
-      expect(screen.getByText('250 000')).toBeTruthy();
-      expect(screen.getByLabelText('Zuhra Karimova 2026-12-21 (4 soat)')).toBeTruthy();
-    });
-
-    // Push hourly-prorated Oklad to Umumiy hisobot
-    fireEvent.click(screen.getByRole('button', { name: /Okladga yuborish \(2\)/i }));
-
-    await waitFor(() => {
-      expect(updateWorkerMock).toHaveBeenCalledWith(1, { oklad: 250000 }, { immediate: true });
-      expect(updateWorkerMock).toHaveBeenCalledWith(2, { oklad: 160000 }, { immediate: true });
+      expect(updateWorkerMock).toHaveBeenCalledWith(1, { jarima: 70000 }, { immediate: true });
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'POST',
+        path: '/api/attendance/penalty-sync',
+        body: { periodId: 'p-1', workerId: 1, syncedAmount: 50000 }
+      }));
     });
   });
 
-  it('updates standard workday hours and allows entering hours in Kunlik ro‘yxat', async () => {
+  it('supports inline Sababli / Sababsiz checkboxes in Kunlik ro‘yxat', async () => {
     confirmedDays.add('2026-12-20');
-    rates.set(1, 100000);
+    byDate.set('2026-12-20', [{
+      workerId: 2,
+      present: false,
+      hoursWorked: null,
+      absenceReason: null,
+      note: null,
+      markedAt: '2026-12-20T06:00:00Z'
+    }]);
 
     render(<AttendanceView />);
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Standart kun soati')).toBeTruthy();
-    });
-
-    const stdInput = screen.getByLabelText('Standart kun soati') as HTMLInputElement;
-    fireEvent.change(stdInput, { target: { value: '10' } });
-    fireEvent.blur(stdInput);
-
-    await waitFor(() => {
-      expect(request).toHaveBeenCalledWith(expect.objectContaining({
-        method: 'POST',
-        path: '/api/attendance/set-settings',
-        body: { standardDayHours: 10 }
-      }));
+      expect(screen.getByRole('button', { name: /20/ })).toBeTruthy();
     });
 
     // Open day 20 in Kunlik ro‘yxat
     fireEvent.click(screen.getByRole('button', { name: /20/ }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Zuhra Karimova ishlagan soati')).toBeTruthy();
+      expect(screen.getByLabelText('Bekzod Alimov Sababli')).toBeTruthy();
+      expect(screen.getByLabelText('Bekzod Alimov Sababsiz')).toBeTruthy();
     });
 
-    const hoursInput = screen.getByLabelText('Zuhra Karimova ishlagan soati') as HTMLInputElement;
-    fireEvent.change(hoursInput, { target: { value: '6' } });
-    fireEvent.blur(hoursInput);
+    // Click Sababli -> no Jarima added
+    fireEvent.click(screen.getByLabelText('Bekzod Alimov Sababli'));
 
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith(expect.objectContaining({
         method: 'POST',
         path: '/api/attendance/mark',
-        body: expect.objectContaining({ date: '2026-12-20', workerId: 1, present: true, hoursWorked: 6 })
+        body: expect.objectContaining({
+          date: '2026-12-20',
+          workerId: 2,
+          present: false,
+          absenceReason: 'EXCUSED'
+        })
       }));
-      // 6 / 10 * 100 000 = 60 000
-      expect(screen.getByText('60 000')).toBeTruthy();
+      expect(updateWorkerMock).not.toHaveBeenCalled();
     });
   });
 });

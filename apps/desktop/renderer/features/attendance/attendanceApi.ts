@@ -1,16 +1,25 @@
 import { getElectronApi } from '../../store/runtimeMode';
 
+export type AbsenceReason = 'EXCUSED' | 'UNEXCUSED' | null;
+
 export interface AttendanceRecord {
   workerId: number;
   present: boolean;
   hoursWorked: number | null;
+  absenceReason: AbsenceReason;
   note: string | null;
   markedAt: string;
+}
+
+export interface AttendanceSettings {
+  standardDayHours: number;
+  unexcusedPenalty: number;
 }
 
 export interface AttendanceDayResponse {
   date: string;
   standardDayHours: number;
+  unexcusedPenalty: number;
   confirmed: boolean;
   confirmedAt: string | null;
   records: AttendanceRecord[];
@@ -22,6 +31,12 @@ export interface AttendanceRate {
   updatedAt: string;
 }
 
+export interface AttendancePenaltySyncItem {
+  workerId: number;
+  syncedAmount: number;
+  syncedAt: string;
+}
+
 export interface AttendancePartialDay {
   date: string;
   hoursWorked: number;
@@ -30,12 +45,17 @@ export interface AttendancePartialDay {
 export interface AttendanceWorkerSummary {
   workerId: number;
   absentCount: number;
+  excusedCount: number;
+  unexcusedCount: number;
   presentMarkedCount: number;
   partialCount: number;
   fullDays: number;
   workedHours: number;
   workedDays: number;
+  penaltyAmount: number;
   absentDates: string[];
+  excusedDates: string[];
+  unexcusedDates: string[];
   partialDays: AttendancePartialDay[];
 }
 
@@ -44,6 +64,7 @@ export interface AttendanceSummaryResponse {
   startDate: string;
   endDate: string;
   standardDayHours: number;
+  unexcusedPenalty: number;
   markedDays: string[];
   totalMarkedDays: number;
   workers: AttendanceWorkerSummary[];
@@ -70,8 +91,10 @@ const MESSAGES: Record<string, string> = {
   INVALID_ATTENDANCE_MONTH: 'Oy noto‘g‘ri.',
   INVALID_DATE_RANGE: 'Sana oralig‘i noto‘g‘ri.',
   INVALID_DAILY_RATE: 'Kunlik summa 0 yoki musbat butun son bo‘lishi kerak.',
+  INVALID_PENALTY_AMOUNT: 'Jarima summasi 0 yoki musbat butun son bo‘lishi kerak.',
   INVALID_STANDARD_HOURS: 'Standart kun soati 0 dan katta va 24 dan oshmasligi kerak.',
   INVALID_HOURS_WORKED: 'Ishlagan soat 0 dan 24 gacha bo‘lishi kerak.',
+  INVALID_ABSENCE_REASON: 'Sabab turi noto‘g‘ri.',
   INVALID_ATTENDANCE_NOTE: 'Izoh 300 belgidan oshmasligi kerak.'
 };
 
@@ -101,27 +124,36 @@ async function attendanceCall<T>(
   return result.data as T;
 }
 
-export async function getAttendanceSettings(companyId: string): Promise<{ standardDayHours: number }> {
-  const data = await attendanceCall<{ standardDayHours?: number }>(
+export async function getAttendanceSettings(companyId: string): Promise<AttendanceSettings> {
+  const data = await attendanceCall<Partial<AttendanceSettings>>(
     companyId,
     'GET',
     '/api/attendance/settings'
   );
-  const num = Number(data?.standardDayHours);
-  return { standardDayHours: Number.isFinite(num) && num > 0 && num <= 24 ? num : 8 };
+  const numHours = Number(data?.standardDayHours);
+  const numPenalty = Number(data?.unexcusedPenalty);
+  return {
+    standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : 8,
+    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : 0
+  };
 }
 
 export async function setAttendanceSettings(
   companyId: string,
-  standardDayHours: number
-): Promise<{ standardDayHours: number }> {
-  const data = await attendanceCall<{ standardDayHours: number }>(
+  patch: Partial<AttendanceSettings>
+): Promise<AttendanceSettings> {
+  const data = await attendanceCall<Partial<AttendanceSettings>>(
     companyId,
     'POST',
     '/api/attendance/set-settings',
-    { standardDayHours }
+    patch
   );
-  return { standardDayHours: Number(data?.standardDayHours ?? standardDayHours) };
+  const numHours = Number(data?.standardDayHours);
+  const numPenalty = Number(data?.unexcusedPenalty);
+  return {
+    standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : (patch.standardDayHours ?? 8),
+    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : (patch.unexcusedPenalty ?? 0)
+  };
 }
 
 export async function getAttendanceDay(companyId: string, date: string): Promise<AttendanceDayResponse> {
@@ -131,13 +163,19 @@ export async function getAttendanceDay(companyId: string, date: string): Promise
     `/api/attendance/day?date=${encodeURIComponent(date)}`
   );
   const std = Number(data?.standardDayHours);
+  const penalty = Number(data?.unexcusedPenalty);
   return {
     date: data?.date || date,
     standardDayHours: Number.isFinite(std) && std > 0 && std <= 24 ? std : 8,
+    unexcusedPenalty: Number.isSafeInteger(penalty) && penalty >= 0 ? penalty : 0,
     confirmed: Boolean(data?.confirmed),
     confirmedAt: data?.confirmedAt ?? null,
     records: Array.isArray(data?.records)
-      ? data.records.map((r) => ({ ...r, hoursWorked: r.hoursWorked ?? null }))
+      ? data.records.map((r) => ({
+        ...r,
+        hoursWorked: r.hoursWorked ?? null,
+        absenceReason: r.absenceReason || null
+      }))
       : []
   };
 }
@@ -161,7 +199,14 @@ export async function confirmAttendanceDay(
 
 export async function markAttendance(
   companyId: string,
-  payload: { date: string; workerId: number; present: boolean; hoursWorked?: number | null; note?: string | null }
+  payload: {
+    date: string;
+    workerId: number;
+    present: boolean;
+    hoursWorked?: number | null;
+    absenceReason?: AbsenceReason;
+    note?: string | null;
+  }
 ): Promise<{ record: AttendanceRecord; confirmed: boolean; confirmedAt: string | null }> {
   const data = await attendanceCall<{ record: AttendanceRecord; confirmed?: boolean; confirmedAt?: string | null }>(
     companyId,
@@ -172,11 +217,16 @@ export async function markAttendance(
       workerId: payload.workerId,
       present: payload.present,
       hoursWorked: payload.hoursWorked ?? null,
+      absenceReason: payload.present ? null : (payload.absenceReason ?? null),
       note: payload.note ?? null
     }
   );
   return {
-    record: { ...data.record, hoursWorked: data.record?.hoursWorked ?? null },
+    record: {
+      ...data.record,
+      hoursWorked: data.record?.hoursWorked ?? null,
+      absenceReason: data.record?.absenceReason || null
+    },
     confirmed: Boolean(data?.confirmed ?? true),
     confirmedAt: data?.confirmedAt ?? null
   };
@@ -199,7 +249,11 @@ export async function markBulkAttendance(
   );
   return {
     records: Array.isArray(data?.records)
-      ? data.records.map((r) => ({ ...r, hoursWorked: r.hoursWorked ?? null }))
+      ? data.records.map((r) => ({
+        ...r,
+        hoursWorked: r.hoursWorked ?? null,
+        absenceReason: r.absenceReason || null
+      }))
       : [],
     confirmed: Boolean(data?.confirmed ?? true),
     confirmedAt: data?.confirmedAt ?? null
@@ -229,16 +283,49 @@ export async function setAttendanceRate(
   return data.rate;
 }
 
+export async function getPenaltySync(
+  companyId: string,
+  periodId: string
+): Promise<AttendancePenaltySyncItem[]> {
+  const data = await attendanceCall<{ items: AttendancePenaltySyncItem[] }>(
+    companyId,
+    'GET',
+    `/api/attendance/penalty-sync?periodId=${encodeURIComponent(periodId)}`
+  );
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function setPenaltySync(
+  companyId: string,
+  periodId: string,
+  workerId: number,
+  syncedAmount: number
+): Promise<AttendancePenaltySyncItem> {
+  const data = await attendanceCall<{ item: AttendancePenaltySyncItem }>(
+    companyId,
+    'POST',
+    '/api/attendance/penalty-sync',
+    { periodId, workerId, syncedAmount }
+  );
+  return data.item;
+}
+
 function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStart: string, fallbackEnd: string): AttendanceSummaryResponse {
   const markedDays = Array.isArray(data?.markedDays) ? data.markedDays : [];
   const std = Number(data?.standardDayHours);
   const standardDayHours = Number.isFinite(std) && std > 0 && std <= 24 ? std : 8;
+  const penaltyRaw = Number(data?.unexcusedPenalty);
+  const unexcusedPenalty = Number.isSafeInteger(penaltyRaw) && penaltyRaw >= 0 ? penaltyRaw : 0;
   const totalMarkedDays = Number.isFinite(Number(data?.totalMarkedDays)) ? Number(data.totalMarkedDays) : markedDays.length;
   const workers: AttendanceWorkerSummary[] = Array.isArray(data?.workers)
     ? data.workers.map((w: any) => {
       const absentDates = Array.isArray(w.absentDates) ? w.absentDates : [];
+      const excusedDates = Array.isArray(w.excusedDates) ? w.excusedDates : [];
+      const unexcusedDates = Array.isArray(w.unexcusedDates) ? w.unexcusedDates : [];
       const partialDays = Array.isArray(w.partialDays) ? w.partialDays : [];
       const absentCount = Number(w.absentCount ?? absentDates.length);
+      const excusedCount = Number(w.excusedCount ?? excusedDates.length);
+      const unexcusedCount = Number(w.unexcusedCount ?? unexcusedDates.length);
       const partialCount = Number(w.partialCount ?? partialDays.length);
       const fullDays = Number.isFinite(Number(w.fullDays))
         ? Number(w.fullDays)
@@ -250,15 +337,23 @@ function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStar
       const workedDays = Number.isFinite(Number(w.workedDays))
         ? Number(w.workedDays)
         : Math.round((workedHours / standardDayHours) * 100) / 100;
+      const penaltyAmount = Number.isFinite(Number(w.penaltyAmount))
+        ? Number(w.penaltyAmount)
+        : unexcusedCount * unexcusedPenalty;
       return {
         workerId: Number(w.workerId),
         absentCount,
+        excusedCount,
+        unexcusedCount,
         presentMarkedCount: Number(w.presentMarkedCount || 0),
         partialCount,
         fullDays,
         workedHours,
         workedDays,
+        penaltyAmount,
         absentDates,
+        excusedDates,
+        unexcusedDates,
         partialDays
       };
     })
@@ -269,6 +364,7 @@ function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStar
     startDate: data?.startDate || fallbackStart,
     endDate: data?.endDate || fallbackEnd,
     standardDayHours,
+    unexcusedPenalty,
     markedDays,
     totalMarkedDays,
     workers
@@ -311,7 +407,7 @@ export function computeOklad(workedHours: number, standardDayHours: number, dail
 
 export function formatHoursShort(hours: number): string {
   const rounded = round2(hours);
-  return Number.isInteger(rounded) ? `${rounded}s` : `${rounded}s`;
+  return `${rounded}s`;
 }
 
 export function formatDaysShort(days: number): string {

@@ -1409,3 +1409,173 @@
   border-color: var(--border-focus);
   box-shadow: 0 0 0 3px var(--primary-glow);
 }
+
+/* ===== Excused / Unexcused Absence ("Sababli" / "Sababsiz") & Jarima ===== */
+.att-penalty-input {
+  width: 82px;
+  height: 24px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: right;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.att-penalty-input:focus {
+  outline: none;
+  border-color: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2);
+}
+
+.att-cal-swatch.excused {
+  background: #ede9fe;
+  border: 1.5px solid #8b5cf6;
+  color: #5b21b6;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.att-cal-cell.excused {
+  background: rgba(139, 92, 246, 0.08) !important;
+}
+
+.att-cal-excused-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1.5px solid #8b5cf6;
+  background: #ede9fe;
+  color: #5b21b6;
+  font-family: var(--font-heading);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+[data-theme="dark"] .att-cal-excused-btn {
+  background: rgba(139, 92, 246, 0.25);
+  border-color: #a78bfa;
+  color: #ddd6fe;
+}
+
+.att-cal-excused-btn:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+.att-reason-checks {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.att-reason-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--transition-fast);
+}
+
+.att-reason-box input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #7c3aed;
+}
+
+.att-reason-box.excused.active {
+  border-color: #8b5cf6;
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+
+[data-theme="dark"] .att-reason-box.excused.active {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+}
+
+.att-reason-box.unexcused input[type="checkbox"] {
+  accent-color: #dc2626;
+}
+
+.att-reason-box.unexcused.active {
+  border-color: #ef4444;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+[data-theme="dark"] .att-reason-box.unexcused.active {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.att-reason-penalty-hint {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #dc2626;
+}
+
+[data-theme="dark"] .att-reason-penalty-hint {
+  color: #fca5a5;
+}
+
+.att-popover-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.att-popover-reasons-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.att-penalty-sub {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: #dc2626;
+  margin-top: 2px;
+}
+
+[data-theme="dark"] .att-penalty-sub {
+  color: #fca5a5;
+}
+
+.att-btn-danger-soft {
+  background: var(--status-error-bg);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: var(--status-error-text);
+  box-shadow: none;
+}
+
+.att-btn-danger-soft:hover:not(:disabled) {
+  filter: brightness(0.96);
+}

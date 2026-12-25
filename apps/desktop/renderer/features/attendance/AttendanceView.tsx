@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarCheck,
   CalendarDays,
   Check,
@@ -19,6 +20,7 @@ import { useWorkbookStore } from '../../store/workbookStore';
 import { useCan } from '../../hooks/useCan';
 import { formatMoney } from '../../utils/formatters';
 import {
+  AbsenceReason,
   AttendanceError,
   AttendanceRecord,
   AttendanceSummaryResponse,
@@ -36,6 +38,7 @@ import {
   getAttendanceSettings,
   getAttendanceSummary,
   getMonthDays,
+  getPenaltySync,
   markAttendance,
   markBulkAttendance,
   parseDailyRateInput,
@@ -44,6 +47,7 @@ import {
   round2,
   setAttendanceRate,
   setAttendanceSettings,
+  setPenaltySync,
   shiftIsoDate,
   shiftIsoMonth,
   todayIso
@@ -53,10 +57,12 @@ import './attendance.css';
 type TabKey = 'calendar' | 'daily';
 type FilterMode = 'all' | 'present' | 'absent';
 
-interface HoursPopoverState {
+interface CellPopoverState {
   workerId: number;
   workerName: string;
   isoDate: string;
+  isAbsent: boolean;
+  absenceReason: AbsenceReason;
   x: number;
   y: number;
   draft: string;
@@ -86,17 +92,22 @@ export const AttendanceView: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthIso());
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
-  // Standard workday hours setting (default 8)
+  // Settings: standard workday hours (default 8) & unexcused penalty (default 0)
   const [standardDayHours, setStandardDayHours] = useState<number>(8);
   const [stdHoursDraft, setStdHoursDraft] = useState<string>('8');
-  const [stdHoursSaving, setStdHoursSaving] = useState(false);
+  const [unexcusedPenalty, setUnexcusedPenalty] = useState<number>(0);
+  const [penaltyDraft, setPenaltyDraft] = useState<string>('');
+  const [settingsSaving, setSettingsSaving] = useState(false);
+
+  // Already-synced Jarima amount per worker in currentPeriod (prevents double-charging & preserves manual fines)
+  const [syncedPenaltyByWorker, setSyncedPenaltyByWorker] = useState<Map<number, number>>(new Map());
 
   // Monthly calendar summary state
   const [monthSummary, setMonthSummary] = useState<AttendanceSummaryResponse | null>(null);
   const [monthLoading, setMonthLoading] = useState(false);
   const [monthError, setMonthError] = useState('');
   const [pendingCellKeys, setPendingCellKeys] = useState<Set<string>>(new Set());
-  const [hoursPopover, setHoursPopover] = useState<HoursPopoverState | null>(null);
+  const [cellPopover, setCellPopover] = useState<CellPopoverState | null>(null);
 
   // Single-day view state
   const [dayConfirmed, setDayConfirmed] = useState(false);
@@ -107,7 +118,7 @@ export const AttendanceView: React.FC = () => {
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
   const [hoursDrafts, setHoursDrafts] = useState<Record<number, string>>({});
 
-  // Shared daily rates & period Oklad state
+  // Shared daily rates & period summary state
   const [ratesByWorker, setRatesByWorker] = useState<Map<number, number>>(new Map());
   const [rateDrafts, setRateDrafts] = useState<Record<number, string>>({});
   const [rateSavingIds, setRateSavingIds] = useState<Set<number>>(new Set());
@@ -117,6 +128,7 @@ export const AttendanceView: React.FC = () => {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [syncOkladBusy, setSyncOkladBusy] = useState(false);
+  const [syncJarimaBusy, setSyncJarimaBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
 
@@ -124,7 +136,6 @@ export const AttendanceView: React.FC = () => {
   const monthReqIdRef = useRef(0);
   const periodReqIdRef = useRef(0);
 
-  // Period range used to count worked hours/days for Oklad synchronization
   const periodStart = currentPeriod?.startDate || `${selectedMonth}-01`;
   const rawPeriodEnd = currentPeriod?.isClosed && currentPeriod?.endDate
     ? currentPeriod.endDate
@@ -150,8 +161,17 @@ export const AttendanceView: React.FC = () => {
     return map;
   }, [isValuationReady, payrollValuation]);
 
+  const currentJarimaByWorker = useMemo(() => {
+    const map = new Map<number, number>();
+    if (!isValuationReady) return map;
+    for (const row of payrollValuation.workers || []) {
+      map.set(Number(row.workerId), Number(row.jarima || 0));
+    }
+    return map;
+  }, [isValuationReady, payrollValuation]);
+
   const activeError = tab === 'calendar' ? monthError : dayError;
-  const canSyncOklad = canEdit
+  const canSyncPayroll = canEdit
     && canEditAvans
     && Boolean(currentPeriod && !currentPeriod.isClosed)
     && isValuationReady
@@ -163,10 +183,24 @@ export const AttendanceView: React.FC = () => {
       const res = await getAttendanceSettings(companyId);
       setStandardDayHours(res.standardDayHours);
       setStdHoursDraft(String(res.standardDayHours));
+      setUnexcusedPenalty(res.unexcusedPenalty);
+      setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
     } catch {
-      // Keep default 8 hours quietly when settings aren't supported yet.
+      // Keep defaults quietly.
     }
   }, [companyId]);
+
+  const loadPenaltySyncState = useCallback(async () => {
+    if (!companyId || !currentPeriod?.id) return;
+    try {
+      const items = await getPenaltySync(companyId, currentPeriod.id);
+      const map = new Map<number, number>();
+      for (const item of items) map.set(item.workerId, item.syncedAmount);
+      setSyncedPenaltyByWorker(map);
+    } catch {
+      // Keep existing state quietly.
+    }
+  }, [companyId, currentPeriod?.id]);
 
   const loadRates = useCallback(async () => {
     if (!companyId) return;
@@ -186,14 +220,15 @@ export const AttendanceView: React.FC = () => {
   }, [companyId]);
 
   const loadPeriodSummary = useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId) return null;
     const reqId = ++periodReqIdRef.current;
     try {
       const res = await getAttendanceRangeSummary(companyId, periodStart, periodEnd);
-      if (reqId !== periodReqIdRef.current) return;
+      if (reqId !== periodReqIdRef.current) return null;
       setPeriodSummary(res);
+      return res;
     } catch {
-      // Keep previous summary quietly; main loader surfaces errors.
+      return null;
     }
   }, [companyId, periodStart, periodEnd]);
 
@@ -209,6 +244,8 @@ export const AttendanceView: React.FC = () => {
       setMonthSummary(res);
       setStandardDayHours(res.standardDayHours);
       setStdHoursDraft(String(res.standardDayHours));
+      setUnexcusedPenalty(res.unexcusedPenalty);
+      setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
     } catch (err) {
       if (reqId !== monthReqIdRef.current) return;
       setMonthError(err instanceof AttendanceError ? err.message : 'Kalendar ma’lumotlari yuklanmadi.');
@@ -242,6 +279,8 @@ export const AttendanceView: React.FC = () => {
       setHoursDrafts(hDrafts);
       setStandardDayHours(res.standardDayHours);
       setStdHoursDraft(String(res.standardDayHours));
+      setUnexcusedPenalty(res.unexcusedPenalty);
+      setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
     } catch (err) {
       if (reqId !== dayReqIdRef.current) return;
       setDayError(err instanceof AttendanceError ? err.message : 'Davomat ma’lumotlari yuklanmadi.');
@@ -254,6 +293,10 @@ export const AttendanceView: React.FC = () => {
     void loadSettings();
     void loadRates();
   }, [loadSettings, loadRates]);
+
+  useEffect(() => {
+    void loadPenaltySyncState();
+  }, [loadPenaltySyncState]);
 
   useEffect(() => {
     void loadMonth(selectedMonth);
@@ -269,15 +312,14 @@ export const AttendanceView: React.FC = () => {
     }
   }, [tab, selectedDate, loadDay]);
 
-  // Close popover on Escape
   useEffect(() => {
-    if (!hoursPopover) return;
+    if (!cellPopover) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setHoursPopover(null);
+      if (e.key === 'Escape') setCellPopover(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hoursPopover]);
+  }, [cellPopover]);
 
   const monthDays = useMemo(() => getMonthDays(selectedMonth), [selectedMonth]);
 
@@ -289,20 +331,24 @@ export const AttendanceView: React.FC = () => {
   const monthWorkerMap = useMemo(() => {
     const map = new Map<number, {
       absentSet: Set<string>;
+      excusedSet: Set<string>;
+      unexcusedSet: Set<string>;
       partialMap: Map<string, number>;
       workedHours: number;
       workedDays: number;
       partialCount: number;
+      penaltyAmount: number;
     }>();
     const totalDays = monthSummary?.totalMarkedDays ?? monthSummary?.markedDays.length ?? 0;
     const std = monthSummary?.standardDayHours || standardDayHours;
+    const penalty = monthSummary?.unexcusedPenalty ?? unexcusedPenalty;
 
     for (const row of monthSummary?.workers || []) {
       const partialMap = new Map<string, number>();
-      for (const p of row.partialDays || []) {
-        partialMap.set(p.date, p.hoursWorked);
-      }
+      for (const p of row.partialDays || []) partialMap.set(p.date, p.hoursWorked);
       const absentSet = new Set(row.absentDates || []);
+      const excusedSet = new Set(row.excusedDates || []);
+      const unexcusedSet = new Set(row.unexcusedDates || []);
       const partialSum = (row.partialDays || []).reduce((s, p) => s + Number(p.hoursWorked || 0), 0);
       const fullDays = Math.max(0, totalDays - absentSet.size - partialMap.size);
       const workedHours = Number.isFinite(row.workedHours)
@@ -314,16 +360,18 @@ export const AttendanceView: React.FC = () => {
 
       map.set(row.workerId, {
         absentSet,
+        excusedSet,
+        unexcusedSet,
         partialMap,
         workedHours,
         workedDays,
-        partialCount: partialMap.size
+        partialCount: partialMap.size,
+        penaltyAmount: unexcusedSet.size * penalty
       });
     }
     return map;
-  }, [monthSummary, standardDayHours]);
+  }, [monthSummary, standardDayHours, unexcusedPenalty]);
 
-  // Workers always sorted by worker number (ID) ascending
   const monthWorkers = useMemo(() => {
     const activeIdsInMonth = new Set((monthSummary?.workers || []).map((r) => r.workerId));
     return [...workers]
@@ -375,21 +423,28 @@ export const AttendanceView: React.FC = () => {
     });
   }, [dailyWorkers, filterMode, searchQuery, isWorkerPresentOnSelectedDay]);
 
-  // Period worked hours/days & Oklad calculation
   const periodTotalDays = periodSummary?.totalMarkedDays ?? periodSummary?.markedDays.length ?? 0;
   const periodStdHours = periodSummary?.standardDayHours || standardDayHours;
 
   const periodWorkerStatsMap = useMemo(() => {
-    const map = new Map<number, { workedHours: number; workedDays: number; partialCount: number }>();
+    const map = new Map<number, {
+      workedHours: number;
+      workedDays: number;
+      partialCount: number;
+      unexcusedCount: number;
+      penaltyAmount: number;
+    }>();
     for (const row of periodSummary?.workers || []) {
       map.set(row.workerId, {
         workedHours: row.workedHours,
         workedDays: row.workedDays,
-        partialCount: row.partialCount
+        partialCount: row.partialCount,
+        unexcusedCount: row.unexcusedCount,
+        penaltyAmount: row.unexcusedCount * unexcusedPenalty
       });
     }
     return map;
-  }, [periodSummary]);
+  }, [periodSummary, unexcusedPenalty]);
 
   const getPeriodStats = useCallback((workerId: number) => {
     const entry = periodWorkerStatsMap.get(workerId);
@@ -397,7 +452,9 @@ export const AttendanceView: React.FC = () => {
     return {
       workedHours: round2(periodTotalDays * periodStdHours),
       workedDays: periodTotalDays,
-      partialCount: 0
+      partialCount: 0,
+      unexcusedCount: 0,
+      penaltyAmount: 0
     };
   }, [periodWorkerStatsMap, periodTotalDays, periodStdHours]);
 
@@ -425,6 +482,17 @@ export const AttendanceView: React.FC = () => {
     return sum;
   }, [monthWorkers, getDailyRate, monthWorkerMap, monthTotalDays, monthStdHours]);
 
+  const allUniqueWorkers = useMemo(() => {
+    const seen = new Set<number>();
+    return [...monthWorkers, ...dailyWorkers]
+      .filter((w) => {
+        if (seen.has(w.id)) return false;
+        seen.add(w.id);
+        return true;
+      })
+      .sort((a, b) => Number(a.id) - Number(b.id));
+  }, [monthWorkers, dailyWorkers]);
+
   const okladChanges = useMemo(() => {
     const changes: Array<{
       workerId: number;
@@ -436,16 +504,7 @@ export const AttendanceView: React.FC = () => {
       calculatedOklad: number;
       currentOklad: number;
     }> = [];
-    const seen = new Set<number>();
-    const pool = [...monthWorkers, ...dailyWorkers]
-      .filter((w) => {
-        if (seen.has(w.id)) return false;
-        seen.add(w.id);
-        return true;
-      })
-      .sort((a, b) => Number(a.id) - Number(b.id));
-
-    for (const w of pool) {
+    for (const w of allUniqueWorkers) {
       const dailyRate = getDailyRate(w.id);
       if (dailyRate <= 0) continue;
       const stats = getPeriodStats(w.id);
@@ -465,11 +524,84 @@ export const AttendanceView: React.FC = () => {
       }
     }
     return changes;
-  }, [monthWorkers, dailyWorkers, getDailyRate, getPeriodStats, periodStdHours, currentOkladByWorker]);
+  }, [allUniqueWorkers, getDailyRate, getPeriodStats, periodStdHours, currentOkladByWorker]);
 
-  // Save standard workday hours setting
+  const jarimaChanges = useMemo(() => {
+    const changes: Array<{
+      workerId: number;
+      name: string;
+      unexcusedCount: number;
+      expectedPenalty: number;
+      syncedPenalty: number;
+      delta: number;
+    }> = [];
+    for (const w of allUniqueWorkers) {
+      const stats = getPeriodStats(w.id);
+      const expectedPenalty = stats.unexcusedCount * unexcusedPenalty;
+      const syncedPenalty = syncedPenaltyByWorker.get(w.id) ?? 0;
+      const delta = expectedPenalty - syncedPenalty;
+      if (delta !== 0) {
+        changes.push({
+          workerId: w.id,
+          name: w.name,
+          unexcusedCount: stats.unexcusedCount,
+          expectedPenalty,
+          syncedPenalty,
+          delta
+        });
+      }
+    }
+    return changes;
+  }, [allUniqueWorkers, getPeriodStats, unexcusedPenalty, syncedPenaltyByWorker]);
+
+  // Apply an exact Jarima delta for one worker into Umumiy hisobot -> JARIMA
+  const syncSingleWorkerJarima = useCallback(async (
+    workerId: number,
+    expectedPenalty: number,
+    silent = false
+  ) => {
+    if (!companyId || !canSyncPayroll || !currentPeriod?.id) return false;
+    const prevSynced = syncedPenaltyByWorker.get(workerId) ?? 0;
+    const delta = expectedPenalty - prevSynced;
+    if (delta === 0) return true;
+
+    const currentJarima = currentJarimaByWorker.get(workerId)
+      ?? Number(workers.find((w) => w.id === workerId)?.jarima || 0);
+    const nextJarima = Math.max(0, currentJarima + delta);
+
+    const ok = await updateWorker(workerId, { jarima: nextJarima }, { immediate: true });
+    if (!ok) {
+      if (!silent) setActionError('Jarimani Umumiy hisobotga yozib bo‘lmadi.');
+      return false;
+    }
+
+    try {
+      await setPenaltySync(companyId, currentPeriod.id, workerId, expectedPenalty);
+      setSyncedPenaltyByWorker((prev) => {
+        const next = new Map(prev);
+        next.set(workerId, expectedPenalty);
+        return next;
+      });
+    } catch (err) {
+      if (!silent) {
+        setActionError(err instanceof AttendanceError ? err.message : 'Jarima sinxronizatsiya holati saqlanmadi.');
+      }
+      return false;
+    }
+
+    if (!silent) {
+      const workerName = workers.find((w) => w.id === workerId)?.name || `#${workerId}`;
+      addNotification(
+        'success',
+        delta > 0 ? 'Jarima qo‘shildi' : 'Jarima yangilandi',
+        `${workerName}: ${delta > 0 ? '+' : ''}${formatMoney(delta)} so‘m (Umumiy Jarima: ${formatMoney(nextJarima)} so‘m)`
+      );
+    }
+    return true;
+  }, [companyId, canSyncPayroll, currentPeriod?.id, syncedPenaltyByWorker, currentJarimaByWorker, workers, updateWorker, addNotification]);
+
   const handleSaveStandardHours = useCallback(async () => {
-    if (!companyId || !canEdit || stdHoursSaving) return;
+    if (!companyId || !canEdit || settingsSaving) return;
     const parsed = parseStandardHoursInput(stdHoursDraft);
     if (parsed === null) {
       setActionError('Standart kun soati 0 dan katta va 24 dan oshmasligi kerak.');
@@ -479,9 +611,9 @@ export const AttendanceView: React.FC = () => {
     if (parsed === standardDayHours) return;
 
     setActionError('');
-    setStdHoursSaving(true);
+    setSettingsSaving(true);
     try {
-      const saved = await setAttendanceSettings(companyId, parsed);
+      const saved = await setAttendanceSettings(companyId, { standardDayHours: parsed });
       setStandardDayHours(saved.standardDayHours);
       setStdHoursDraft(String(saved.standardDayHours));
       await Promise.all([loadMonth(selectedMonth), loadPeriodSummary()]);
@@ -489,24 +621,50 @@ export const AttendanceView: React.FC = () => {
       setActionError(err instanceof AttendanceError ? err.message : 'Kun soatini saqlab bo‘lmadi.');
       setStdHoursDraft(String(standardDayHours));
     } finally {
-      setStdHoursSaving(false);
+      setSettingsSaving(false);
     }
-  }, [companyId, canEdit, stdHoursSaving, stdHoursDraft, standardDayHours, loadMonth, selectedMonth, loadPeriodSummary]);
+  }, [companyId, canEdit, settingsSaving, stdHoursDraft, standardDayHours, loadMonth, selectedMonth, loadPeriodSummary]);
 
-  // Toggle or set hours for a single (worker, date) cell directly from calendar
+  const handleSavePenaltySetting = useCallback(async () => {
+    if (!companyId || !canEdit || settingsSaving) return;
+    const parsed = parseDailyRateInput(penaltyDraft);
+    if (parsed === null) {
+      setActionError('Jarima summasi 0 yoki musbat butun son bo‘lishi kerak.');
+      setPenaltyDraft(unexcusedPenalty > 0 ? String(unexcusedPenalty) : '');
+      return;
+    }
+    if (parsed === unexcusedPenalty) return;
+
+    setActionError('');
+    setSettingsSaving(true);
+    try {
+      const saved = await setAttendanceSettings(companyId, { unexcusedPenalty: parsed });
+      setUnexcusedPenalty(saved.unexcusedPenalty);
+      setPenaltyDraft(saved.unexcusedPenalty > 0 ? String(saved.unexcusedPenalty) : '');
+      await Promise.all([loadMonth(selectedMonth), loadPeriodSummary()]);
+    } catch (err) {
+      setActionError(err instanceof AttendanceError ? err.message : 'Jarima summasini saqlab bo‘lmadi.');
+      setPenaltyDraft(unexcusedPenalty > 0 ? String(unexcusedPenalty) : '');
+    } finally {
+      setSettingsSaving(false);
+    }
+  }, [companyId, canEdit, settingsSaving, penaltyDraft, unexcusedPenalty, loadMonth, selectedMonth, loadPeriodSummary]);
+
   const applyCalendarCell = useCallback(async (
     workerId: number,
     isoDate: string,
     nextPresent: boolean,
-    nextHours: number | null
+    nextHours: number | null,
+    nextReason: AbsenceReason = null,
+    syncPenaltyNow = true
   ) => {
     if (!companyId || !canEdit || monthError) return;
     const cellKey = `${workerId}:${isoDate}`;
     if (pendingCellKeys.has(cellKey)) return;
 
-    // Normalize 0 hours -> absent; exact standardDayHours -> null (full day)
     let resolvedPresent = nextPresent;
     let resolvedHours = nextPresent ? nextHours : null;
+    let resolvedReason: AbsenceReason = nextPresent ? null : nextReason;
     if (resolvedPresent && resolvedHours === 0) {
       resolvedPresent = false;
       resolvedHours = null;
@@ -518,10 +676,11 @@ export const AttendanceView: React.FC = () => {
     setActionError('');
     setPendingCellKeys((prev) => new Set(prev).add(cellKey));
 
-    // Optimistic update on monthSummary
+    // Optimistic update
     setMonthSummary((prev) => {
       if (!prev) return prev;
       const std = prev.standardDayHours || monthStdHours;
+      const penalty = prev.unexcusedPenalty ?? unexcusedPenalty;
       const markedSet = new Set(prev.markedDays);
       markedSet.add(isoDate);
       const markedDays = [...markedSet].sort();
@@ -530,6 +689,8 @@ export const AttendanceView: React.FC = () => {
       const workersCopy = prev.workers.map((r) => ({
         ...r,
         absentDates: [...r.absentDates],
+        excusedDates: [...(r.excusedDates || [])],
+        unexcusedDates: [...(r.unexcusedDates || [])],
         partialDays: [...(r.partialDays || [])]
       }));
       let entry = workersCopy.find((r) => r.workerId === workerId);
@@ -537,22 +698,35 @@ export const AttendanceView: React.FC = () => {
         entry = {
           workerId,
           absentCount: 0,
+          excusedCount: 0,
+          unexcusedCount: 0,
           presentMarkedCount: 0,
           partialCount: 0,
           fullDays: totalMarkedDays,
           workedHours: round2(totalMarkedDays * std),
           workedDays: totalMarkedDays,
+          penaltyAmount: 0,
           absentDates: [],
+          excusedDates: [],
+          unexcusedDates: [],
           partialDays: []
         };
         workersCopy.push(entry);
       }
 
       const absentSet = new Set(entry.absentDates);
+      const excusedSet = new Set(entry.excusedDates);
+      const unexcusedSet = new Set(entry.unexcusedDates);
       const partialMap = new Map(entry.partialDays.map((p) => [p.date, p.hoursWorked]));
+
+      excusedSet.delete(isoDate);
+      unexcusedSet.delete(isoDate);
+
       if (!resolvedPresent) {
         absentSet.add(isoDate);
         partialMap.delete(isoDate);
+        if (resolvedReason === 'EXCUSED') excusedSet.add(isoDate);
+        if (resolvedReason === 'UNEXCUSED') unexcusedSet.add(isoDate);
       } else {
         absentSet.delete(isoDate);
         if (resolvedHours !== null && resolvedHours !== std) {
@@ -561,8 +735,14 @@ export const AttendanceView: React.FC = () => {
           partialMap.delete(isoDate);
         }
       }
+
       entry.absentDates = [...absentSet].sort();
       entry.absentCount = entry.absentDates.length;
+      entry.excusedDates = [...excusedSet].sort();
+      entry.excusedCount = entry.excusedDates.length;
+      entry.unexcusedDates = [...unexcusedSet].sort();
+      entry.unexcusedCount = entry.unexcusedDates.length;
+      entry.penaltyAmount = entry.unexcusedCount * penalty;
       entry.partialDays = [...partialMap.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([date, hoursWorked]) => ({ date, hoursWorked }));
@@ -585,9 +765,25 @@ export const AttendanceView: React.FC = () => {
         workerId,
         present: resolvedPresent,
         hoursWorked: resolvedHours,
+        absenceReason: resolvedReason,
         note: null
       });
-      void loadPeriodSummary();
+      const freshPeriod = await loadPeriodSummary();
+      if (syncPenaltyNow && canSyncPayroll && freshPeriod) {
+        const row = freshPeriod.workers.find((w) => w.workerId === workerId);
+        const expected = (row?.unexcusedCount || 0) * unexcusedPenalty;
+        const prevSynced = syncedPenaltyByWorker.get(workerId) ?? 0;
+        if (expected !== prevSynced) {
+          await syncSingleWorkerJarima(workerId, expected);
+        }
+      }
+      if (resolvedReason === 'UNEXCUSED' && unexcusedPenalty === 0) {
+        addNotification(
+          'warning',
+          'Jarima summasi belgilanmagan',
+          'Tepadagi «Jarima» katagiga sababsiz kun uchun summani kiriting.'
+        );
+      }
     } catch (err) {
       setMonthSummary(prevSummary);
       setActionError(err instanceof AttendanceError ? err.message : 'Davomatni saqlab bo‘lmadi.');
@@ -598,21 +794,35 @@ export const AttendanceView: React.FC = () => {
         return next;
       });
     }
-  }, [companyId, canEdit, monthError, pendingCellKeys, monthStdHours, monthSummary, loadPeriodSummary]);
+  }, [
+    companyId,
+    canEdit,
+    monthError,
+    pendingCellKeys,
+    monthStdHours,
+    unexcusedPenalty,
+    monthSummary,
+    loadPeriodSummary,
+    canSyncPayroll,
+    syncedPenaltyByWorker,
+    syncSingleWorkerJarima,
+    addNotification
+  ]);
 
-  const openHoursPopover = useCallback((
+  const openCellPopover = useCallback((
     e: React.MouseEvent,
     worker: { id: number; name: string },
     isoDate: string,
     currentHours: number | null,
-    isAbsent: boolean
+    isAbsent: boolean,
+    absenceReason: AbsenceReason
   ) => {
     if (!canEdit || monthError || syncOkladBusy) return;
     e.preventDefault();
     e.stopPropagation();
 
-    const popW = 248;
-    const popH = 185;
+    const popW = 264;
+    const popH = 290;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     let x = rect.left + rect.width / 2 - popW / 2;
     let y = rect.bottom + 6;
@@ -626,10 +836,12 @@ export const AttendanceView: React.FC = () => {
         ? String(currentHours)
         : String(round2(standardDayHours / 2));
 
-    setHoursPopover({
+    setCellPopover({
       workerId: worker.id,
       workerName: worker.name,
       isoDate,
+      isAbsent,
+      absenceReason,
       x,
       y,
       draft
@@ -638,22 +850,25 @@ export const AttendanceView: React.FC = () => {
 
   const submitHoursPopover = useCallback((e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!hoursPopover) return;
-    const parsed = parseHoursInput(hoursPopover.draft);
+    if (!cellPopover) return;
+    const parsed = parseHoursInput(cellPopover.draft);
     if (parsed !== null && Number.isNaN(parsed)) {
       setActionError('Ishlagan soat 0 dan 24 gacha bo‘lishi kerak.');
       return;
     }
-    const target = hoursPopover;
-    setHoursPopover(null);
-    if (parsed === null || parsed === standardDayHours) {
-      void applyCalendarCell(target.workerId, target.isoDate, true, null);
-    } else if (parsed === 0) {
-      void applyCalendarCell(target.workerId, target.isoDate, false, null);
-    } else {
-      void applyCalendarCell(target.workerId, target.isoDate, true, parsed);
+    const target = cellPopover;
+    if (parsed === 0) {
+      setCellPopover((prev) => (prev ? { ...prev, isAbsent: true } : null));
+      void applyCalendarCell(target.workerId, target.isoDate, false, null, target.absenceReason, true);
+      return;
     }
-  }, [hoursPopover, standardDayHours, applyCalendarCell]);
+    setCellPopover(null);
+    if (parsed === null || parsed === standardDayHours) {
+      void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true);
+    } else {
+      void applyCalendarCell(target.workerId, target.isoDate, true, parsed, null, true);
+    }
+  }, [cellPopover, standardDayHours, applyCalendarCell]);
 
   const handleConfirmDay = useCallback(async (dateToConfirm: string) => {
     if (!companyId || !canEdit || activeError || confirmBusy) return;
@@ -670,13 +885,18 @@ export const AttendanceView: React.FC = () => {
     }
   }, [companyId, canEdit, activeError, confirmBusy, selectedDate, loadMonth, selectedMonth, loadPeriodSummary]);
 
-  const handleDayToggle = useCallback(async (workerId: number, nextPresent: boolean) => {
+  const handleDayToggle = useCallback(async (
+    workerId: number,
+    nextPresent: boolean,
+    nextReason: AbsenceReason = null
+  ) => {
     if (!companyId || !canEdit || dayError || pendingIds.has(workerId)) return;
 
     const prevRecord = recordsByWorker.get(workerId);
     const prevConfirmed = dayConfirmed;
     const currentNote = noteDrafts[workerId]?.trim() || null;
     const optimisticNote = nextPresent ? null : currentNote;
+    const resolvedReason: AbsenceReason = nextPresent ? null : nextReason;
 
     setActionError('');
     setPendingIds((prev) => new Set(prev).add(workerId));
@@ -687,6 +907,7 @@ export const AttendanceView: React.FC = () => {
         workerId,
         present: nextPresent,
         hoursWorked: null,
+        absenceReason: resolvedReason,
         note: optimisticNote,
         markedAt: new Date().toISOString()
       });
@@ -711,6 +932,7 @@ export const AttendanceView: React.FC = () => {
         workerId,
         present: nextPresent,
         hoursWorked: null,
+        absenceReason: resolvedReason,
         note: optimisticNote
       });
       setDayConfirmed(res.confirmed);
@@ -719,8 +941,23 @@ export const AttendanceView: React.FC = () => {
         next.set(workerId, res.record);
         return next;
       });
-      void loadPeriodSummary();
+      const freshPeriod = await loadPeriodSummary();
       void loadMonth(selectedMonth);
+      if (canSyncPayroll && freshPeriod) {
+        const row = freshPeriod.workers.find((w) => w.workerId === workerId);
+        const expected = (row?.unexcusedCount || 0) * unexcusedPenalty;
+        const prevSynced = syncedPenaltyByWorker.get(workerId) ?? 0;
+        if (expected !== prevSynced) {
+          await syncSingleWorkerJarima(workerId, expected);
+        }
+      }
+      if (resolvedReason === 'UNEXCUSED' && unexcusedPenalty === 0) {
+        addNotification(
+          'warning',
+          'Jarima summasi belgilanmagan',
+          'Tepadagi «Jarima» katagiga sababsiz kun uchun summani kiriting.'
+        );
+      }
     } catch (err) {
       setDayConfirmed(prevConfirmed);
       setRecordsByWorker((prev) => {
@@ -743,7 +980,24 @@ export const AttendanceView: React.FC = () => {
         return next;
       });
     }
-  }, [companyId, canEdit, dayError, pendingIds, recordsByWorker, dayConfirmed, noteDrafts, selectedDate, loadPeriodSummary, loadMonth, selectedMonth]);
+  }, [
+    companyId,
+    canEdit,
+    dayError,
+    pendingIds,
+    recordsByWorker,
+    dayConfirmed,
+    noteDrafts,
+    selectedDate,
+    loadPeriodSummary,
+    loadMonth,
+    selectedMonth,
+    canSyncPayroll,
+    unexcusedPenalty,
+    syncedPenaltyByWorker,
+    syncSingleWorkerJarima,
+    addNotification
+  ]);
 
   const handleSaveDayHours = useCallback(async (workerId: number) => {
     if (!companyId || !canEdit || dayError || pendingIds.has(workerId)) return;
@@ -776,6 +1030,7 @@ export const AttendanceView: React.FC = () => {
         workerId,
         present: nextPresent,
         hoursWorked: finalHours,
+        absenceReason: nextPresent ? null : (rec?.absenceReason ?? null),
         note
       });
       setDayConfirmed(res.confirmed);
@@ -811,6 +1066,7 @@ export const AttendanceView: React.FC = () => {
     const rec = recordsByWorker.get(workerId);
     const present = rec ? rec.present : true;
     const hoursWorked = present ? (rec?.hoursWorked ?? null) : null;
+    const absenceReason = present ? null : (rec?.absenceReason ?? null);
     const trimmed = (noteDrafts[workerId] || '').trim() || null;
     const existing = rec?.note || null;
     if (trimmed === existing) return;
@@ -823,6 +1079,7 @@ export const AttendanceView: React.FC = () => {
         workerId,
         present,
         hoursWorked,
+        absenceReason,
         note: trimmed
       });
       setDayConfirmed(res.confirmed);
@@ -912,17 +1169,42 @@ export const AttendanceView: React.FC = () => {
         for (const id of absentIds) delete next[id];
         return next;
       });
-      void loadPeriodSummary();
+      const freshPeriod = await loadPeriodSummary();
       void loadMonth(selectedMonth);
+      if (canSyncPayroll && freshPeriod) {
+        for (const id of absentIds) {
+          const row = freshPeriod.workers.find((w) => w.workerId === id);
+          const expected = (row?.unexcusedCount || 0) * unexcusedPenalty;
+          const prevSynced = syncedPenaltyByWorker.get(id) ?? 0;
+          if (expected !== prevSynced) {
+            await syncSingleWorkerJarima(id, expected, true);
+          }
+        }
+      }
     } catch (err) {
       setActionError(err instanceof AttendanceError ? err.message : 'Barchasini belgilab bo‘lmadi.');
     } finally {
       setBulkBusy(false);
     }
-  }, [companyId, canEdit, dayError, bulkBusy, dailyWorkers, isWorkerPresentOnSelectedDay, selectedDate, loadPeriodSummary, loadMonth, selectedMonth]);
+  }, [
+    companyId,
+    canEdit,
+    dayError,
+    bulkBusy,
+    dailyWorkers,
+    isWorkerPresentOnSelectedDay,
+    selectedDate,
+    loadPeriodSummary,
+    loadMonth,
+    selectedMonth,
+    canSyncPayroll,
+    unexcusedPenalty,
+    syncedPenaltyByWorker,
+    syncSingleWorkerJarima
+  ]);
 
   const handleSyncToOklad = useCallback(async () => {
-    if (!canSyncOklad || syncOkladBusy || okladChanges.length === 0) return;
+    if (!canSyncPayroll || syncOkladBusy || okladChanges.length === 0) return;
 
     const preview = okladChanges
       .slice(0, 6)
@@ -971,7 +1253,34 @@ export const AttendanceView: React.FC = () => {
     } finally {
       setSyncOkladBusy(false);
     }
-  }, [canSyncOklad, syncOkladBusy, okladChanges, periodStdHours, confirmAction, currentPeriod?.name, updateWorker, addNotification]);
+  }, [canSyncPayroll, syncOkladBusy, okladChanges, periodStdHours, confirmAction, currentPeriod?.name, updateWorker, addNotification]);
+
+  const handleSyncAllJarima = useCallback(async () => {
+    if (!canSyncPayroll || syncJarimaBusy || jarimaChanges.length === 0) return;
+
+    setSyncJarimaBusy(true);
+    setActionError('');
+    let updatedCount = 0;
+    try {
+      for (const item of jarimaChanges) {
+        const ok = await syncSingleWorkerJarima(item.workerId, item.expectedPenalty, true);
+        if (!ok) {
+          setActionError(`${item.name} uchun Jarimani yangilab bo‘lmadi.`);
+          break;
+        }
+        updatedCount += 1;
+      }
+      if (updatedCount === jarimaChanges.length) {
+        addNotification(
+          'success',
+          'Jarima yangilandi',
+          `${updatedCount} ta ishchining sababsiz jarimasi Umumiy hisobotga yuborildi.`
+        );
+      }
+    } finally {
+      setSyncJarimaBusy(false);
+    }
+  }, [canSyncPayroll, syncJarimaBusy, jarimaChanges, syncSingleWorkerJarima, addNotification]);
 
   const openDayInList = useCallback((isoDate: string) => {
     setSelectedDate(isoDate);
@@ -980,7 +1289,7 @@ export const AttendanceView: React.FC = () => {
     setTab('daily');
   }, []);
 
-  const isBusy = monthLoading || dayLoading || bulkBusy || confirmBusy || syncOkladBusy || stdHoursSaving
+  const isBusy = monthLoading || dayLoading || bulkBusy || confirmBusy || syncOkladBusy || syncJarimaBusy || settingsSaving
     || pendingIds.size > 0 || pendingCellKeys.size > 0 || rateSavingIds.size > 0;
 
   return (
@@ -994,7 +1303,7 @@ export const AttendanceView: React.FC = () => {
           <div>
             <h1>Davomat</h1>
             <div className="att-subtitle">
-              Oylik kalendar (tabel) • ishchilar raqami bo‘yicha • soatlik hisob-kitob
+              Oylik kalendar (tabel) • ishchilar raqami bo‘yicha • soat va jarima hisobi
             </div>
           </div>
         </div>
@@ -1139,7 +1448,7 @@ export const AttendanceView: React.FC = () => {
                       inputMode="decimal"
                       className="att-std-hours-input"
                       aria-label="Standart kun soati"
-                      disabled={!canEdit || stdHoursSaving || Boolean(monthError)}
+                      disabled={!canEdit || settingsSaving || Boolean(monthError)}
                       value={stdHoursDraft}
                       onChange={(e) => setStdHoursDraft(e.target.value)}
                       onBlur={() => void handleSaveStandardHours()}
@@ -1147,7 +1456,27 @@ export const AttendanceView: React.FC = () => {
                         if (e.key === 'Enter') e.currentTarget.blur();
                       }}
                     />
-                    <span>soat</span>
+                    <span>s</span>
+                  </label>
+
+                  <label className="att-std-hours" title="Har bir sababsiz kelmagan kun uchun jarima summasi">
+                    <AlertTriangle size={14} style={{ color: '#dc2626' }} aria-hidden="true" />
+                    <span>Jarima:</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="att-penalty-input"
+                      aria-label="Sababsiz jarima summasi"
+                      placeholder="0"
+                      disabled={!canEdit || settingsSaving || Boolean(monthError)}
+                      value={penaltyDraft}
+                      onChange={(e) => setPenaltyDraft(e.target.value)}
+                      onBlur={() => void handleSavePenaltySetting()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                      }}
+                    />
+                    <span>so‘m</span>
                   </label>
 
                   <div className="att-search-wrap">
@@ -1183,21 +1512,25 @@ export const AttendanceView: React.FC = () => {
                     )
                   )}
 
+                  {canEdit && canEditAvans && jarimaChanges.length > 0 && (
+                    <button
+                      type="button"
+                      className="att-btn att-btn-danger-soft"
+                      disabled={!canSyncPayroll || syncJarimaBusy}
+                      onClick={() => void handleSyncAllJarima()}
+                      title="O‘zgargan sababsiz jarimalarni Umumiy hisobotga sinxronlash"
+                    >
+                      <AlertTriangle size={14} />
+                      Jarima ({jarimaChanges.length})
+                    </button>
+                  )}
+
                   {canEdit && canEditAvans && (
                     <button
                       type="button"
                       className="att-btn att-btn-primary"
-                      disabled={!canSyncOklad || syncOkladBusy || okladChanges.length === 0}
+                      disabled={!canSyncPayroll || syncOkladBusy || okladChanges.length === 0}
                       onClick={() => void handleSyncToOklad()}
-                      title={
-                        !isValuationReady
-                          ? 'Hisob-kitob yuklanishini kuting'
-                          : currentPeriod?.isClosed
-                            ? 'Yopilgan davrda Okladni o‘zgartirib bo‘lmaydi'
-                            : okladChanges.length === 0
-                              ? 'Barcha kunlik summasi kiritilgan ishchilar Umumiy hisobot bilan mos'
-                              : `${okladChanges.length} ta ishchining Oklad summasini Umumiy hisobotga yuborish`
-                      }
                     >
                       <Send size={14} />
                       Okladga yuborish{okladChanges.length > 0 ? ` (${okladChanges.length})` : ''}
@@ -1209,25 +1542,28 @@ export const AttendanceView: React.FC = () => {
               <div className="att-panel-subbar">
                 <div className="att-cal-legend">
                   <span className="att-cal-legend-item">
-                    <span className="att-cal-swatch present">✓</span> Keldi (to‘liq)
+                    <span className="att-cal-swatch present">✓</span> Keldi
                   </span>
                   <span className="att-cal-legend-item">
-                    <span className="att-cal-swatch partial">5s</span> To‘liq emas (soat)
+                    <span className="att-cal-swatch partial">5s</span> To‘liq emas
+                  </span>
+                  <span className="att-cal-legend-item">
+                    <span className="att-cal-swatch excused">S</span> Sababli
+                  </span>
+                  <span className="att-cal-legend-item">
+                    <span className="att-cal-swatch absent">×</span> Sababsiz (jarima)
                   </span>
                   <span className="att-cal-legend-item">
                     <span className="att-cal-swatch unconfirmed" /> Standart
                   </span>
-                  <span className="att-cal-legend-item">
-                    <span className="att-cal-swatch absent">×</span> Kelmadi
-                  </span>
                 </div>
                 {selectedMonth !== periodMonth && currentPeriod ? (
                   <span style={{ color: '#b45309', fontWeight: 600 }}>
-                    Oklad hisobi: “{currentPeriod.name}” davri ({formatShortDateUz(periodStart)} — {formatShortDateUz(periodEnd)})
+                    Davr: “{currentPeriod.name}” ({formatShortDateUz(periodStart)} — {formatShortDateUz(periodEnd)})
                   </span>
                 ) : (
                   <span className="att-muted">
-                    Soat kiritish: katakka o‘ng tugma / 2 marta bosing
+                    Kelmadini bossangiz: Sababli / Sababsiz chiqadi • o‘ng tugma: soat
                   </span>
                 )}
               </div>
@@ -1308,6 +1644,7 @@ export const AttendanceView: React.FC = () => {
                         const workedInMonth = stats ? stats.workedDays : monthTotalDays;
                         const workedHoursInMonth = stats ? stats.workedHours : round2(monthTotalDays * monthStdHours);
                         const hasPartialInMonth = (stats?.partialCount || 0) > 0;
+                        const monthPenalty = stats?.penaltyAmount || 0;
 
                         const dailyRate = getDailyRate(worker.id);
                         const pStats = getPeriodStats(worker.id);
@@ -1335,6 +1672,9 @@ export const AttendanceView: React.FC = () => {
                             {monthDays.map((day) => {
                               const isConfirmed = markedDaysSet.has(day.isoDate);
                               const isAbsent = stats?.absentSet.has(day.isoDate) ?? false;
+                              const isExcused = isAbsent && (stats?.excusedSet.has(day.isoDate) ?? false);
+                              const isUnexcused = isAbsent && (stats?.unexcusedSet.has(day.isoDate) ?? false);
+                              const absenceReason: AbsenceReason = isExcused ? 'EXCUSED' : isUnexcused ? 'UNEXCUSED' : null;
                               const partialHours = stats?.partialMap.get(day.isoDate) ?? null;
                               const isPartial = !isAbsent && partialHours !== null;
                               const isPresent = !isAbsent;
@@ -1343,27 +1683,33 @@ export const AttendanceView: React.FC = () => {
                               const isSaving = pendingCellKeys.has(cellKey);
                               const disabled = !canEdit || isSaving || syncOkladBusy || Boolean(monthError);
 
-                              const titleState = isAbsent
-                                ? 'Kelmadi'
-                                : isPartial
-                                  ? `${partialHours} / ${monthStdHours} soat`
-                                  : isConfirmed
-                                    ? `Keldi (${monthStdHours} soat)`
-                                    : 'Standart (tasdiqlanmagan)';
+                              const titleState = isExcused
+                                ? 'Sababli kelmagan'
+                                : isUnexcused
+                                  ? `Sababsiz kelmagan${unexcusedPenalty > 0 ? ` (+${formatMoney(unexcusedPenalty)} jarima)` : ''}`
+                                  : isAbsent
+                                    ? 'Kelmadi'
+                                    : isPartial
+                                      ? `${partialHours} / ${monthStdHours} soat`
+                                      : isConfirmed
+                                        ? `Keldi (${monthStdHours} soat)`
+                                        : 'Standart (tasdiqlanmagan)';
 
                               return (
                                 <td
                                   key={day.isoDate}
-                                  className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isAbsent ? 'absent' : isPartial ? 'partial' : ''} ${isSaving ? 'saving' : ''}`}
-                                  title={`${worker.id}. ${worker.name} — ${formatShortDateUz(day.isoDate)}: ${titleState} (o‘ng tugma: soat kiritish)`}
-                                  onContextMenu={(e) => openHoursPopover(e, worker, day.isoDate, partialHours, isAbsent)}
-                                  onDoubleClick={(e) => openHoursPopover(e, worker, day.isoDate, partialHours, isAbsent)}
+                                  className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isExcused ? 'excused' : isAbsent ? 'absent' : isPartial ? 'partial' : ''} ${isSaving ? 'saving' : ''}`}
+                                  title={`${worker.id}. ${worker.name} — ${formatShortDateUz(day.isoDate)}: ${titleState}`}
+                                  onContextMenu={(e) => openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
+                                  onDoubleClick={(e) => openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
                                   onClick={(e) => {
                                     if (disabled) return;
-                                    if (isPartial) {
-                                      openHoursPopover(e, worker, day.isoDate, partialHours, false);
+                                    if (isPartial || isAbsent) {
+                                      openCellPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason);
                                     } else {
-                                      void applyCalendarCell(worker.id, day.isoDate, !isPresent, null);
+                                      // Mark absent and immediately open Sababli / Sababsiz checkboxes
+                                      void applyCalendarCell(worker.id, day.isoDate, false, null, null, false);
+                                      openCellPopover(e, worker, day.isoDate, null, true, null);
                                     }
                                   }}
                                 >
@@ -1373,9 +1719,19 @@ export const AttendanceView: React.FC = () => {
                                       className="att-cal-partial-btn"
                                       disabled={disabled}
                                       aria-label={`${worker.name} ${day.isoDate} (${partialHours} soat)`}
-                                      onClick={(e) => openHoursPopover(e, worker, day.isoDate, partialHours, false)}
+                                      onClick={(e) => openCellPopover(e, worker, day.isoDate, partialHours, false, null)}
                                     >
                                       {formatHoursShort(partialHours)}
+                                    </button>
+                                  ) : isExcused ? (
+                                    <button
+                                      type="button"
+                                      className="att-cal-excused-btn"
+                                      disabled={disabled}
+                                      aria-label={`${worker.name} ${day.isoDate} (Sababli)`}
+                                      onClick={(e) => openCellPopover(e, worker, day.isoDate, null, true, 'EXCUSED')}
+                                    >
+                                      S
                                     </button>
                                   ) : (
                                     <input
@@ -1385,7 +1741,21 @@ export const AttendanceView: React.FC = () => {
                                       disabled={disabled}
                                       aria-label={`${worker.name} ${day.isoDate}`}
                                       onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => void applyCalendarCell(worker.id, day.isoDate, e.target.checked, null)}
+                                      onChange={(e) => {
+                                        if (!e.target.checked) {
+                                          void applyCalendarCell(worker.id, day.isoDate, false, null, null, false);
+                                          openCellPopover(
+                                            e as unknown as React.MouseEvent,
+                                            worker,
+                                            day.isoDate,
+                                            null,
+                                            true,
+                                            null
+                                          );
+                                        } else {
+                                          void applyCalendarCell(worker.id, day.isoDate, true, null, null, true);
+                                        }
+                                      }}
                                     />
                                   )}
                                 </td>
@@ -1418,7 +1788,12 @@ export const AttendanceView: React.FC = () => {
                             </td>
                             <td className="att-cal-sum-col">
                               {absentInMonth > 0 ? (
-                                <span className="att-badge absent">{absentInMonth}</span>
+                                <>
+                                  <span className="att-badge absent">{absentInMonth}</span>
+                                  {monthPenalty > 0 && (
+                                    <span className="att-penalty-sub">+{formatMoney(monthPenalty)}</span>
+                                  )}
+                                </>
                               ) : (
                                 <span className="att-muted">0</span>
                               )}
@@ -1505,7 +1880,7 @@ export const AttendanceView: React.FC = () => {
                     inputMode="decimal"
                     className="att-std-hours-input"
                     aria-label="Standart kun soati"
-                    disabled={!canEdit || stdHoursSaving || Boolean(dayError)}
+                    disabled={!canEdit || settingsSaving || Boolean(dayError)}
                     value={stdHoursDraft}
                     onChange={(e) => setStdHoursDraft(e.target.value)}
                     onBlur={() => void handleSaveStandardHours()}
@@ -1513,7 +1888,27 @@ export const AttendanceView: React.FC = () => {
                       if (e.key === 'Enter') e.currentTarget.blur();
                     }}
                   />
-                  <span>soat</span>
+                  <span>s</span>
+                </label>
+
+                <label className="att-std-hours" title="Har bir sababsiz kelmagan kun uchun jarima summasi">
+                  <AlertTriangle size={14} style={{ color: '#dc2626' }} aria-hidden="true" />
+                  <span>Jarima:</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="att-penalty-input"
+                    aria-label="Sababsiz jarima summasi"
+                    placeholder="0"
+                    disabled={!canEdit || settingsSaving || Boolean(dayError)}
+                    value={penaltyDraft}
+                    onChange={(e) => setPenaltyDraft(e.target.value)}
+                    onBlur={() => void handleSavePenaltySetting()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                  />
+                  <span>so‘m</span>
                 </label>
 
                 {dayConfirmed ? (
@@ -1593,7 +1988,7 @@ export const AttendanceView: React.FC = () => {
                   <button
                     type="button"
                     className="att-btn att-btn-primary"
-                    disabled={!canSyncOklad || syncOkladBusy || okladChanges.length === 0}
+                    disabled={!canSyncPayroll || syncOkladBusy || okladChanges.length === 0}
                     onClick={() => void handleSyncToOklad()}
                   >
                     <Send size={14} />
@@ -1640,13 +2035,14 @@ export const AttendanceView: React.FC = () => {
                       <th className="att-col-rate">Kunlik summa</th>
                       <th className="att-col-days">Ishlagan kun</th>
                       <th className="att-col-oklad">Oklad (davr)</th>
-                      <th className="att-col-note">Sabab / izoh</th>
+                      <th className="att-col-note">Sababli / Sababsiz • izoh</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredDailyWorkers.map((worker) => {
                       const rec = recordsByWorker.get(worker.id);
                       const present = rec ? rec.present : true;
+                      const absenceReason: AbsenceReason = !present ? (rec?.absenceReason ?? null) : null;
                       const hoursVal = present ? (rec?.hoursWorked ?? null) : null;
                       const isPartial = present && hoursVal !== null && hoursVal !== standardDayHours;
 
@@ -1665,7 +2061,7 @@ export const AttendanceView: React.FC = () => {
                           key={worker.id}
                           className={`att-row ${!present ? 'absent' : isPartial ? 'partial' : ''} ${isPending ? 'att-row-saving' : ''}`}
                           onClick={() => {
-                            if (!disabled) void handleDayToggle(worker.id, !present);
+                            if (!disabled) void handleDayToggle(worker.id, !present, null);
                           }}
                         >
                           <td className="att-col-check" onClick={(e) => e.stopPropagation()}>
@@ -1675,7 +2071,7 @@ export const AttendanceView: React.FC = () => {
                               checked={present}
                               disabled={disabled}
                               aria-label={`${worker.name} davomati`}
-                              onChange={(e) => void handleDayToggle(worker.id, e.target.checked)}
+                              onChange={(e) => void handleDayToggle(worker.id, e.target.checked, null)}
                             />
                           </td>
                           <td className="att-col-id">
@@ -1694,7 +2090,13 @@ export const AttendanceView: React.FC = () => {
                           </td>
                           <td className="att-col-status">
                             {!present ? (
-                              <span className="att-badge absent">Kelmadi</span>
+                              absenceReason === 'EXCUSED' ? (
+                                <span className="att-badge" style={{ background: '#ede9fe', color: '#5b21b6' }}>Sababli</span>
+                              ) : absenceReason === 'UNEXCUSED' ? (
+                                <span className="att-badge absent">Sababsiz</span>
+                              ) : (
+                                <span className="att-badge absent">Kelmadi</span>
+                              )
                             ) : isPartial ? (
                               <span className="att-badge partial">{hoursVal} / {standardDayHours}s</span>
                             ) : (
@@ -1764,7 +2166,51 @@ export const AttendanceView: React.FC = () => {
                             )}
                           </td>
                           <td className="att-col-note" onClick={(e) => e.stopPropagation()}>
-                            {!present || isPartial ? (
+                            {!present ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <div className="att-reason-checks">
+                                  <label className={`att-reason-box excused ${absenceReason === 'EXCUSED' ? 'active' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={absenceReason === 'EXCUSED'}
+                                      disabled={disabled}
+                                      aria-label={`${worker.name} Sababli`}
+                                      onChange={(e) => void handleDayToggle(worker.id, false, e.target.checked ? 'EXCUSED' : null)}
+                                    />
+                                    <span>Sababli</span>
+                                  </label>
+                                  <label className={`att-reason-box unexcused ${absenceReason === 'UNEXCUSED' ? 'active' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={absenceReason === 'UNEXCUSED'}
+                                      disabled={disabled}
+                                      aria-label={`${worker.name} Sababsiz`}
+                                      onChange={(e) => void handleDayToggle(worker.id, false, e.target.checked ? 'UNEXCUSED' : null)}
+                                    />
+                                    <span>Sababsiz</span>
+                                    {unexcusedPenalty > 0 && (
+                                      <span className="att-reason-penalty-hint">+{formatMoney(unexcusedPenalty)}</span>
+                                    )}
+                                  </label>
+                                </div>
+                                <input
+                                  type="text"
+                                  className="att-note-input"
+                                  placeholder="Izoh (ixtiyoriy)..."
+                                  maxLength={300}
+                                  disabled={disabled}
+                                  value={noteDrafts[worker.id] ?? ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setNoteDrafts((prev) => ({ ...prev, [worker.id]: val }));
+                                  }}
+                                  onBlur={() => void handleSaveNote(worker.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') e.currentTarget.blur();
+                                  }}
+                                />
+                              </div>
+                            ) : isPartial ? (
                               <input
                                 type="text"
                                 className="att-note-input"
@@ -1796,42 +2242,81 @@ export const AttendanceView: React.FC = () => {
         )}
       </div>
 
-      {/* Inline Hours Popover for Calendar Matrix */}
-      {hoursPopover && (
+      {/* Inline Absence Reason & Hours Popover for Calendar Matrix */}
+      {cellPopover && (
         <>
-          <div className="att-popover-backdrop" onClick={() => setHoursPopover(null)} />
+          <div className="att-popover-backdrop" onClick={() => setCellPopover(null)} />
           <form
             className="att-popover"
-            style={{ left: hoursPopover.x, top: hoursPopover.y }}
+            style={{ left: cellPopover.x, top: cellPopover.y, width: 264 }}
             onSubmit={submitHoursPopover}
           >
             <div className="att-popover-head">
               <div>
                 <div className="att-popover-title">
-                  #{hoursPopover.workerId} {hoursPopover.workerName}
+                  #{cellPopover.workerId} {cellPopover.workerName}
                 </div>
                 <div className="att-popover-sub">
-                  {formatLongDateUz(hoursPopover.isoDate)} • standart {standardDayHours} soat
+                  {formatLongDateUz(cellPopover.isoDate)} • standart {standardDayHours} soat
                 </div>
               </div>
               <button
                 type="button"
                 className="att-popover-close"
                 aria-label="Yopish"
-                onClick={() => setHoursPopover(null)}
+                onClick={() => setCellPopover(null)}
               >
                 <X size={15} />
               </button>
             </div>
+
+            {cellPopover.isAbsent && (
+              <div className="att-popover-reasons">
+                <span className="att-popover-reasons-label">Kelmaslik sababi</span>
+                <div className="att-reason-checks">
+                  <label className={`att-reason-box excused ${cellPopover.absenceReason === 'EXCUSED' ? 'active' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={cellPopover.absenceReason === 'EXCUSED'}
+                      aria-label="Sababli"
+                      onChange={(e) => {
+                        const target = cellPopover;
+                        const nextReason: AbsenceReason = e.target.checked ? 'EXCUSED' : null;
+                        setCellPopover(null);
+                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true);
+                      }}
+                    />
+                    <span>Sababli</span>
+                  </label>
+                  <label className={`att-reason-box unexcused ${cellPopover.absenceReason === 'UNEXCUSED' ? 'active' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={cellPopover.absenceReason === 'UNEXCUSED'}
+                      aria-label="Sababsiz"
+                      onChange={(e) => {
+                        const target = cellPopover;
+                        const nextReason: AbsenceReason = e.target.checked ? 'UNEXCUSED' : null;
+                        setCellPopover(null);
+                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true);
+                      }}
+                    />
+                    <span>Sababsiz</span>
+                    {unexcusedPenalty > 0 && (
+                      <span className="att-reason-penalty-hint">+{formatMoney(unexcusedPenalty)}</span>
+                    )}
+                  </label>
+                </div>
+              </div>
+            )}
 
             <div className="att-popover-presets">
               <button
                 type="button"
                 className="att-preset-btn"
                 onClick={() => {
-                  const target = hoursPopover;
-                  setHoursPopover(null);
-                  void applyCalendarCell(target.workerId, target.isoDate, true, null);
+                  const target = cellPopover;
+                  setCellPopover(null);
+                  void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true);
                 }}
               >
                 To‘liq ({standardDayHours}s)
@@ -1840,10 +2325,10 @@ export const AttendanceView: React.FC = () => {
                 type="button"
                 className="att-preset-btn half"
                 onClick={() => {
-                  const target = hoursPopover;
+                  const target = cellPopover;
                   const half = round2(standardDayHours / 2);
-                  setHoursPopover(null);
-                  void applyCalendarCell(target.workerId, target.isoDate, true, half);
+                  setCellPopover(null);
+                  void applyCalendarCell(target.workerId, target.isoDate, true, half, null, true);
                 }}
               >
                 Yarim ({round2(standardDayHours / 2)}s)
@@ -1852,12 +2337,12 @@ export const AttendanceView: React.FC = () => {
                 type="button"
                 className="att-preset-btn absent"
                 onClick={() => {
-                  const target = hoursPopover;
-                  setHoursPopover(null);
-                  void applyCalendarCell(target.workerId, target.isoDate, false, null);
+                  const target = cellPopover;
+                  setCellPopover((prev) => (prev ? { ...prev, isAbsent: true } : null));
+                  void applyCalendarCell(target.workerId, target.isoDate, false, null, target.absenceReason, false);
                 }}
               >
-                Kelmadi (0s)
+                Kelmadi
               </button>
             </div>
 
@@ -1866,10 +2351,9 @@ export const AttendanceView: React.FC = () => {
                 type="text"
                 inputMode="decimal"
                 aria-label="Ishlagan soat"
-                placeholder={`0–24`}
-                autoFocus
-                value={hoursPopover.draft}
-                onChange={(e) => setHoursPopover((prev) => (prev ? { ...prev, draft: e.target.value } : null))}
+                placeholder="0–24"
+                value={cellPopover.draft}
+                onChange={(e) => setCellPopover((prev) => (prev ? { ...prev, draft: e.target.value } : null))}
               />
               <button type="submit" className="att-btn att-btn-primary" style={{ height: 34 }}>
                 Saqlash

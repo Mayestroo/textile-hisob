@@ -51,6 +51,10 @@ function registerAttendanceDeviceRoutes(scope, { pool, businessMutationFence }) 
     service.getRates(request.auth.companyId)));
   scope.post('/api/attendance/set-rate', write, handle((request) =>
     service.setRate(request.auth, request.body)));
+  scope.get('/api/attendance/penalty-sync', handle((request) =>
+    service.getPenaltySync(request.auth.companyId, request.query?.periodId)));
+  scope.post('/api/attendance/penalty-sync', write, handle((request) =>
+    service.setPenaltySync(request.auth, request.body)));
 }
 
 module.exports = { registerAttendanceDeviceRoutes };
