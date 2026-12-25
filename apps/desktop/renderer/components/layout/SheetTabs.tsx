@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { SYSTEM_SHEETS, SYSTEM_SHEET_NAMES } from '../../constants/sheetConstants';
+import { DAVOMAT_ENABLED, SYSTEM_SHEETS, SYSTEM_SHEET_NAMES } from '../../constants/sheetConstants';
 import { OperationRatesModal } from '../../features/models/modals/OperationRatesModal';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { ModelConfig, SubmittedTicketRecord } from '../../types/workbook';
@@ -561,17 +561,19 @@ export const SheetTabs: React.FC = () => {
               <span className="excel-sidebar-nav-label">Aksesuarlar</span>
             </button>
 
-            {/* 3e. Davomat — kunlik ishchilar davomati */}
-            <button
-              type="button"
-              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.DAVOMAT ? 'active' : ''}`}
-              onClick={() => handleSheetClick(SYSTEM_SHEETS.DAVOMAT)}
-              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.DAVOMAT)}
-              title="Kunlik ishchilar davomati (hamma belgilangan, kelmaganlarni olib tashlash)"
-            >
-              <CalendarCheck size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
-              <span className="excel-sidebar-nav-label">Davomat</span>
-            </button>
+            {/* 3e. Davomat — kunlik ishchilar davomati (oy yopilgandan keyin yoqiladi) */}
+            {DAVOMAT_ENABLED && (
+              <button
+                type="button"
+                className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.DAVOMAT ? 'active' : ''}`}
+                onClick={() => handleSheetClick(SYSTEM_SHEETS.DAVOMAT)}
+                onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.DAVOMAT)}
+                title="Kunlik ishchilar davomati (hamma belgilangan, kelmaganlarni olib tashlash)"
+              >
+                <CalendarCheck size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+                <span className="excel-sidebar-nav-label">Davomat</span>
+              </button>
+            )}
 
             {/* 4. Konveyer */}
             <button

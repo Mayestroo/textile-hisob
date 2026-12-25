@@ -5,7 +5,7 @@
 
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { ACTIVE_SHEET_STORAGE_KEY } from '../constants/sheetConstants';
+import { ACTIVE_SHEET_STORAGE_KEY, DAVOMAT_ENABLED, DEFAULT_ACTIVE_SHEET, SYSTEM_SHEETS } from '../constants/sheetConstants';
 
 export interface Notification {
   id: string;
@@ -75,11 +75,15 @@ const getInitialActiveSheet = (): string => {
     try {
       const saved = localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY);
       if (saved && saved.trim()) {
-        return saved.trim();
+        const trimmed = saved.trim();
+        if (!DAVOMAT_ENABLED && trimmed === SYSTEM_SHEETS.DAVOMAT) {
+          return DEFAULT_ACTIVE_SHEET;
+        }
+        return trimmed;
       }
     } catch {}
   }
-  return 'Umumiy';
+  return DEFAULT_ACTIVE_SHEET;
 };
 
 export const useUIStore = create<UIStore>((set, get) => {
@@ -92,12 +96,15 @@ export const useUIStore = create<UIStore>((set, get) => {
     loadingMessage: null,
 
     setActiveSheet: (sheetName) => {
-      if (typeof localStorage !== 'undefined' && sheetName) {
+      const nextSheet = !DAVOMAT_ENABLED && sheetName === SYSTEM_SHEETS.DAVOMAT
+        ? DEFAULT_ACTIVE_SHEET
+        : sheetName;
+      if (typeof localStorage !== 'undefined' && nextSheet) {
         try {
-          localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, sheetName);
+          localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, nextSheet);
         } catch {}
       }
-      set({ activeSheet: sheetName });
+      set({ activeSheet: nextSheet });
     },
 
   setActiveCell: (info) => set({ activeCell: info }),

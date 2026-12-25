@@ -1,14 +1,18 @@
 import { StateCreator } from 'zustand';
 import { WorkbookStore, UiSlice, ActiveCellInfo, ModalState } from '../types';
 import { Notification } from '../../types/workbook';
-import { DEFAULT_ACTIVE_SHEET, ACTIVE_SHEET_STORAGE_KEY } from '../../constants/sheetConstants';
+import { DAVOMAT_ENABLED, DEFAULT_ACTIVE_SHEET, SYSTEM_SHEETS, ACTIVE_SHEET_STORAGE_KEY } from '../../constants/sheetConstants';
 
 const getInitialActiveSheet = (): string => {
   if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
     try {
       const saved = localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY);
       if (saved && saved.trim()) {
-        return saved.trim();
+        const trimmed = saved.trim();
+        if (!DAVOMAT_ENABLED && trimmed === SYSTEM_SHEETS.DAVOMAT) {
+          return DEFAULT_ACTIVE_SHEET;
+        }
+        return trimmed;
       }
     } catch {}
   }
@@ -35,12 +39,15 @@ export const createUiSlice: StateCreator<WorkbookStore, [], [], UiSlice> = (set,
     setLoadingMessage: (msg: string | null) => set({ loadingMessage: msg }),
 
     setActiveSheet: (sheetName: string) => {
-      if (typeof localStorage !== 'undefined' && sheetName) {
+      const nextSheet = !DAVOMAT_ENABLED && sheetName === SYSTEM_SHEETS.DAVOMAT
+        ? DEFAULT_ACTIVE_SHEET
+        : sheetName;
+      if (typeof localStorage !== 'undefined' && nextSheet) {
         try {
-          localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, sheetName);
+          localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, nextSheet);
         } catch {}
       }
-      set({ activeSheet: sheetName });
+      set({ activeSheet: nextSheet });
     },
 
   setActiveCell: (info: ActiveCellInfo) => {

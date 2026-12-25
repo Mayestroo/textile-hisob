@@ -39,7 +39,7 @@ import { useWorkbookStore } from './store/workbookStore';
 import { PermissionGuard } from './components/auth/PermissionGuard';
 import { AccessDenied } from './components/auth/AccessDenied';
 import { useAuthStore } from './store/authStore';
-import { SYSTEM_SHEETS, SYSTEM_SHEET_NAMES, DEFAULT_ACTIVE_SHEET } from './constants/sheetConstants';
+import { DAVOMAT_ENABLED, SYSTEM_SHEETS, SYSTEM_SHEET_NAMES, DEFAULT_ACTIVE_SHEET } from './constants/sheetConstants';
 
 let initialLicenseCheckStarted = false;
 
@@ -296,6 +296,9 @@ export const App: React.FC = () => {
     }
 
     if (activeSheet === SYSTEM_SHEETS.DAVOMAT) {
+      if (!DAVOMAT_ENABLED) {
+        return <UmumiyView />;
+      }
       return (
         <PermissionGuard
           permission="view:workers"
