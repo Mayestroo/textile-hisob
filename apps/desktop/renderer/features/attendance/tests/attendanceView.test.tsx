@@ -5,7 +5,7 @@ import { AttendanceView } from '../AttendanceView';
 import { useWorkbookStore } from '../../../store/workbookStore';
 import { useAuthStore } from '../../../store/authStore';
 
-describe('Desktop AttendanceView (Davomat)', () => {
+describe('Desktop AttendanceView (Calendar / Tabel)', () => {
   const request = vi.fn();
   const updateWorkerMock = vi.fn();
   const confirmActionMock = vi.fn();
@@ -64,13 +64,14 @@ describe('Desktop AttendanceView (Davomat)', () => {
         workers: [
           { workerId: 1, oklad: 0 },
           { workerId: 2, oklad: 0 },
-          { workerId: 3, oklad: 0 }
+          { workerId: 10, oklad: 0 }
         ]
       } as any,
+      // Deliberately unsorted by both ID and name (Zuhra #1, Bekzod #10, Ali #2)
       workers: [
-        { id: 1, name: 'Ali Valiyev', status: 'ACTIVE' },
-        { id: 2, name: 'Vali Karimov', status: 'ACTIVE' },
-        { id: 3, name: 'Sardor Alimov', status: 'ACTIVE' }
+        { id: 10, name: 'Ali Valiyev', status: 'ACTIVE' },
+        { id: 1, name: 'Zuhra Karimova', status: 'ACTIVE' },
+        { id: 2, name: 'Bekzod Alimov', status: 'ACTIVE' }
       ],
       updateWorker: updateWorkerMock as any,
       confirmAction: confirmActionMock as any,
@@ -169,7 +170,7 @@ describe('Desktop AttendanceView (Davomat)', () => {
     delete (window as any).electronAPI;
   });
 
-  it('defaults all active workers to checked, multiplies worked days by daily rate and syncs to Umumiy Oklad', async () => {
+  it('renders monthly calendar sorted by worker ID, toggles cells, and syncs Oklad', async () => {
     confirmedDays.add('2026-12-20');
     confirmedDays.add('2026-12-21');
     confirmedDays.add('2026-12-22');
@@ -177,18 +178,32 @@ describe('Desktop AttendanceView (Davomat)', () => {
     rates.set(1, 100000);
     rates.set(2, 80000);
 
-    render(<AttendanceView />);
+    const { container } = render(<AttendanceView />);
 
     await waitFor(() => {
-      expect(screen.getByText('Keldi: 3')).toBeTruthy();
-      expect(screen.getByText('Davr kunlari: 3')).toBeTruthy();
-    });
-
-    // Ali: 3 * 100 000 = 300 000, Vali: 2 * 80 000 = 160 000
-    await waitFor(() => {
+      expect(screen.getByText('Tasdiqlangan kun: 3')).toBeTruthy();
       expect(screen.getByText('300 000')).toBeTruthy();
       expect(screen.getByText('160 000')).toBeTruthy();
-      expect(screen.getByRole('button', { name: /Okladga yuborish \(2\)/i })).toBeTruthy();
+    });
+
+    // Verify numeric ID sort order: 1 (Zuhra), 2 (Bekzod), 10 (Ali)
+    const rowIds = [...container.querySelectorAll('tbody .att-cal-sticky-id')].map((el) => el.textContent?.trim());
+    expect(rowIds).toEqual(['1', '2', '10']);
+
+    // Toggle worker #1 absent on 2026-12-21 directly in the calendar grid
+    const zuhraCell = screen.getByLabelText('Zuhra Karimova 2026-12-21') as HTMLInputElement;
+    expect(zuhraCell.checked).toBe(true);
+    fireEvent.click(zuhraCell);
+
+    await waitFor(() => {
+      expect(zuhraCell.checked).toBe(false);
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'POST',
+        path: '/api/attendance/mark',
+        body: { date: '2026-12-21', workerId: 1, present: false, note: null }
+      }));
+      // Zuhra now has 2 worked days * 100 000 = 200 000
+      expect(screen.getByText('200 000')).toBeTruthy();
     });
 
     // Push calculated Oklad to Umumiy hisobot via updateWorker
@@ -196,29 +211,24 @@ describe('Desktop AttendanceView (Davomat)', () => {
 
     await waitFor(() => {
       expect(confirmActionMock).toHaveBeenCalledTimes(1);
-      expect(updateWorkerMock).toHaveBeenCalledWith(1, { oklad: 300000 }, { immediate: true });
+      expect(updateWorkerMock).toHaveBeenCalledWith(1, { oklad: 200000 }, { immediate: true });
       expect(updateWorkerMock).toHaveBeenCalledWith(2, { oklad: 160000 }, { immediate: true });
-      expect(addNotificationMock).toHaveBeenCalledWith(
-        'success',
-        'Oklad yangilandi',
-        expect.stringContaining('2 ta ishchi')
-      );
     });
   });
 
-  it('saves daily rate inline and loads monthly summary', async () => {
+  it('saves daily rate inline and opens confirmed day in Kunlik ro‘yxat sorted by ID', async () => {
     confirmedDays.add('2026-12-20');
     byDate.set('2026-12-20', [{ workerId: 2, present: false, note: null, markedAt: '2026-12-20T06:00:00Z' }]);
 
-    render(<AttendanceView />);
+    const { container } = render(<AttendanceView />);
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Ali Valiyev kunlik summasi')).toBeTruthy();
+      expect(screen.getByLabelText('Zuhra Karimova kunlik summasi')).toBeTruthy();
     });
 
-    const aliRateInput = screen.getByLabelText('Ali Valiyev kunlik summasi') as HTMLInputElement;
-    fireEvent.change(aliRateInput, { target: { value: '120000' } });
-    fireEvent.blur(aliRateInput);
+    const rateInput = screen.getByLabelText('Zuhra Karimova kunlik summasi') as HTMLInputElement;
+    fireEvent.change(rateInput, { target: { value: '120000' } });
+    fireEvent.blur(rateInput);
 
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith(expect.objectContaining({
@@ -228,19 +238,15 @@ describe('Desktop AttendanceView (Davomat)', () => {
       }));
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Oylik xulosa' }));
-
-    await waitFor(() => {
-      expect(screen.getAllByText('120 000')).toHaveLength(2);
-      expect(screen.getByText(/Jami Oklad:\s*120\s*000\s*so‘m/)).toBeTruthy();
-      expect(screen.getByRole('button', { name: '20-dek' })).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '20-dek' }));
+    // Click confirmed day header (20) to open Kunlik ro‘yxat on 2026-12-20
+    const day20Btn = screen.getByRole('button', { name: /20/ });
+    fireEvent.click(day20Btn);
 
     await waitFor(() => {
       const dateInput = screen.getByLabelText('Davomat sanasi') as HTMLInputElement;
       expect(dateInput.value).toBe('2026-12-20');
+      const dailyIds = [...container.querySelectorAll('tbody .att-col-id')].map((el) => el.textContent?.trim());
+      expect(dailyIds).toEqual(['1', '2', '10']);
     });
   });
 });

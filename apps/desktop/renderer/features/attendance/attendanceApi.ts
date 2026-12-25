@@ -241,6 +241,53 @@ export function shiftIsoDate(isoDate: string, days: number): string {
   return base.toISOString().slice(0, 10);
 }
 
+export function shiftIsoMonth(isoMonth: string, months: number): string {
+  const [y, m] = isoMonth.split('-').map(Number);
+  const base = new Date(Date.UTC(y, m - 1 + months, 1));
+  return `${base.getUTCFullYear()}-${String(base.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+const UZ_WEEKDAYS_SHORT = ['Ya', 'Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh'];
+
+const UZ_MONTHS_LONG = [
+  'Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun',
+  'Iyul', 'Avgust', 'Sentyabr', 'Oktyabr', 'Noyabr', 'Dekabr'
+];
+
+export interface CalendarDayInfo {
+  isoDate: string;
+  day: number;
+  weekdayShort: string;
+  isSunday: boolean;
+}
+
+export function getMonthDays(isoMonth: string): CalendarDayInfo[] {
+  const match = /^(\d{4})-(\d{2})$/.exec(isoMonth);
+  if (!match) return [];
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const totalDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const days: CalendarDayInfo[] = [];
+  for (let d = 1; d <= totalDays; d += 1) {
+    const dt = new Date(Date.UTC(year, month - 1, d));
+    const wd = dt.getUTCDay();
+    days.push({
+      isoDate: `${isoMonth}-${String(d).padStart(2, '0')}`,
+      day: d,
+      weekdayShort: UZ_WEEKDAYS_SHORT[wd],
+      isSunday: wd === 0
+    });
+  }
+  return days;
+}
+
+export function formatMonthLongUz(isoMonth: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(isoMonth);
+  if (!match) return isoMonth;
+  const idx = Number(match[2]) - 1;
+  return `${UZ_MONTHS_LONG[idx] || match[2]} ${match[1]}`;
+}
+
 export function parseDailyRateInput(text: string): number | null {
   const cleaned = String(text ?? '').replace(/\s+/g, '').replace(/,/g, '');
   if (!cleaned) return 0;
