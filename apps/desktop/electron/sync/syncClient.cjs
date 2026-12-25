@@ -54,7 +54,7 @@ function isPayoutPath(path) {
 function isAttendancePath(path) {
   return typeof path === 'string'
     && path.length <= 512
-    && /^\/api\/attendance\/(day|summary|mark|mark-bulk|confirm-day|rates|set-rate)(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
+    && /^\/api\/attendance\/(day|summary|mark|mark-bulk|confirm-day|rates|set-rate|settings|set-settings)(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
 }
 
 class SyncClient {

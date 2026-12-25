@@ -1148,3 +1148,264 @@
   padding: 0;
   text-decoration: underline;
 }
+
+/* ===== Hourly / Partial-Day Support ===== */
+.att-std-hours {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.att-std-hours-input {
+  width: 44px;
+  height: 24px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  padding: 0 2px;
+}
+
+.att-std-hours-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.att-cal-swatch.partial {
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #b45309;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.att-cal-cell.partial {
+  background: rgba(245, 158, 11, 0.1) !important;
+}
+
+.att-cal-partial-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 7px;
+  border: 1.5px solid #f59e0b;
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  color: #92400e;
+  font-family: var(--font-heading);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+[data-theme="dark"] .att-cal-partial-btn {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+
+.att-cal-partial-btn:hover:not(:disabled) {
+  transform: scale(1.1);
+  box-shadow: 0 2px 6px -1px rgba(245, 158, 11, 0.45);
+}
+
+.att-hours-sub {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: #b45309;
+  margin-top: 1px;
+}
+
+[data-theme="dark"] .att-hours-sub {
+  color: #fcd34d;
+}
+
+.att-table .att-col-hours {
+  width: 112px;
+  text-align: center;
+}
+
+.att-hours-input {
+  width: 68px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.att-hours-input:focus {
+  outline: none;
+  background: var(--bg-surface);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+.att-hours-input.partial {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+[data-theme="dark"] .att-hours-input.partial {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+
+.att-row.partial td {
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.att-row.partial:hover td {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.att-badge.partial {
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+}
+
+/* Inline Hours Popover */
+.att-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: transparent;
+}
+
+.att-popover {
+  position: fixed;
+  z-index: 1201;
+  width: 248px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-xl);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.att-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.att-popover-title {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.att-popover-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.att-popover-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.att-popover-close:hover {
+  background: var(--bg-surface-subtle);
+  color: var(--text-primary);
+}
+
+.att-popover-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.att-preset-btn {
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.att-preset-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.att-preset-btn.half:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.att-preset-btn.absent:hover {
+  border-color: #ef4444;
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.att-popover-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.att-popover-custom input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface-subtle);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.att-popover-custom input:focus {
+  outline: none;
+  background: var(--bg-surface);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}

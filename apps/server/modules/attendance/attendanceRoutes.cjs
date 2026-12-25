@@ -33,6 +33,10 @@ function registerAttendanceDeviceRoutes(scope, { pool, businessMutationFence }) 
   const service = createAttendanceService(pool);
   const write = businessMutationFence ? { preHandler: businessMutationFence } : {};
 
+  scope.get('/api/attendance/settings', handle((request) =>
+    service.getSettings(request.auth.companyId)));
+  scope.post('/api/attendance/set-settings', write, handle((request) =>
+    service.setSettings(request.auth, request.body)));
   scope.get('/api/attendance/day', handle((request) =>
     service.getDay(request.auth.companyId, request.query?.date)));
   scope.get('/api/attendance/summary', handle((request) =>

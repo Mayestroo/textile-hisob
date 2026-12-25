@@ -81,7 +81,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   accessory_access_users,
   worker_attendance,
   worker_attendance_days,
-  worker_attendance_rates
+  worker_attendance_rates,
+  worker_attendance_settings
 TO novda_app;
 
 -- Accessories movements are append-only: read and insert only.

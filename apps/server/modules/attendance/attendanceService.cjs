@@ -2,13 +2,20 @@
 
 const crypto = require('crypto');
 
-// Daily worker attendance ("Davomat") and daily Oklad rates.
-// Missing rows on a confirmed day default to present ("Keldi"); users uncheck workers who were absent.
+// Daily worker attendance ("Davomat"), hourly partial-day overrides and daily Oklad rates.
+// Semantics:
+//   missing row on a confirmed day           -> present (full standard workday)
+//   present = FALSE                          -> absent (0 hours)
+//   present = TRUE AND hours_worked IS NULL  -> present (full standard workday)
+//   present = TRUE AND hours_worked = N      -> N hours worked (e.g. 4 or 5.5)
 // Server-owned; licensed desktops read and update them through the device-authenticated API.
 
 const MAX_NOTE_LENGTH = 300;
 const MAX_BULK_WORKERS = 1000;
 const MAX_DAILY_RATE = 1_000_000_000;
+const DEFAULT_STANDARD_DAY_HOURS = 8;
+
+const round2 = (value) => Math.round(Number(value || 0) * 100) / 100;
 
 function attendanceError(code, statusCode, details) {
   const error = new Error(code);
@@ -72,6 +79,27 @@ function requireDailyRate(value) {
   return num;
 }
 
+function requireStandardDayHours(value) {
+  const num = typeof value === 'string' && value.trim() !== ''
+    ? Number(value.trim().replace(',', '.'))
+    : value;
+  if (typeof num !== 'number' || !Number.isFinite(num) || num <= 0 || num > 24) {
+    throw attendanceError('INVALID_STANDARD_HOURS', 400);
+  }
+  return round2(num);
+}
+
+function parseHoursWorked(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const num = typeof value === 'string'
+    ? Number(value.trim().replace(',', '.'))
+    : value;
+  if (typeof num !== 'number' || !Number.isFinite(num) || num < 0 || num > 24) {
+    throw attendanceError('INVALID_HOURS_WORKED', 400);
+  }
+  return round2(num);
+}
+
 function parseNote(value) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw attendanceError('INVALID_ATTENDANCE_NOTE', 400);
@@ -84,10 +112,22 @@ function parseNote(value) {
 function parseMarkRequest(body) {
   const input = body && typeof body === 'object' ? body : {};
   if (typeof input.present !== 'boolean') throw attendanceError('INVALID_ATTENDANCE_STATE', 400);
+  const parsedHours = parseHoursWorked(input.hoursWorked);
+  // Entering 0 hours is equivalent to marking absent.
+  if (input.present && parsedHours === 0) {
+    return {
+      date: requireIsoDate(input.date),
+      workerId: requireWorkerId(input.workerId),
+      present: false,
+      hoursWorked: null,
+      note: parseNote(input.note)
+    };
+  }
   return {
     date: requireIsoDate(input.date),
     workerId: requireWorkerId(input.workerId),
     present: input.present,
+    hoursWorked: input.present ? parsedHours : null,
     note: parseNote(input.note)
   };
 }
@@ -115,6 +155,13 @@ function parseRateRequest(body) {
   };
 }
 
+function parseSettingsRequest(body) {
+  const input = body && typeof body === 'object' ? body : {};
+  return {
+    standardDayHours: requireStandardDayHours(input.standardDayHours)
+  };
+}
+
 function toIsoDateString(value) {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   const text = String(value || '');
@@ -124,6 +171,7 @@ function toIsoDateString(value) {
 const recordView = (row) => ({
   workerId: Number(row.worker_id),
   present: Boolean(row.present),
+  hoursWorked: row.hours_worked === null || row.hours_worked === undefined ? null : round2(row.hours_worked),
   note: row.note ?? null,
   markedAt: row.marked_at instanceof Date ? row.marked_at.toISOString() : row.marked_at
 });
@@ -133,6 +181,17 @@ const rateView = (row) => ({
   dailyRate: Number(row.daily_rate || 0),
   updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
 });
+
+async function readStandardDayHours(client, companyId) {
+  const res = await client.query(`
+    SELECT standard_day_hours
+    FROM worker_attendance_settings
+    WHERE company_id = $1
+  `, [companyId]);
+  const raw = res.rows[0]?.standard_day_hours;
+  const num = raw === null || raw === undefined ? NaN : Number(raw);
+  return Number.isFinite(num) && num > 0 && num <= 24 ? round2(num) : DEFAULT_STANDARD_DAY_HOURS;
+}
 
 async function confirmDayRow(client, companyId, date, deviceId) {
   const res = await client.query(`
@@ -147,11 +206,33 @@ async function confirmDayRow(client, companyId, date, deviceId) {
 }
 
 function createAttendanceService(pool) {
+  async function getSettings(companyId) {
+    const standardDayHours = await readStandardDayHours(pool, companyId);
+    return { standardDayHours };
+  }
+
+  async function setSettings(deviceAuth, body) {
+    const request = parseSettingsRequest(body);
+    const res = await pool.query(`
+      INSERT INTO worker_attendance_settings (company_id, standard_day_hours, updated_by_device)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (company_id)
+      DO UPDATE SET
+        standard_day_hours = EXCLUDED.standard_day_hours,
+        updated_at = NOW(),
+        updated_by_device = EXCLUDED.updated_by_device
+      RETURNING standard_day_hours, updated_at
+    `, [deviceAuth.companyId, request.standardDayHours, deviceAuth.deviceId]);
+    return {
+      standardDayHours: round2(res.rows[0]?.standard_day_hours ?? request.standardDayHours)
+    };
+  }
+
   async function getDay(companyId, dateInput) {
     const date = requireIsoDate(dateInput);
-    const [recordsRes, dayRes] = await Promise.all([
+    const [recordsRes, dayRes, standardDayHours] = await Promise.all([
       pool.query(`
-        SELECT worker_id, present, note, marked_at
+        SELECT worker_id, present, hours_worked, note, marked_at
         FROM worker_attendance
         WHERE company_id = $1 AND attendance_date = $2::date
         ORDER BY worker_id
@@ -160,7 +241,8 @@ function createAttendanceService(pool) {
         SELECT confirmed_at
         FROM worker_attendance_days
         WHERE company_id = $1 AND attendance_date = $2::date
-      `, [companyId, date])
+      `, [companyId, date]),
+      readStandardDayHours(pool, companyId)
     ]);
     const confirmedRow = dayRes.rows[0];
     const confirmedAt = confirmedRow?.confirmed_at
@@ -168,6 +250,7 @@ function createAttendanceService(pool) {
       : null;
     return {
       date,
+      standardDayHours,
       confirmed: Boolean(confirmedRow) || recordsRes.rows.length > 0,
       confirmedAt,
       records: recordsRes.rows.map(recordView)
@@ -192,29 +275,37 @@ function createAttendanceService(pool) {
       );
       if (!worker.rows.length) throw attendanceError('WORKER_NOT_FOUND', 404);
 
+      const standardDayHours = await readStandardDayHours(client, deviceAuth.companyId);
+      // Normalize explicit full-day hours to NULL so changing standard hours later stays clean.
+      const normalizedHours = request.present && request.hoursWorked !== null && request.hoursWorked === standardDayHours
+        ? null
+        : request.hoursWorked;
+
       const upsert = await client.query(`
-        INSERT INTO worker_attendance (company_id, attendance_date, worker_id, present, note, marked_by_device)
-        VALUES ($1, $2::date, $3, $4, $5, $6)
+        INSERT INTO worker_attendance (company_id, attendance_date, worker_id, present, hours_worked, note, marked_by_device)
+        VALUES ($1, $2::date, $3, $4, $5, $6, $7)
         ON CONFLICT (company_id, attendance_date, worker_id)
         DO UPDATE SET
           present = EXCLUDED.present,
+          hours_worked = EXCLUDED.hours_worked,
           note = EXCLUDED.note,
           marked_at = NOW(),
           marked_by_device = EXCLUDED.marked_by_device
-        RETURNING worker_id, present, note, marked_at
-      `, [deviceAuth.companyId, request.date, request.workerId, request.present, request.note, deviceAuth.deviceId]);
+        RETURNING worker_id, present, hours_worked, note, marked_at
+      `, [deviceAuth.companyId, request.date, request.workerId, request.present, normalizedHours, request.note, deviceAuth.deviceId]);
 
       await client.query(`
         INSERT INTO worker_attendance_events (
-          company_id, event_id, attendance_date, worker_id, present, note, device_id
+          company_id, event_id, attendance_date, worker_id, present, hours_worked, note, device_id
         )
-        VALUES ($1, $2, $3::date, $4, $5, $6, $7)
+        VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8)
       `, [
         deviceAuth.companyId,
         crypto.randomUUID(),
         request.date,
         request.workerId,
         request.present,
+        normalizedHours,
         request.note,
         deviceAuth.deviceId
       ]);
@@ -245,23 +336,24 @@ function createAttendanceService(pool) {
       const records = [];
       for (const workerId of validIds) {
         const upsert = await client.query(`
-          INSERT INTO worker_attendance (company_id, attendance_date, worker_id, present, note, marked_by_device)
-          VALUES ($1, $2::date, $3, $4, $5, $6)
+          INSERT INTO worker_attendance (company_id, attendance_date, worker_id, present, hours_worked, note, marked_by_device)
+          VALUES ($1, $2::date, $3, $4, NULL, $5, $6)
           ON CONFLICT (company_id, attendance_date, worker_id)
           DO UPDATE SET
             present = EXCLUDED.present,
+            hours_worked = NULL,
             note = EXCLUDED.note,
             marked_at = NOW(),
             marked_by_device = EXCLUDED.marked_by_device
-          RETURNING worker_id, present, note, marked_at
+          RETURNING worker_id, present, hours_worked, note, marked_at
         `, [deviceAuth.companyId, request.date, workerId, request.present, request.note, deviceAuth.deviceId]);
         records.push(recordView(upsert.rows[0]));
 
         await client.query(`
           INSERT INTO worker_attendance_events (
-            company_id, event_id, attendance_date, worker_id, present, note, device_id
+            company_id, event_id, attendance_date, worker_id, present, hours_worked, note, device_id
           )
-          VALUES ($1, $2, $3::date, $4, $5, $6, $7)
+          VALUES ($1, $2, $3::date, $4, $5, NULL, $6, $7)
         `, [
           deviceAuth.companyId,
           crypto.randomUUID(),
@@ -317,9 +409,9 @@ function createAttendanceService(pool) {
 
   async function getSummary(companyId, query) {
     const { month, startDate, endDate } = requireDateRange(query);
-    const [recordsRes, daysRes] = await Promise.all([
+    const [recordsRes, daysRes, standardDayHours] = await Promise.all([
       pool.query(`
-        SELECT attendance_date, worker_id, present, note
+        SELECT attendance_date, worker_id, present, hours_worked, note
         FROM worker_attendance
         WHERE company_id = $1
           AND attendance_date >= $2::date
@@ -333,7 +425,8 @@ function createAttendanceService(pool) {
           AND attendance_date >= $2::date
           AND attendance_date <= $3::date
         ORDER BY attendance_date
-      `, [companyId, startDate, endDate])
+      `, [companyId, startDate, endDate]),
+      readStandardDayHours(pool, companyId)
     ]);
 
     const markedDaysSet = new Set();
@@ -346,34 +439,63 @@ function createAttendanceService(pool) {
       const dateStr = toIsoDateString(row.attendance_date);
       const workerId = Number(row.worker_id);
       const present = Boolean(row.present);
+      const hours = row.hours_worked === null || row.hours_worked === undefined
+        ? null
+        : round2(row.hours_worked);
       markedDaysSet.add(dateStr);
 
       let entry = byWorker.get(workerId);
       if (!entry) {
-        entry = { workerId, absentCount: 0, presentMarkedCount: 0, absentDates: [] };
+        entry = {
+          workerId,
+          absentCount: 0,
+          presentMarkedCount: 0,
+          partialCount: 0,
+          partialHoursSum: 0,
+          absentDates: [],
+          partialDays: []
+        };
         byWorker.set(workerId, entry);
       }
-      if (present) {
-        entry.presentMarkedCount += 1;
-      } else {
+      if (!present) {
         entry.absentCount += 1;
         entry.absentDates.push(dateStr);
+      } else {
+        entry.presentMarkedCount += 1;
+        if (hours !== null && hours !== standardDayHours) {
+          entry.partialCount += 1;
+          entry.partialHoursSum += hours;
+          entry.partialDays.push({ date: dateStr, hoursWorked: hours });
+        }
       }
     }
 
     const markedDays = [...markedDaysSet].sort();
     const totalMarkedDays = markedDays.length;
     const workers = [...byWorker.values()]
-      .map((entry) => ({
-        ...entry,
-        workedDays: Math.max(0, totalMarkedDays - entry.absentCount)
-      }))
+      .map((entry) => {
+        const fullDays = Math.max(0, totalMarkedDays - entry.absentCount - entry.partialCount);
+        const workedHours = round2(fullDays * standardDayHours + entry.partialHoursSum);
+        const workedDays = round2(workedHours / standardDayHours);
+        return {
+          workerId: entry.workerId,
+          absentCount: entry.absentCount,
+          presentMarkedCount: entry.presentMarkedCount,
+          partialCount: entry.partialCount,
+          fullDays,
+          workedHours,
+          workedDays,
+          absentDates: entry.absentDates,
+          partialDays: entry.partialDays
+        };
+      })
       .sort((a, b) => a.workerId - b.workerId);
 
     return {
       month,
       startDate,
       endDate,
+      standardDayHours,
       markedDays,
       totalMarkedDays,
       workers
@@ -381,6 +503,8 @@ function createAttendanceService(pool) {
   }
 
   return {
+    getSettings,
+    setSettings,
     getDay,
     confirmDay,
     markAttendance,
@@ -394,12 +518,16 @@ function createAttendanceService(pool) {
 
 module.exports = {
   createAttendanceService,
+  DEFAULT_STANDARD_DAY_HOURS,
   requireIsoDate,
   requireMonth,
   requireDateRange,
   requireDailyRate,
+  requireStandardDayHours,
+  parseHoursWorked,
   parseMarkRequest,
   parseBulkMarkRequest,
   parseRateRequest,
+  parseSettingsRequest,
   attendanceError
 };
