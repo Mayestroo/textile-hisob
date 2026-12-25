@@ -98,6 +98,10 @@ function requirePenaltyAmount(value) {
   return requireNonNegativeMoney(value, 'INVALID_PENALTY_AMOUNT');
 }
 
+function requireNightShiftBonus(value) {
+  return requireNonNegativeMoney(value, 'INVALID_NIGHT_SHIFT_BONUS');
+}
+
 function requireStandardDayHours(value) {
   const num = typeof value === 'string' && value.trim() !== ''
     ? Number(value.trim().replace(',', '.'))
@@ -142,6 +146,7 @@ function parseMarkRequest(body) {
   if (typeof input.present !== 'boolean') throw attendanceError('INVALID_ATTENDANCE_STATE', 400);
   const parsedHours = parseHoursWorked(input.hoursWorked);
   const parsedReason = parseAbsenceReason(input.absenceReason);
+  const nightShift = input.nightShift === true;
   // Entering 0 hours is equivalent to marking absent.
   if (input.present && parsedHours === 0) {
     return {
@@ -150,6 +155,7 @@ function parseMarkRequest(body) {
       present: false,
       hoursWorked: null,
       absenceReason: parsedReason,
+      nightShift: false,
       note: parseNote(input.note)
     };
   }
@@ -159,6 +165,7 @@ function parseMarkRequest(body) {
     present: input.present,
     hoursWorked: input.present ? parsedHours : null,
     absenceReason: input.present ? null : parsedReason,
+    nightShift: input.present ? nightShift : false,
     note: parseNote(input.note)
   };
 }
@@ -195,7 +202,14 @@ function parseSettingsRequest(body) {
   if (input.unexcusedPenalty !== undefined) {
     result.unexcusedPenalty = requirePenaltyAmount(input.unexcusedPenalty);
   }
-  if (result.standardDayHours === undefined && result.unexcusedPenalty === undefined) {
+  if (input.nightShiftBonus !== undefined) {
+    result.nightShiftBonus = requireNightShiftBonus(input.nightShiftBonus);
+  }
+  if (
+    result.standardDayHours === undefined
+    && result.unexcusedPenalty === undefined
+    && result.nightShiftBonus === undefined
+  ) {
     throw attendanceError('INVALID_ATTENDANCE_SETTINGS', 400);
   }
   return result;
@@ -221,6 +235,7 @@ const recordView = (row) => ({
   present: Boolean(row.present),
   hoursWorked: row.hours_worked === null || row.hours_worked === undefined ? null : round2(row.hours_worked),
   absenceReason: row.absence_reason || null,
+  nightShift: Boolean(row.night_shift),
   note: row.note ?? null,
   markedAt: row.marked_at instanceof Date ? row.marked_at.toISOString() : row.marked_at
 });
@@ -233,7 +248,7 @@ const rateView = (row) => ({
 
 async function readSettings(client, companyId) {
   const res = await client.query(`
-    SELECT standard_day_hours, unexcused_penalty
+    SELECT standard_day_hours, unexcused_penalty, night_shift_bonus
     FROM worker_attendance_settings
     WHERE company_id = $1
   `, [companyId]);
@@ -246,7 +261,10 @@ async function readSettings(client, companyId) {
   const rawPenalty = row?.unexcused_penalty;
   const numPenalty = rawPenalty === null || rawPenalty === undefined ? 0 : Number(rawPenalty);
   const unexcusedPenalty = Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : 0;
-  return { standardDayHours, unexcusedPenalty };
+  const rawNight = row?.night_shift_bonus;
+  const numNight = rawNight === null || rawNight === undefined ? 0 : Number(rawNight);
+  const nightShiftBonus = Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : 0;
+  return { standardDayHours, unexcusedPenalty, nightShiftBonus };
 }
 
 async function confirmDayRow(client, companyId, date, deviceId) {
@@ -271,22 +289,27 @@ function createAttendanceService(pool) {
     const current = await readSettings(pool, deviceAuth.companyId);
     const standardDayHours = patch.standardDayHours !== undefined ? patch.standardDayHours : current.standardDayHours;
     const unexcusedPenalty = patch.unexcusedPenalty !== undefined ? patch.unexcusedPenalty : current.unexcusedPenalty;
+    const nightShiftBonus = patch.nightShiftBonus !== undefined ? patch.nightShiftBonus : current.nightShiftBonus;
 
     const res = await pool.query(`
-      INSERT INTO worker_attendance_settings (company_id, standard_day_hours, unexcused_penalty, updated_by_device)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO worker_attendance_settings (
+        company_id, standard_day_hours, unexcused_penalty, night_shift_bonus, updated_by_device
+      )
+      VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (company_id)
       DO UPDATE SET
         standard_day_hours = EXCLUDED.standard_day_hours,
         unexcused_penalty = EXCLUDED.unexcused_penalty,
+        night_shift_bonus = EXCLUDED.night_shift_bonus,
         updated_at = NOW(),
         updated_by_device = EXCLUDED.updated_by_device
-      RETURNING standard_day_hours, unexcused_penalty, updated_at
-    `, [deviceAuth.companyId, standardDayHours, unexcusedPenalty, deviceAuth.deviceId]);
+      RETURNING standard_day_hours, unexcused_penalty, night_shift_bonus, updated_at
+    `, [deviceAuth.companyId, standardDayHours, unexcusedPenalty, nightShiftBonus, deviceAuth.deviceId]);
     const row = res.rows[0];
     return {
       standardDayHours: round2(row?.standard_day_hours ?? standardDayHours),
-      unexcusedPenalty: Number(row?.unexcused_penalty ?? unexcusedPenalty)
+      unexcusedPenalty: Number(row?.unexcused_penalty ?? unexcusedPenalty),
+      nightShiftBonus: Number(row?.night_shift_bonus ?? nightShiftBonus)
     };
   }
 
@@ -294,7 +317,7 @@ function createAttendanceService(pool) {
     const date = requireIsoDate(dateInput);
     const [recordsRes, dayRes, settings] = await Promise.all([
       pool.query(`
-        SELECT worker_id, present, hours_worked, absence_reason, note, marked_at
+        SELECT worker_id, present, hours_worked, absence_reason, night_shift, note, marked_at
         FROM worker_attendance
         WHERE company_id = $1 AND attendance_date = $2::date
         ORDER BY worker_id
@@ -314,6 +337,7 @@ function createAttendanceService(pool) {
       date,
       standardDayHours: settings.standardDayHours,
       unexcusedPenalty: settings.unexcusedPenalty,
+      nightShiftBonus: settings.nightShiftBonus,
       confirmed: Boolean(confirmedRow) || recordsRes.rows.length > 0,
       confirmedAt,
       records: recordsRes.rows.map(recordView)
@@ -346,18 +370,19 @@ function createAttendanceService(pool) {
 
       const upsert = await client.query(`
         INSERT INTO worker_attendance (
-          company_id, attendance_date, worker_id, present, hours_worked, absence_reason, note, marked_by_device
+          company_id, attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note, marked_by_device
         )
-        VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8)
+        VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (company_id, attendance_date, worker_id)
         DO UPDATE SET
           present = EXCLUDED.present,
           hours_worked = EXCLUDED.hours_worked,
           absence_reason = EXCLUDED.absence_reason,
+          night_shift = EXCLUDED.night_shift,
           note = EXCLUDED.note,
           marked_at = NOW(),
           marked_by_device = EXCLUDED.marked_by_device
-        RETURNING worker_id, present, hours_worked, absence_reason, note, marked_at
+        RETURNING worker_id, present, hours_worked, absence_reason, night_shift, note, marked_at
       `, [
         deviceAuth.companyId,
         request.date,
@@ -365,15 +390,16 @@ function createAttendanceService(pool) {
         request.present,
         normalizedHours,
         absenceReason,
+        request.present ? request.nightShift : false,
         request.note,
         deviceAuth.deviceId
       ]);
 
       await client.query(`
         INSERT INTO worker_attendance_events (
-          company_id, event_id, attendance_date, worker_id, present, hours_worked, absence_reason, note, device_id
+          company_id, event_id, attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note, device_id
         )
-        VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9)
+        VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10)
       `, [
         deviceAuth.companyId,
         crypto.randomUUID(),
@@ -382,6 +408,7 @@ function createAttendanceService(pool) {
         request.present,
         normalizedHours,
         absenceReason,
+        request.present ? request.nightShift : false,
         request.note,
         deviceAuth.deviceId
       ]);
@@ -413,26 +440,27 @@ function createAttendanceService(pool) {
       for (const workerId of validIds) {
         const upsert = await client.query(`
           INSERT INTO worker_attendance (
-            company_id, attendance_date, worker_id, present, hours_worked, absence_reason, note, marked_by_device
+            company_id, attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note, marked_by_device
           )
-          VALUES ($1, $2::date, $3, $4, NULL, NULL, $5, $6)
+          VALUES ($1, $2::date, $3, $4, NULL, NULL, FALSE, $5, $6)
           ON CONFLICT (company_id, attendance_date, worker_id)
           DO UPDATE SET
             present = EXCLUDED.present,
             hours_worked = NULL,
             absence_reason = NULL,
+            night_shift = FALSE,
             note = EXCLUDED.note,
             marked_at = NOW(),
             marked_by_device = EXCLUDED.marked_by_device
-          RETURNING worker_id, present, hours_worked, absence_reason, note, marked_at
+          RETURNING worker_id, present, hours_worked, absence_reason, night_shift, note, marked_at
         `, [deviceAuth.companyId, request.date, workerId, request.present, request.note, deviceAuth.deviceId]);
         records.push(recordView(upsert.rows[0]));
 
         await client.query(`
           INSERT INTO worker_attendance_events (
-            company_id, event_id, attendance_date, worker_id, present, hours_worked, absence_reason, note, device_id
+            company_id, event_id, attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note, device_id
           )
-          VALUES ($1, $2, $3::date, $4, $5, NULL, NULL, $6, $7)
+          VALUES ($1, $2, $3::date, $4, $5, NULL, NULL, FALSE, $6, $7)
         `, [
           deviceAuth.companyId,
           crypto.randomUUID(),
@@ -533,7 +561,7 @@ function createAttendanceService(pool) {
     const { month, startDate, endDate } = requireDateRange(query);
     const [recordsRes, daysRes, settings] = await Promise.all([
       pool.query(`
-        SELECT attendance_date, worker_id, present, hours_worked, absence_reason, note
+        SELECT attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note
         FROM worker_attendance
         WHERE company_id = $1
           AND attendance_date >= $2::date
@@ -565,6 +593,7 @@ function createAttendanceService(pool) {
         ? null
         : round2(row.hours_worked);
       const reason = row.absence_reason || null;
+      const nightShift = present && Boolean(row.night_shift);
       markedDaysSet.add(dateStr);
 
       let entry = byWorker.get(workerId);
@@ -574,12 +603,14 @@ function createAttendanceService(pool) {
           absentCount: 0,
           excusedCount: 0,
           unexcusedCount: 0,
+          nightShiftCount: 0,
           presentMarkedCount: 0,
           partialCount: 0,
           partialHoursSum: 0,
           absentDates: [],
           excusedDates: [],
           unexcusedDates: [],
+          nightShiftDates: [],
           partialDays: []
         };
         byWorker.set(workerId, entry);
@@ -596,6 +627,10 @@ function createAttendanceService(pool) {
         }
       } else {
         entry.presentMarkedCount += 1;
+        if (nightShift) {
+          entry.nightShiftCount += 1;
+          entry.nightShiftDates.push(dateStr);
+        }
         if (hours !== null && hours !== settings.standardDayHours) {
           entry.partialCount += 1;
           entry.partialHoursSum += hours;
@@ -612,20 +647,24 @@ function createAttendanceService(pool) {
         const workedHours = round2(fullDays * settings.standardDayHours + entry.partialHoursSum);
         const workedDays = round2(workedHours / settings.standardDayHours);
         const penaltyAmount = entry.unexcusedCount * settings.unexcusedPenalty;
+        const nightShiftAmount = entry.nightShiftCount * settings.nightShiftBonus;
         return {
           workerId: entry.workerId,
           absentCount: entry.absentCount,
           excusedCount: entry.excusedCount,
           unexcusedCount: entry.unexcusedCount,
+          nightShiftCount: entry.nightShiftCount,
           presentMarkedCount: entry.presentMarkedCount,
           partialCount: entry.partialCount,
           fullDays,
           workedHours,
           workedDays,
           penaltyAmount,
+          nightShiftAmount,
           absentDates: entry.absentDates,
           excusedDates: entry.excusedDates,
           unexcusedDates: entry.unexcusedDates,
+          nightShiftDates: entry.nightShiftDates,
           partialDays: entry.partialDays
         };
       })
@@ -637,6 +676,7 @@ function createAttendanceService(pool) {
       endDate,
       standardDayHours: settings.standardDayHours,
       unexcusedPenalty: settings.unexcusedPenalty,
+      nightShiftBonus: settings.nightShiftBonus,
       markedDays,
       totalMarkedDays,
       workers
@@ -668,6 +708,7 @@ module.exports = {
   requirePeriodId,
   requireDailyRate,
   requirePenaltyAmount,
+  requireNightShiftBonus,
   requireStandardDayHours,
   parseHoursWorked,
   parseAbsenceReason,

@@ -7,6 +7,7 @@ export interface AttendanceRecord {
   present: boolean;
   hoursWorked: number | null;
   absenceReason: AbsenceReason;
+  nightShift: boolean;
   note: string | null;
   markedAt: string;
 }
@@ -14,12 +15,14 @@ export interface AttendanceRecord {
 export interface AttendanceSettings {
   standardDayHours: number;
   unexcusedPenalty: number;
+  nightShiftBonus: number;
 }
 
 export interface AttendanceDayResponse {
   date: string;
   standardDayHours: number;
   unexcusedPenalty: number;
+  nightShiftBonus: number;
   confirmed: boolean;
   confirmedAt: string | null;
   records: AttendanceRecord[];
@@ -47,15 +50,18 @@ export interface AttendanceWorkerSummary {
   absentCount: number;
   excusedCount: number;
   unexcusedCount: number;
+  nightShiftCount: number;
   presentMarkedCount: number;
   partialCount: number;
   fullDays: number;
   workedHours: number;
   workedDays: number;
   penaltyAmount: number;
+  nightShiftAmount: number;
   absentDates: string[];
   excusedDates: string[];
   unexcusedDates: string[];
+  nightShiftDates: string[];
   partialDays: AttendancePartialDay[];
 }
 
@@ -65,6 +71,7 @@ export interface AttendanceSummaryResponse {
   endDate: string;
   standardDayHours: number;
   unexcusedPenalty: number;
+  nightShiftBonus: number;
   markedDays: string[];
   totalMarkedDays: number;
   workers: AttendanceWorkerSummary[];
@@ -92,6 +99,7 @@ const MESSAGES: Record<string, string> = {
   INVALID_DATE_RANGE: 'Sana oralig‘i noto‘g‘ri.',
   INVALID_DAILY_RATE: 'Kunlik summa 0 yoki musbat butun son bo‘lishi kerak.',
   INVALID_PENALTY_AMOUNT: 'Jarima summasi 0 yoki musbat butun son bo‘lishi kerak.',
+  INVALID_NIGHT_SHIFT_BONUS: 'Kechki smena summasi 0 yoki musbat butun son bo‘lishi kerak.',
   INVALID_STANDARD_HOURS: 'Standart kun soati 0 dan katta va 24 dan oshmasligi kerak.',
   INVALID_HOURS_WORKED: 'Ishlagan soat 0 dan 24 gacha bo‘lishi kerak.',
   INVALID_ABSENCE_REASON: 'Sabab turi noto‘g‘ri.',
@@ -132,9 +140,11 @@ export async function getAttendanceSettings(companyId: string): Promise<Attendan
   );
   const numHours = Number(data?.standardDayHours);
   const numPenalty = Number(data?.unexcusedPenalty);
+  const numNight = Number(data?.nightShiftBonus);
   return {
     standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : 8,
-    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : 0
+    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : 0,
+    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : 0
   };
 }
 
@@ -150,9 +160,11 @@ export async function setAttendanceSettings(
   );
   const numHours = Number(data?.standardDayHours);
   const numPenalty = Number(data?.unexcusedPenalty);
+  const numNight = Number(data?.nightShiftBonus);
   return {
     standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : (patch.standardDayHours ?? 8),
-    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : (patch.unexcusedPenalty ?? 0)
+    unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : (patch.unexcusedPenalty ?? 0),
+    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : (patch.nightShiftBonus ?? 0)
   };
 }
 
@@ -164,17 +176,20 @@ export async function getAttendanceDay(companyId: string, date: string): Promise
   );
   const std = Number(data?.standardDayHours);
   const penalty = Number(data?.unexcusedPenalty);
+  const nightBonus = Number(data?.nightShiftBonus);
   return {
     date: data?.date || date,
     standardDayHours: Number.isFinite(std) && std > 0 && std <= 24 ? std : 8,
     unexcusedPenalty: Number.isSafeInteger(penalty) && penalty >= 0 ? penalty : 0,
+    nightShiftBonus: Number.isSafeInteger(nightBonus) && nightBonus >= 0 ? nightBonus : 0,
     confirmed: Boolean(data?.confirmed),
     confirmedAt: data?.confirmedAt ?? null,
     records: Array.isArray(data?.records)
       ? data.records.map((r) => ({
         ...r,
         hoursWorked: r.hoursWorked ?? null,
-        absenceReason: r.absenceReason || null
+        absenceReason: r.absenceReason || null,
+        nightShift: Boolean(r.nightShift)
       }))
       : []
   };
@@ -205,6 +220,7 @@ export async function markAttendance(
     present: boolean;
     hoursWorked?: number | null;
     absenceReason?: AbsenceReason;
+    nightShift?: boolean;
     note?: string | null;
   }
 ): Promise<{ record: AttendanceRecord; confirmed: boolean; confirmedAt: string | null }> {
@@ -218,6 +234,7 @@ export async function markAttendance(
       present: payload.present,
       hoursWorked: payload.hoursWorked ?? null,
       absenceReason: payload.present ? null : (payload.absenceReason ?? null),
+      nightShift: payload.present ? Boolean(payload.nightShift) : false,
       note: payload.note ?? null
     }
   );
@@ -225,7 +242,8 @@ export async function markAttendance(
     record: {
       ...data.record,
       hoursWorked: data.record?.hoursWorked ?? null,
-      absenceReason: data.record?.absenceReason || null
+      absenceReason: data.record?.absenceReason || null,
+      nightShift: Boolean(data.record?.nightShift)
     },
     confirmed: Boolean(data?.confirmed ?? true),
     confirmedAt: data?.confirmedAt ?? null
@@ -252,7 +270,8 @@ export async function markBulkAttendance(
       ? data.records.map((r) => ({
         ...r,
         hoursWorked: r.hoursWorked ?? null,
-        absenceReason: r.absenceReason || null
+        absenceReason: r.absenceReason || null,
+        nightShift: Boolean(r.nightShift)
       }))
       : [],
     confirmed: Boolean(data?.confirmed ?? true),
@@ -316,16 +335,20 @@ function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStar
   const standardDayHours = Number.isFinite(std) && std > 0 && std <= 24 ? std : 8;
   const penaltyRaw = Number(data?.unexcusedPenalty);
   const unexcusedPenalty = Number.isSafeInteger(penaltyRaw) && penaltyRaw >= 0 ? penaltyRaw : 0;
+  const nightRaw = Number(data?.nightShiftBonus);
+  const nightShiftBonus = Number.isSafeInteger(nightRaw) && nightRaw >= 0 ? nightRaw : 0;
   const totalMarkedDays = Number.isFinite(Number(data?.totalMarkedDays)) ? Number(data.totalMarkedDays) : markedDays.length;
   const workers: AttendanceWorkerSummary[] = Array.isArray(data?.workers)
     ? data.workers.map((w: any) => {
       const absentDates = Array.isArray(w.absentDates) ? w.absentDates : [];
       const excusedDates = Array.isArray(w.excusedDates) ? w.excusedDates : [];
       const unexcusedDates = Array.isArray(w.unexcusedDates) ? w.unexcusedDates : [];
+      const nightShiftDates = Array.isArray(w.nightShiftDates) ? w.nightShiftDates : [];
       const partialDays = Array.isArray(w.partialDays) ? w.partialDays : [];
       const absentCount = Number(w.absentCount ?? absentDates.length);
       const excusedCount = Number(w.excusedCount ?? excusedDates.length);
       const unexcusedCount = Number(w.unexcusedCount ?? unexcusedDates.length);
+      const nightShiftCount = Number(w.nightShiftCount ?? nightShiftDates.length);
       const partialCount = Number(w.partialCount ?? partialDays.length);
       const fullDays = Number.isFinite(Number(w.fullDays))
         ? Number(w.fullDays)
@@ -340,20 +363,26 @@ function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStar
       const penaltyAmount = Number.isFinite(Number(w.penaltyAmount))
         ? Number(w.penaltyAmount)
         : unexcusedCount * unexcusedPenalty;
+      const nightShiftAmount = Number.isFinite(Number(w.nightShiftAmount))
+        ? Number(w.nightShiftAmount)
+        : nightShiftCount * nightShiftBonus;
       return {
         workerId: Number(w.workerId),
         absentCount,
         excusedCount,
         unexcusedCount,
+        nightShiftCount,
         presentMarkedCount: Number(w.presentMarkedCount || 0),
         partialCount,
         fullDays,
         workedHours,
         workedDays,
         penaltyAmount,
+        nightShiftAmount,
         absentDates,
         excusedDates,
         unexcusedDates,
+        nightShiftDates,
         partialDays
       };
     })
@@ -365,6 +394,7 @@ function normalizeSummaryResponse(data: any, fallbackMonth: string, fallbackStar
     endDate: data?.endDate || fallbackEnd,
     standardDayHours,
     unexcusedPenalty,
+    nightShiftBonus,
     markedDays,
     totalMarkedDays,
     workers

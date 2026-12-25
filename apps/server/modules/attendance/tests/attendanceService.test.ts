@@ -7,6 +7,7 @@ const {
   requireDateRange,
   requireDailyRate,
   requirePenaltyAmount,
+  requireNightShiftBonus,
   requireStandardDayHours,
   parseHoursWorked,
   parseAbsenceReason,
@@ -45,8 +46,13 @@ describe('attendance validation helpers', () => {
     expect(requireDailyRate('100000')).toBe(100000);
     expect(requirePenaltyAmount('50000')).toBe(50000);
     expect(() => requirePenaltyAmount(-1)).toThrow('INVALID_PENALTY_AMOUNT');
+    expect(requireNightShiftBonus('40000')).toBe(40000);
+    expect(() => requireNightShiftBonus(-1)).toThrow('INVALID_NIGHT_SHIFT_BONUS');
     expect(requireStandardDayHours('10')).toBe(10);
-    expect(parseSettingsRequest({ unexcusedPenalty: 50000 })).toEqual({ unexcusedPenalty: 50000 });
+    expect(parseSettingsRequest({ unexcusedPenalty: 50000, nightShiftBonus: 40000 })).toEqual({
+      unexcusedPenalty: 50000,
+      nightShiftBonus: 40000
+    });
     expect(() => parseSettingsRequest({})).toThrow('INVALID_ATTENDANCE_SETTINGS');
     expect(parsePenaltySyncRequest({ periodId: 'p-1', workerId: 3, syncedAmount: 50000 })).toEqual({
       periodId: 'p-1',
@@ -66,6 +72,7 @@ describe('attendance validation helpers', () => {
       workerId: '5',
       present: false,
       absenceReason: 'UNEXCUSED',
+      nightShift: true,
       note: '  Kech qoldi  '
     })).toEqual({
       date: '2026-12-24',
@@ -73,21 +80,40 @@ describe('attendance validation helpers', () => {
       present: false,
       hoursWorked: null,
       absenceReason: 'UNEXCUSED',
+      nightShift: false,
       note: 'Kech qoldi'
     });
-    // Present clears absenceReason
+    // Present clears absenceReason and keeps nightShift
     expect(parseMarkRequest({
       date: '2026-12-24',
       workerId: 5,
       present: true,
       hoursWorked: 5.5,
-      absenceReason: 'UNEXCUSED'
+      absenceReason: 'UNEXCUSED',
+      nightShift: true
     })).toEqual({
       date: '2026-12-24',
       workerId: 5,
       present: true,
       hoursWorked: 5.5,
       absenceReason: null,
+      nightShift: true,
+      note: null
+    });
+    // 0 hours forces absent and clears nightShift
+    expect(parseMarkRequest({
+      date: '2026-12-24',
+      workerId: 5,
+      present: true,
+      hoursWorked: 0,
+      nightShift: true
+    })).toEqual({
+      date: '2026-12-24',
+      workerId: 5,
+      present: false,
+      hoursWorked: null,
+      absenceReason: null,
+      nightShift: false,
       note: null
     });
     expect(parseBulkMarkRequest({ date: '2026-12-24', workerIds: [3, 3, 1], present: true })).toEqual({
@@ -110,18 +136,19 @@ describe('attendance validation helpers', () => {
 });
 
 describe('createAttendanceService', () => {
-  it('returns excused/unexcused counts and calculates penaltyAmount in summary', async () => {
+  it('returns excused/unexcused counts, night shift bonus, and calculates penaltyAmount in summary', async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes('FROM worker_attendance_settings')) {
-        return { rows: [{ standard_day_hours: '8.00', unexcused_penalty: '50000' }] };
+        return { rows: [{ standard_day_hours: '8.00', unexcused_penalty: '50000', night_shift_bonus: '40000' }] };
       }
-      if (sql.includes('SELECT worker_id, present, hours_worked, absence_reason, note, marked_at')) {
+      if (sql.includes('SELECT worker_id, present, hours_worked, absence_reason, night_shift, note, marked_at')) {
         return {
           rows: [{
             worker_id: 2,
             present: false,
             hours_worked: null,
             absence_reason: 'UNEXCUSED',
+            night_shift: false,
             note: null,
             marked_at: new Date('2026-12-24T05:00:00Z')
           }]
@@ -130,13 +157,14 @@ describe('createAttendanceService', () => {
       if (sql.includes('SELECT confirmed_at')) {
         return { rows: [{ confirmed_at: new Date('2026-12-24T05:00:00Z') }] };
       }
-      if (sql.includes('SELECT attendance_date, worker_id, present, hours_worked, absence_reason, note')) {
+      if (sql.includes('SELECT attendance_date, worker_id, present, hours_worked, absence_reason, night_shift, note')) {
         return {
           rows: [
-            { attendance_date: '2026-12-10', worker_id: 2, present: false, hours_worked: null, absence_reason: 'EXCUSED', note: null },
-            { attendance_date: '2026-12-15', worker_id: 2, present: false, hours_worked: null, absence_reason: 'UNEXCUSED', note: null },
-            { attendance_date: '2026-12-16', worker_id: 2, present: false, hours_worked: null, absence_reason: 'UNEXCUSED', note: null },
-            { attendance_date: '2026-12-15', worker_id: 1, present: true, hours_worked: '4.00', absence_reason: null, note: null }
+            { attendance_date: '2026-12-10', worker_id: 2, present: false, hours_worked: null, absence_reason: 'EXCUSED', night_shift: false, note: null },
+            { attendance_date: '2026-12-15', worker_id: 2, present: false, hours_worked: null, absence_reason: 'UNEXCUSED', night_shift: false, note: null },
+            { attendance_date: '2026-12-16', worker_id: 2, present: false, hours_worked: null, absence_reason: 'UNEXCUSED', night_shift: false, note: null },
+            { attendance_date: '2026-12-15', worker_id: 1, present: true, hours_worked: '4.00', absence_reason: null, night_shift: true, note: null },
+            { attendance_date: '2026-12-16', worker_id: 1, present: true, hours_worked: null, absence_reason: null, night_shift: true, note: null }
           ]
         };
       }
@@ -155,25 +183,31 @@ describe('createAttendanceService', () => {
 
     const day = await service.getDay('comp-1', '2026-12-24');
     expect(day.unexcusedPenalty).toBe(50000);
+    expect(day.nightShiftBonus).toBe(40000);
     expect(day.records[0].absenceReason).toBe('UNEXCUSED');
+    expect(day.records[0].nightShift).toBe(false);
 
     const summary = await service.getMonthSummary('comp-1', '2026-12');
     expect(summary.unexcusedPenalty).toBe(50000);
+    expect(summary.nightShiftBonus).toBe(40000);
     expect(summary.workers).toEqual([
       {
         workerId: 1,
         absentCount: 0,
         excusedCount: 0,
         unexcusedCount: 0,
-        presentMarkedCount: 1,
+        nightShiftCount: 2,
+        presentMarkedCount: 2,
         partialCount: 1,
         fullDays: 2,
         workedHours: 20,
         workedDays: 2.5,
         penaltyAmount: 0,
+        nightShiftAmount: 80000,
         absentDates: [],
         excusedDates: [],
         unexcusedDates: [],
+        nightShiftDates: ['2026-12-15', '2026-12-16'],
         partialDays: [{ date: '2026-12-15', hoursWorked: 4 }]
       },
       {
@@ -181,15 +215,18 @@ describe('createAttendanceService', () => {
         absentCount: 3,
         excusedCount: 1,
         unexcusedCount: 2,
+        nightShiftCount: 0,
         presentMarkedCount: 0,
         partialCount: 0,
         fullDays: 0,
         workedHours: 0,
         workedDays: 0,
         penaltyAmount: 100000,
+        nightShiftAmount: 0,
         absentDates: ['2026-12-10', '2026-12-15', '2026-12-16'],
         excusedDates: ['2026-12-10'],
         unexcusedDates: ['2026-12-15', '2026-12-16'],
+        nightShiftDates: [],
         partialDays: []
       }
     ]);

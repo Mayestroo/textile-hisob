@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   ListChecks,
+  Moon,
   Search,
   Send,
   Users,
@@ -64,6 +65,8 @@ interface CellPopoverState {
   isoDate: string;
   isAbsent: boolean;
   absenceReason: AbsenceReason;
+  currentHours: number | null;
+  nightShift: boolean;
   pendingCommitAbsent?: boolean;
   x: number;
   y: number;
@@ -87,11 +90,13 @@ interface MonthWorkerStats {
   absentSet: Set<string>;
   excusedSet: Set<string>;
   unexcusedSet: Set<string>;
+  nightShiftSet: Set<string>;
   partialMap: Map<string, number>;
   workedHours: number;
   workedDays: number;
   partialCount: number;
   penaltyAmount: number;
+  nightShiftAmount: number;
 }
 
 interface CalendarWorkerRowProps {
@@ -102,6 +107,9 @@ interface CalendarWorkerRowProps {
   monthTotalDays: number;
   monthStdHours: number;
   unexcusedPenalty: number;
+  nightShiftBonus: number;
+  periodNightCount: number;
+  periodNightAmount: number;
   today: string;
   dailyRate: number;
   rateDraft: string;
@@ -114,8 +122,8 @@ interface CalendarWorkerRowProps {
   syncOkladBusy: boolean;
   hasMonthError: boolean;
   pendingCellKeys: Set<string>;
-  onToggleCell: (workerId: number, isoDate: string, nextPresent: boolean, nextHours: number | null, nextReason: AbsenceReason, syncPenaltyNow: boolean) => void;
-  onOpenPopover: (e: React.MouseEvent, worker: WorkerLike, isoDate: string, currentHours: number | null, isAbsent: boolean, absenceReason: AbsenceReason, pendingCommitAbsent?: boolean) => void;
+  onToggleCell: (workerId: number, isoDate: string, nextPresent: boolean, nextHours: number | null, nextReason: AbsenceReason, syncPenaltyNow: boolean, nextNightShift?: boolean) => void;
+  onOpenPopover: (e: React.MouseEvent, worker: WorkerLike, isoDate: string, currentHours: number | null, isAbsent: boolean, absenceReason: AbsenceReason, pendingCommitAbsent?: boolean, nightShift?: boolean) => void;
   onRateDraftChange: (workerId: number, value: string) => void;
   onSaveRate: (workerId: number) => void;
 }
@@ -128,6 +136,9 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
   monthTotalDays,
   monthStdHours,
   unexcusedPenalty,
+  nightShiftBonus,
+  periodNightCount,
+  periodNightAmount,
   today,
   dailyRate,
   rateDraft,
@@ -173,6 +184,7 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
         const isAbsent = stats?.absentSet.has(day.isoDate) ?? false;
         const isExcused = isAbsent && (stats?.excusedSet.has(day.isoDate) ?? false);
         const isUnexcused = isAbsent && (stats?.unexcusedSet.has(day.isoDate) ?? false);
+        const isNight = !isAbsent && (stats?.nightShiftSet.has(day.isoDate) ?? false);
         const absenceReason: AbsenceReason = isExcused ? 'EXCUSED' : isUnexcused ? 'UNEXCUSED' : null;
         const partialHours = stats?.partialMap.get(day.isoDate) ?? null;
         const isPartial = !isAbsent && partialHours !== null;
@@ -184,16 +196,16 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
         return (
           <td
             key={day.isoDate}
-            className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isExcused ? 'excused' : isAbsent ? 'absent' : isPartial ? 'partial' : ''} ${isSaving ? 'saving' : ''}`}
-            onContextMenu={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
-            onDoubleClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason)}
+            className={`att-cal-cell ${day.isSunday ? 'weekend' : ''} ${isToday ? 'today' : ''} ${isExcused ? 'excused' : isAbsent ? 'absent' : isPartial ? 'partial' : isNight ? 'night' : ''} ${isSaving ? 'saving' : ''}`}
+            onContextMenu={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason, false, isNight)}
+            onDoubleClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason, false, isNight)}
             onClick={(e) => {
               if (disabled) return;
-              if (isPartial || isAbsent) {
-                onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason);
+              if (isPartial || isAbsent || isNight) {
+                onOpenPopover(e, worker, day.isoDate, partialHours, isAbsent, absenceReason, false, isNight);
               } else {
                 // Open Sababli / Sababsiz popover first to avoid double-POST race conditions
-                onOpenPopover(e, worker, day.isoDate, null, true, null, true);
+                onOpenPopover(e, worker, day.isoDate, null, true, null, true, false);
               }
             }}
           >
@@ -202,10 +214,10 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
                 type="button"
                 className="att-cal-partial-btn"
                 disabled={disabled}
-                aria-label={`${worker.name} ${day.isoDate} (${partialHours} soat)`}
-                onClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, false, null)}
+                aria-label={`${worker.name} ${day.isoDate} (${partialHours} soat${isNight ? ', Kechki smena' : ''})`}
+                onClick={(e) => onOpenPopover(e, worker, day.isoDate, partialHours, false, null, false, isNight)}
               >
-                {formatHoursShort(partialHours)}
+                {formatHoursShort(partialHours)}{isNight ? '☾' : ''}
               </button>
             ) : isExcused ? (
               <button
@@ -213,9 +225,20 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
                 className="att-cal-excused-btn"
                 disabled={disabled}
                 aria-label={`${worker.name} ${day.isoDate} (Sababli)`}
-                onClick={(e) => onOpenPopover(e, worker, day.isoDate, null, true, 'EXCUSED')}
+                onClick={(e) => onOpenPopover(e, worker, day.isoDate, null, true, 'EXCUSED', false, false)}
               >
                 S
+              </button>
+            ) : isNight ? (
+              <button
+                type="button"
+                className="att-cal-night-btn"
+                disabled={disabled}
+                aria-label={`${worker.name} ${day.isoDate} (Kechki smena)`}
+                title={nightShiftBonus > 0 ? `Kechki smena (+${formatMoney(nightShiftBonus)})` : 'Kechki smena'}
+                onClick={(e) => onOpenPopover(e, worker, day.isoDate, null, false, null, false, true)}
+              >
+                ☾
               </button>
             ) : (
               <input
@@ -236,10 +259,11 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
                       null,
                       true,
                       null,
-                      true
+                      true,
+                      false
                     );
                   } else {
-                    onToggleCell(worker.id, day.isoDate, true, null, null, true);
+                    onToggleCell(worker.id, day.isoDate, true, null, null, true, false);
                   }
                 }}
               />
@@ -282,9 +306,14 @@ const CalendarWorkerRow = React.memo<CalendarWorkerRowProps>(({
         )}
       </td>
       <td className="att-cal-sum-col">
-        {dailyRate > 0 ? (
+        {dailyRate > 0 || periodNightAmount > 0 ? (
           <div className="att-oklad-cell">
             <span className="att-oklad-val">{formatMoney(calculatedOklad)}</span>
+            {periodNightCount > 0 && (
+              <span className="att-night-sub">
+                ☾ {periodNightCount}{periodNightAmount > 0 ? ` (+${formatMoney(periodNightAmount)})` : ''}
+              </span>
+            )}
             {isValuationReady && (
               <span className={`att-oklad-sync ${isSynced ? 'synced' : 'pending'}`}>
                 {isSynced ? '✓ Umumiy’da' : `Umumiy: ${formatMoney(currentOklad)}`}
@@ -316,11 +345,13 @@ export const AttendanceView: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthIso());
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
-  // Settings: standard workday hours (default 8) & unexcused penalty (default 0)
+  // Settings: standard workday hours (default 8), unexcused penalty (default 0), night shift bonus (default 0)
   const [standardDayHours, setStandardDayHours] = useState<number>(8);
   const [stdHoursDraft, setStdHoursDraft] = useState<string>('8');
   const [unexcusedPenalty, setUnexcusedPenalty] = useState<number>(0);
   const [penaltyDraft, setPenaltyDraft] = useState<string>('');
+  const [nightShiftBonus, setNightShiftBonus] = useState<number>(0);
+  const [nightBonusDraft, setNightBonusDraft] = useState<string>('');
   const [settingsSaving, setSettingsSaving] = useState(false);
 
   // Already-synced Jarima amount per worker in currentPeriod (prevents double-charging & preserves manual fines)
@@ -409,6 +440,8 @@ export const AttendanceView: React.FC = () => {
       setStdHoursDraft(String(res.standardDayHours));
       setUnexcusedPenalty(res.unexcusedPenalty);
       setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
+      setNightShiftBonus(res.nightShiftBonus);
+      setNightBonusDraft(res.nightShiftBonus > 0 ? String(res.nightShiftBonus) : '');
     } catch {
       // Keep defaults quietly.
     }
@@ -470,6 +503,8 @@ export const AttendanceView: React.FC = () => {
       setStdHoursDraft(String(res.standardDayHours));
       setUnexcusedPenalty(res.unexcusedPenalty);
       setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
+      setNightShiftBonus(res.nightShiftBonus);
+      setNightBonusDraft(res.nightShiftBonus > 0 ? String(res.nightShiftBonus) : '');
     } catch (err) {
       if (reqId !== monthReqIdRef.current) return;
       setMonthError(err instanceof AttendanceError ? err.message : 'Kalendar ma’lumotlari yuklanmadi.');
@@ -505,6 +540,8 @@ export const AttendanceView: React.FC = () => {
       setStdHoursDraft(String(res.standardDayHours));
       setUnexcusedPenalty(res.unexcusedPenalty);
       setPenaltyDraft(res.unexcusedPenalty > 0 ? String(res.unexcusedPenalty) : '');
+      setNightShiftBonus(res.nightShiftBonus);
+      setNightBonusDraft(res.nightShiftBonus > 0 ? String(res.nightShiftBonus) : '');
     } catch (err) {
       if (reqId !== dayReqIdRef.current) return;
       setDayError(err instanceof AttendanceError ? err.message : 'Davomat ma’lumotlari yuklanmadi.');
@@ -544,19 +581,11 @@ export const AttendanceView: React.FC = () => {
   );
 
   const monthWorkerMap = useMemo(() => {
-    const map = new Map<number, {
-      absentSet: Set<string>;
-      excusedSet: Set<string>;
-      unexcusedSet: Set<string>;
-      partialMap: Map<string, number>;
-      workedHours: number;
-      workedDays: number;
-      partialCount: number;
-      penaltyAmount: number;
-    }>();
+    const map = new Map<number, MonthWorkerStats>();
     const totalDays = monthSummary?.totalMarkedDays ?? monthSummary?.markedDays.length ?? 0;
     const std = monthSummary?.standardDayHours || standardDayHours;
     const penalty = monthSummary?.unexcusedPenalty ?? unexcusedPenalty;
+    const nightBonus = monthSummary?.nightShiftBonus ?? nightShiftBonus;
 
     for (const row of monthSummary?.workers || []) {
       const partialMap = new Map<string, number>();
@@ -564,6 +593,7 @@ export const AttendanceView: React.FC = () => {
       const absentSet = new Set(row.absentDates || []);
       const excusedSet = new Set(row.excusedDates || []);
       const unexcusedSet = new Set(row.unexcusedDates || []);
+      const nightShiftSet = new Set(row.nightShiftDates || []);
       const partialSum = (row.partialDays || []).reduce((s, p) => s + Number(p.hoursWorked || 0), 0);
       const fullDays = Math.max(0, totalDays - absentSet.size - partialMap.size);
       const workedHours = Number.isFinite(row.workedHours)
@@ -577,15 +607,17 @@ export const AttendanceView: React.FC = () => {
         absentSet,
         excusedSet,
         unexcusedSet,
+        nightShiftSet,
         partialMap,
         workedHours,
         workedDays,
         partialCount: partialMap.size,
-        penaltyAmount: unexcusedSet.size * penalty
+        penaltyAmount: unexcusedSet.size * penalty,
+        nightShiftAmount: nightShiftSet.size * nightBonus
       });
     }
     return map;
-  }, [monthSummary, standardDayHours, unexcusedPenalty]);
+  }, [monthSummary, standardDayHours, unexcusedPenalty, nightShiftBonus]);
 
   const monthWorkers = useMemo(() => {
     const activeIdsInMonth = new Set((monthSummary?.workers || []).map((r) => r.workerId));
@@ -647,19 +679,24 @@ export const AttendanceView: React.FC = () => {
       workedDays: number;
       partialCount: number;
       unexcusedCount: number;
+      nightShiftCount: number;
       penaltyAmount: number;
+      nightShiftAmount: number;
     }>();
     for (const row of periodSummary?.workers || []) {
+      const nightCount = row.nightShiftCount || 0;
       map.set(row.workerId, {
         workedHours: row.workedHours,
         workedDays: row.workedDays,
         partialCount: row.partialCount,
         unexcusedCount: row.unexcusedCount,
-        penaltyAmount: row.unexcusedCount * unexcusedPenalty
+        nightShiftCount: nightCount,
+        penaltyAmount: row.unexcusedCount * unexcusedPenalty,
+        nightShiftAmount: nightCount * nightShiftBonus
       });
     }
     return map;
-  }, [periodSummary, unexcusedPenalty]);
+  }, [periodSummary, unexcusedPenalty, nightShiftBonus]);
 
   const getPeriodStats = useCallback((workerId: number) => {
     const entry = periodWorkerStatsMap.get(workerId);
@@ -669,7 +706,9 @@ export const AttendanceView: React.FC = () => {
       workedDays: periodTotalDays,
       partialCount: 0,
       unexcusedCount: 0,
-      penaltyAmount: 0
+      nightShiftCount: 0,
+      penaltyAmount: 0,
+      nightShiftAmount: 0
     };
   }, [periodWorkerStatsMap, periodTotalDays, periodStdHours]);
 
@@ -689,10 +728,11 @@ export const AttendanceView: React.FC = () => {
     let sum = 0;
     for (const w of monthWorkers) {
       const rate = getDailyRate(w.id);
-      if (rate <= 0) continue;
       const stats = monthWorkerMap.get(w.id);
+      const nightAmount = stats?.nightShiftAmount || 0;
+      if (rate <= 0 && nightAmount <= 0) continue;
       const workedHours = stats ? stats.workedHours : round2(monthTotalDays * monthStdHours);
-      sum += computeOklad(workedHours, monthStdHours, rate);
+      sum += (rate > 0 ? computeOklad(workedHours, monthStdHours, rate) : 0) + nightAmount;
     }
     return sum;
   }, [monthWorkers, getDailyRate, monthWorkerMap, monthTotalDays, monthStdHours]);
@@ -716,14 +756,17 @@ export const AttendanceView: React.FC = () => {
       workedHours: number;
       workedDays: number;
       partialCount: number;
+      nightShiftCount: number;
+      nightShiftAmount: number;
       calculatedOklad: number;
       currentOklad: number;
     }> = [];
     for (const w of allUniqueWorkers) {
       const dailyRate = getDailyRate(w.id);
-      if (dailyRate <= 0) continue;
       const stats = getPeriodStats(w.id);
-      const calculatedOklad = computeOklad(stats.workedHours, periodStdHours, dailyRate);
+      if (dailyRate <= 0 && stats.nightShiftAmount <= 0) continue;
+      const calculatedOklad = (dailyRate > 0 ? computeOklad(stats.workedHours, periodStdHours, dailyRate) : 0)
+        + stats.nightShiftAmount;
       const currentOklad = currentOkladByWorker.get(w.id) ?? 0;
       if (calculatedOklad !== currentOklad) {
         changes.push({
@@ -733,6 +776,8 @@ export const AttendanceView: React.FC = () => {
           workedHours: stats.workedHours,
           workedDays: stats.workedDays,
           partialCount: stats.partialCount,
+          nightShiftCount: stats.nightShiftCount,
+          nightShiftAmount: stats.nightShiftAmount,
           calculatedOklad,
           currentOklad
         });
@@ -865,13 +910,39 @@ export const AttendanceView: React.FC = () => {
     }
   }, [companyId, canEdit, settingsSaving, penaltyDraft, unexcusedPenalty, loadMonth, selectedMonth, loadPeriodSummary]);
 
+  const handleSaveNightBonusSetting = useCallback(async () => {
+    if (!companyId || !canEdit || settingsSaving) return;
+    const parsed = parseDailyRateInput(nightBonusDraft);
+    if (parsed === null) {
+      setActionError('Kechki smena summasi 0 yoki musbat butun son bo‘lishi kerak.');
+      setNightBonusDraft(nightShiftBonus > 0 ? String(nightShiftBonus) : '');
+      return;
+    }
+    if (parsed === nightShiftBonus) return;
+
+    setActionError('');
+    setSettingsSaving(true);
+    try {
+      const saved = await setAttendanceSettings(companyId, { nightShiftBonus: parsed });
+      setNightShiftBonus(saved.nightShiftBonus);
+      setNightBonusDraft(saved.nightShiftBonus > 0 ? String(saved.nightShiftBonus) : '');
+      await Promise.all([loadMonth(selectedMonth), loadPeriodSummary()]);
+    } catch (err) {
+      setActionError(err instanceof AttendanceError ? err.message : 'Kechki smena summasini saqlab bo‘lmadi.');
+      setNightBonusDraft(nightShiftBonus > 0 ? String(nightShiftBonus) : '');
+    } finally {
+      setSettingsSaving(false);
+    }
+  }, [companyId, canEdit, settingsSaving, nightBonusDraft, nightShiftBonus, loadMonth, selectedMonth, loadPeriodSummary]);
+
   const applyCalendarCell = useCallback(async (
     workerId: number,
     isoDate: string,
     nextPresent: boolean,
     nextHours: number | null,
     nextReason: AbsenceReason = null,
-    syncPenaltyNow = true
+    syncPenaltyNow = true,
+    nextNightShift = false
   ) => {
     if (!companyId || !canEdit || monthError) return;
     const cellKey = `${workerId}:${isoDate}`;
@@ -886,6 +957,7 @@ export const AttendanceView: React.FC = () => {
     } else if (resolvedPresent && resolvedHours !== null && resolvedHours === monthStdHours) {
       resolvedHours = null;
     }
+    const resolvedNightShift = resolvedPresent ? Boolean(nextNightShift) : false;
 
     const prevSummary = monthSummary;
     setActionError('');
@@ -896,6 +968,7 @@ export const AttendanceView: React.FC = () => {
       if (!prev) return prev;
       const std = prev.standardDayHours || monthStdHours;
       const penalty = prev.unexcusedPenalty ?? unexcusedPenalty;
+      const nightBonus = prev.nightShiftBonus ?? nightShiftBonus;
       const markedSet = new Set(prev.markedDays);
       markedSet.add(isoDate);
       const markedDays = [...markedSet].sort();
@@ -906,6 +979,7 @@ export const AttendanceView: React.FC = () => {
         absentDates: [...r.absentDates],
         excusedDates: [...(r.excusedDates || [])],
         unexcusedDates: [...(r.unexcusedDates || [])],
+        nightShiftDates: [...(r.nightShiftDates || [])],
         partialDays: [...(r.partialDays || [])]
       }));
       let entry = workersCopy.find((r) => r.workerId === workerId);
@@ -915,15 +989,18 @@ export const AttendanceView: React.FC = () => {
           absentCount: 0,
           excusedCount: 0,
           unexcusedCount: 0,
+          nightShiftCount: 0,
           presentMarkedCount: 0,
           partialCount: 0,
           fullDays: totalMarkedDays,
           workedHours: round2(totalMarkedDays * std),
           workedDays: totalMarkedDays,
           penaltyAmount: 0,
+          nightShiftAmount: 0,
           absentDates: [],
           excusedDates: [],
           unexcusedDates: [],
+          nightShiftDates: [],
           partialDays: []
         };
         workersCopy.push(entry);
@@ -932,6 +1009,7 @@ export const AttendanceView: React.FC = () => {
       const absentSet = new Set(entry.absentDates);
       const excusedSet = new Set(entry.excusedDates);
       const unexcusedSet = new Set(entry.unexcusedDates);
+      const nightSet = new Set(entry.nightShiftDates);
       const partialMap = new Map(entry.partialDays.map((p) => [p.date, p.hoursWorked]));
 
       excusedSet.delete(isoDate);
@@ -940,10 +1018,13 @@ export const AttendanceView: React.FC = () => {
       if (!resolvedPresent) {
         absentSet.add(isoDate);
         partialMap.delete(isoDate);
+        nightSet.delete(isoDate);
         if (resolvedReason === 'EXCUSED') excusedSet.add(isoDate);
         if (resolvedReason === 'UNEXCUSED') unexcusedSet.add(isoDate);
       } else {
         absentSet.delete(isoDate);
+        if (resolvedNightShift) nightSet.add(isoDate);
+        else nightSet.delete(isoDate);
         if (resolvedHours !== null && resolvedHours !== std) {
           partialMap.set(isoDate, resolvedHours);
         } else {
@@ -957,7 +1038,10 @@ export const AttendanceView: React.FC = () => {
       entry.excusedCount = entry.excusedDates.length;
       entry.unexcusedDates = [...unexcusedSet].sort();
       entry.unexcusedCount = entry.unexcusedDates.length;
+      entry.nightShiftDates = [...nightSet].sort();
+      entry.nightShiftCount = entry.nightShiftDates.length;
       entry.penaltyAmount = entry.unexcusedCount * penalty;
+      entry.nightShiftAmount = entry.nightShiftCount * nightBonus;
       entry.partialDays = [...partialMap.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([date, hoursWorked]) => ({ date, hoursWorked }));
@@ -981,6 +1065,7 @@ export const AttendanceView: React.FC = () => {
         present: resolvedPresent,
         hoursWorked: resolvedHours,
         absenceReason: resolvedReason,
+        nightShift: resolvedNightShift,
         note: null
       });
       const freshPeriod = await loadPeriodSummary();
@@ -997,6 +1082,13 @@ export const AttendanceView: React.FC = () => {
           'warning',
           'Jarima summasi belgilanmagan',
           'Tepadagi «Jarima» katagiga sababsiz kun uchun summani kiriting.'
+        );
+      }
+      if (resolvedNightShift && nightShiftBonus === 0) {
+        addNotification(
+          'warning',
+          'Kechki smena summasi belgilanmagan',
+          'Tepadagi «Kechki» katagiga qo‘shimcha summani kiriting.'
         );
       }
     } catch (err) {
@@ -1016,6 +1108,7 @@ export const AttendanceView: React.FC = () => {
     pendingCellKeys,
     monthStdHours,
     unexcusedPenalty,
+    nightShiftBonus,
     monthSummary,
     loadPeriodSummary,
     canSyncPayroll,
@@ -1031,14 +1124,15 @@ export const AttendanceView: React.FC = () => {
     currentHours: number | null,
     isAbsent: boolean,
     absenceReason: AbsenceReason,
-    pendingCommitAbsent = false
+    pendingCommitAbsent = false,
+    nightShift = false
   ) => {
     if (!canEdit || monthError || syncOkladBusy) return;
     e.preventDefault();
     e.stopPropagation();
 
     const popW = 264;
-    const popH = 290;
+    const popH = 310;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     let x = rect.left + rect.width / 2 - popW / 2;
     let y = rect.bottom + 6;
@@ -1058,6 +1152,8 @@ export const AttendanceView: React.FC = () => {
       isoDate,
       isAbsent,
       absenceReason,
+      currentHours,
+      nightShift: isAbsent ? false : nightShift,
       pendingCommitAbsent,
       x,
       y,
@@ -1068,7 +1164,7 @@ export const AttendanceView: React.FC = () => {
   const dismissCellPopover = useCallback(() => {
     setCellPopover((current) => {
       if (current?.pendingCommitAbsent) {
-        void applyCalendarCell(current.workerId, current.isoDate, false, null, current.absenceReason, true);
+        void applyCalendarCell(current.workerId, current.isoDate, false, null, current.absenceReason, true, false);
       }
       return null;
     });
@@ -1093,14 +1189,14 @@ export const AttendanceView: React.FC = () => {
     }
     const target = cellPopover;
     if (parsed === 0) {
-      setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, pendingCommitAbsent: true } : null));
+      setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, nightShift: false, pendingCommitAbsent: true } : null));
       return;
     }
     setCellPopover(null);
     if (parsed === null || parsed === standardDayHours) {
-      void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true);
+      void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true, target.nightShift);
     } else {
-      void applyCalendarCell(target.workerId, target.isoDate, true, parsed, null, true);
+      void applyCalendarCell(target.workerId, target.isoDate, true, parsed, null, true, target.nightShift);
     }
   }, [cellPopover, standardDayHours, applyCalendarCell]);
 
@@ -1142,6 +1238,7 @@ export const AttendanceView: React.FC = () => {
         present: nextPresent,
         hoursWorked: null,
         absenceReason: resolvedReason,
+        nightShift: false,
         note: optimisticNote,
         markedAt: new Date().toISOString()
       });
@@ -1167,6 +1264,7 @@ export const AttendanceView: React.FC = () => {
         present: nextPresent,
         hoursWorked: null,
         absenceReason: resolvedReason,
+        nightShift: false,
         note: optimisticNote
       });
       setDayConfirmed(res.confirmed);
@@ -1233,6 +1331,73 @@ export const AttendanceView: React.FC = () => {
     addNotification
   ]);
 
+  const handleDayNightShiftToggle = useCallback(async (workerId: number, nextNightShift: boolean) => {
+    if (!companyId || !canEdit || dayError || pendingIds.has(workerId)) return;
+    const prevRecord = recordsByWorker.get(workerId);
+    const prevConfirmed = dayConfirmed;
+    const hoursWorked = prevRecord?.present ? (prevRecord.hoursWorked ?? null) : null;
+    const note = noteDrafts[workerId]?.trim() || prevRecord?.note || null;
+
+    setActionError('');
+    setPendingIds((prev) => new Set(prev).add(workerId));
+    setDayConfirmed(true);
+    setRecordsByWorker((prev) => {
+      const next = new Map(prev);
+      next.set(workerId, {
+        workerId,
+        present: true,
+        hoursWorked,
+        absenceReason: null,
+        nightShift: nextNightShift,
+        note,
+        markedAt: new Date().toISOString()
+      });
+      return next;
+    });
+
+    try {
+      const res = await markAttendance(companyId, {
+        date: selectedDate,
+        workerId,
+        present: true,
+        hoursWorked,
+        absenceReason: null,
+        nightShift: nextNightShift,
+        note
+      });
+      setDayConfirmed(res.confirmed);
+      setRecordsByWorker((prev) => {
+        const next = new Map(prev);
+        next.set(workerId, res.record);
+        return next;
+      });
+      void loadPeriodSummary();
+      void loadMonth(selectedMonth);
+      if (nextNightShift && nightShiftBonus === 0) {
+        addNotification(
+          'warning',
+          'Kechki smena summasi belgilanmagan',
+          'Tepadagi «Kechki» katagiga qo‘shimcha summani kiriting.'
+        );
+      }
+    } catch (err) {
+      setDayConfirmed(prevConfirmed);
+      setRecordsByWorker((prev) => {
+        const next = new Map(prev);
+        if (prevRecord) next.set(workerId, prevRecord);
+        else next.delete(workerId);
+        return next;
+      });
+      setActionError(err instanceof AttendanceError ? err.message : 'Kechki smenani saqlab bo‘lmadi.');
+    } finally {
+      setPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(workerId);
+        return next;
+      });
+    }
+  }, [companyId, canEdit, dayError, pendingIds, recordsByWorker, dayConfirmed, noteDrafts, selectedDate, loadPeriodSummary, loadMonth, selectedMonth, nightShiftBonus, addNotification]);
+
   const handleSaveDayHours = useCallback(async (workerId: number) => {
     if (!companyId || !canEdit || dayError || pendingIds.has(workerId)) return;
     const raw = hoursDrafts[workerId] ?? '';
@@ -1265,6 +1430,7 @@ export const AttendanceView: React.FC = () => {
         present: nextPresent,
         hoursWorked: finalHours,
         absenceReason: nextPresent ? null : (rec?.absenceReason ?? null),
+        nightShift: nextPresent ? Boolean(rec?.nightShift) : false,
         note
       });
       setDayConfirmed(res.confirmed);
@@ -1301,6 +1467,7 @@ export const AttendanceView: React.FC = () => {
     const present = rec ? rec.present : true;
     const hoursWorked = present ? (rec?.hoursWorked ?? null) : null;
     const absenceReason = present ? null : (rec?.absenceReason ?? null);
+    const nightShift = present ? Boolean(rec?.nightShift) : false;
     const trimmed = (noteDrafts[workerId] || '').trim() || null;
     const existing = rec?.note || null;
     if (trimmed === existing) return;
@@ -1314,6 +1481,7 @@ export const AttendanceView: React.FC = () => {
         present,
         hoursWorked,
         absenceReason,
+        nightShift,
         note: trimmed
       });
       setDayConfirmed(res.confirmed);
@@ -1443,9 +1611,15 @@ export const AttendanceView: React.FC = () => {
     const preview = okladChanges
       .slice(0, 6)
       .map((item) => {
-        const calcLabel = item.partialCount > 0
-          ? `${formatHoursShort(item.workedHours)} / ${formatHoursShort(periodStdHours)} × ${formatMoney(item.dailyRate)}`
-          : `${formatDaysShort(item.workedDays)} kun × ${formatMoney(item.dailyRate)}`;
+        const baseLabel = item.dailyRate > 0
+          ? (item.partialCount > 0
+            ? `${formatHoursShort(item.workedHours)} / ${formatHoursShort(periodStdHours)} × ${formatMoney(item.dailyRate)}`
+            : `${formatDaysShort(item.workedDays)} kun × ${formatMoney(item.dailyRate)}`)
+          : '';
+        const nightLabel = item.nightShiftCount > 0 && item.nightShiftAmount > 0
+          ? `${item.nightShiftCount} kechki (+${formatMoney(item.nightShiftAmount)})`
+          : '';
+        const calcLabel = [baseLabel, nightLabel].filter(Boolean).join(' + ');
         return `• #${item.workerId} ${item.name}: ${formatMoney(item.currentOklad)} → ${formatMoney(item.calculatedOklad)} so‘m (${calcLabel})`;
       })
       .join('\n');
@@ -1539,9 +1713,10 @@ export const AttendanceView: React.FC = () => {
     nextPresent: boolean,
     nextHours: number | null,
     nextReason: AbsenceReason,
-    syncPenaltyNow: boolean
+    syncPenaltyNow: boolean,
+    nextNightShift = false
   ) => {
-    void applyCalendarCell(workerId, isoDate, nextPresent, nextHours, nextReason, syncPenaltyNow);
+    void applyCalendarCell(workerId, isoDate, nextPresent, nextHours, nextReason, syncPenaltyNow, nextNightShift);
   }, [applyCalendarCell]);
 
   const handleSaveRateStable = useCallback((workerId: number) => {
@@ -1764,6 +1939,26 @@ export const AttendanceView: React.FC = () => {
                     <span>so‘m</span>
                   </label>
 
+                  <label className="att-std-hours" title="Har bir kechki smena uchun qo‘shimcha summa (Okladga qo‘shiladi)">
+                    <Moon size={14} style={{ color: '#4f46e5' }} aria-hidden="true" />
+                    <span>Kechki:</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="att-penalty-input"
+                      aria-label="Kechki smena summasi"
+                      placeholder="0"
+                      disabled={!canEdit || settingsSaving || Boolean(monthError)}
+                      value={nightBonusDraft}
+                      onChange={(e) => setNightBonusDraft(e.target.value)}
+                      onBlur={() => void handleSaveNightBonusSetting()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                      }}
+                    />
+                    <span>so‘m</span>
+                  </label>
+
                   <div className="att-search-wrap">
                     <Search size={15} className="att-search-icon" aria-hidden="true" />
                     <input
@@ -1833,6 +2028,9 @@ export const AttendanceView: React.FC = () => {
                     <span className="att-cal-swatch partial">5s</span> To‘liq emas
                   </span>
                   <span className="att-cal-legend-item">
+                    <span className="att-cal-swatch night">☾</span> Kechki smena
+                  </span>
+                  <span className="att-cal-legend-item">
                     <span className="att-cal-swatch excused">S</span> Sababli
                   </span>
                   <span className="att-cal-legend-item">
@@ -1848,7 +2046,7 @@ export const AttendanceView: React.FC = () => {
                   </span>
                 ) : (
                   <span className="att-muted">
-                    Kelmadini bossangiz: Sababli / Sababsiz chiqadi • o‘ng tugma: soat
+                    Kelmadini bossangiz: Sababli / Sababsiz • o‘ng tugma: soat / kechki smena
                   </span>
                 )}
               </div>
@@ -1934,9 +2132,12 @@ export const AttendanceView: React.FC = () => {
                       ).map((worker) => {
                         const dailyRate = getDailyRate(worker.id);
                         const pStats = getPeriodStats(worker.id);
-                        const calculatedOklad = computeOklad(pStats.workedHours, periodStdHours, dailyRate);
+                        const calculatedOklad = (dailyRate > 0 ? computeOklad(pStats.workedHours, periodStdHours, dailyRate) : 0)
+                          + pStats.nightShiftAmount;
                         const currentOklad = currentOkladByWorker.get(worker.id) ?? 0;
-                        const isSynced = dailyRate > 0 && isValuationReady && calculatedOklad === currentOklad;
+                        const isSynced = (dailyRate > 0 || pStats.nightShiftAmount > 0)
+                          && isValuationReady
+                          && calculatedOklad === currentOklad;
 
                         return (
                           <CalendarWorkerRow
@@ -1948,6 +2149,9 @@ export const AttendanceView: React.FC = () => {
                             monthTotalDays={monthTotalDays}
                             monthStdHours={monthStdHours}
                             unexcusedPenalty={unexcusedPenalty}
+                            nightShiftBonus={nightShiftBonus}
+                            periodNightCount={pStats.nightShiftCount}
+                            periodNightAmount={pStats.nightShiftAmount}
                             today={today}
                             dailyRate={dailyRate}
                             rateDraft={rateDrafts[worker.id] ?? ''}
@@ -2061,6 +2265,26 @@ export const AttendanceView: React.FC = () => {
                     value={penaltyDraft}
                     onChange={(e) => setPenaltyDraft(e.target.value)}
                     onBlur={() => void handleSavePenaltySetting()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                  />
+                  <span>so‘m</span>
+                </label>
+
+                <label className="att-std-hours" title="Har bir kechki smena uchun qo‘shimcha summa (Okladga qo‘shiladi)">
+                  <Moon size={14} style={{ color: '#4f46e5' }} aria-hidden="true" />
+                  <span>Kechki:</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="att-penalty-input"
+                    aria-label="Kechki smena summasi"
+                    placeholder="0"
+                    disabled={!canEdit || settingsSaving || Boolean(dayError)}
+                    value={nightBonusDraft}
+                    onChange={(e) => setNightBonusDraft(e.target.value)}
+                    onBlur={() => void handleSaveNightBonusSetting()}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') e.currentTarget.blur();
                     }}
@@ -2192,7 +2416,7 @@ export const AttendanceView: React.FC = () => {
                       <th className="att-col-rate">Kunlik summa</th>
                       <th className="att-col-days">Ishlagan kun</th>
                       <th className="att-col-oklad">Oklad (davr)</th>
-                      <th className="att-col-note">Sababli / Sababsiz • izoh</th>
+                      <th className="att-col-note">Sababli / Sababsiz • kechki</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2208,6 +2432,7 @@ export const AttendanceView: React.FC = () => {
                       const rec = recordsByWorker.get(worker.id);
                       const present = rec ? rec.present : true;
                       const absenceReason: AbsenceReason = !present ? (rec?.absenceReason ?? null) : null;
+                      const nightShift = present ? Boolean(rec?.nightShift) : false;
                       const hoursVal = present ? (rec?.hoursWorked ?? null) : null;
                       const isPartial = present && hoursVal !== null && hoursVal !== standardDayHours;
 
@@ -2217,14 +2442,17 @@ export const AttendanceView: React.FC = () => {
 
                       const dailyRate = getDailyRate(worker.id);
                       const pStats = getPeriodStats(worker.id);
-                      const calculatedOklad = computeOklad(pStats.workedHours, periodStdHours, dailyRate);
+                      const calculatedOklad = (dailyRate > 0 ? computeOklad(pStats.workedHours, periodStdHours, dailyRate) : 0)
+                        + pStats.nightShiftAmount;
                       const currentOklad = currentOkladByWorker.get(worker.id) ?? 0;
-                      const isSynced = dailyRate > 0 && isValuationReady && calculatedOklad === currentOklad;
+                      const isSynced = (dailyRate > 0 || pStats.nightShiftAmount > 0)
+                        && isValuationReady
+                        && calculatedOklad === currentOklad;
 
                       return (
                         <tr
                           key={worker.id}
-                          className={`att-row ${!present ? 'absent' : isPartial ? 'partial' : ''} ${isPending ? 'att-row-saving' : ''}`}
+                          className={`att-row ${!present ? 'absent' : isPartial ? 'partial' : nightShift ? 'night' : ''} ${isPending ? 'att-row-saving' : ''}`}
                           onClick={() => {
                             if (!disabled) void handleDayToggle(worker.id, !present, null);
                           }}
@@ -2317,9 +2545,14 @@ export const AttendanceView: React.FC = () => {
                             )}
                           </td>
                           <td className="att-col-oklad" onClick={(e) => e.stopPropagation()}>
-                            {dailyRate > 0 ? (
+                            {dailyRate > 0 || pStats.nightShiftAmount > 0 ? (
                               <div className="att-oklad-cell">
                                 <span className="att-oklad-val">{formatMoney(calculatedOklad)}</span>
+                                {pStats.nightShiftCount > 0 && (
+                                  <span className="att-night-sub">
+                                    ☾ {pStats.nightShiftCount}{pStats.nightShiftAmount > 0 ? ` (+${formatMoney(pStats.nightShiftAmount)})` : ''}
+                                  </span>
+                                )}
                                 {isValuationReady && (
                                   <span className={`att-oklad-sync ${isSynced ? 'synced' : 'pending'}`}>
                                     {isSynced ? '✓ Umumiy’da' : `Umumiy: ${formatMoney(currentOklad)}`}
@@ -2375,25 +2608,40 @@ export const AttendanceView: React.FC = () => {
                                   }}
                                 />
                               </div>
-                            ) : isPartial ? (
-                              <input
-                                type="text"
-                                className="att-note-input"
-                                placeholder="Sabab (ixtiyoriy)..."
-                                maxLength={300}
-                                disabled={disabled}
-                                value={noteDrafts[worker.id] ?? ''}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setNoteDrafts((prev) => ({ ...prev, [worker.id]: val }));
-                                }}
-                                onBlur={() => void handleSaveNote(worker.id)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur();
-                                }}
-                              />
                             ) : (
-                              <span className="att-muted">—</span>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <label className={`att-reason-box night ${nightShift ? 'active' : ''}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={nightShift}
+                                    disabled={disabled}
+                                    aria-label={`${worker.name} Kechki smena`}
+                                    onChange={(e) => void handleDayNightShiftToggle(worker.id, e.target.checked)}
+                                  />
+                                  <span>Kechki smena</span>
+                                  {nightShiftBonus > 0 && (
+                                    <span className="att-night-bonus-hint">+{formatMoney(nightShiftBonus)}</span>
+                                  )}
+                                </label>
+                                {isPartial && (
+                                  <input
+                                    type="text"
+                                    className="att-note-input"
+                                    placeholder="Sabab (ixtiyoriy)..."
+                                    maxLength={300}
+                                    disabled={disabled}
+                                    value={noteDrafts[worker.id] ?? ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setNoteDrafts((prev) => ({ ...prev, [worker.id]: val }));
+                                    }}
+                                    onBlur={() => void handleSaveNote(worker.id)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') e.currentTarget.blur();
+                                    }}
+                                  />
+                                )}
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -2440,7 +2688,7 @@ export const AttendanceView: React.FC = () => {
               </button>
             </div>
 
-            {cellPopover.isAbsent && (
+            {cellPopover.isAbsent ? (
               <div className="att-popover-reasons">
                 <span className="att-popover-reasons-label">Kelmaslik sababi</span>
                 <div className="att-reason-checks">
@@ -2453,7 +2701,7 @@ export const AttendanceView: React.FC = () => {
                         const target = cellPopover;
                         const nextReason: AbsenceReason = e.target.checked ? 'EXCUSED' : null;
                         setCellPopover(null);
-                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true);
+                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true, false);
                       }}
                     />
                     <span>Sababli</span>
@@ -2467,7 +2715,7 @@ export const AttendanceView: React.FC = () => {
                         const target = cellPopover;
                         const nextReason: AbsenceReason = e.target.checked ? 'UNEXCUSED' : null;
                         setCellPopover(null);
-                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true);
+                        void applyCalendarCell(target.workerId, target.isoDate, false, null, nextReason, true, false);
                       }}
                     />
                     <span>Sababsiz</span>
@@ -2476,6 +2724,26 @@ export const AttendanceView: React.FC = () => {
                     )}
                   </label>
                 </div>
+              </div>
+            ) : (
+              <div className="att-popover-reasons">
+                <label className={`att-reason-box night ${cellPopover.nightShift ? 'active' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={cellPopover.nightShift}
+                    aria-label="Kechki smena"
+                    onChange={(e) => {
+                      const target = cellPopover;
+                      const nextNight = e.target.checked;
+                      setCellPopover(null);
+                      void applyCalendarCell(target.workerId, target.isoDate, true, target.currentHours, null, true, nextNight);
+                    }}
+                  />
+                  <span>Kechki smena</span>
+                  {nightShiftBonus > 0 && (
+                    <span className="att-night-bonus-hint">+{formatMoney(nightShiftBonus)}</span>
+                  )}
+                </label>
               </div>
             )}
 
@@ -2486,7 +2754,7 @@ export const AttendanceView: React.FC = () => {
                 onClick={() => {
                   const target = cellPopover;
                   setCellPopover(null);
-                  void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true);
+                  void applyCalendarCell(target.workerId, target.isoDate, true, null, null, true, target.nightShift);
                 }}
               >
                 To‘liq ({standardDayHours}s)
@@ -2498,7 +2766,7 @@ export const AttendanceView: React.FC = () => {
                   const target = cellPopover;
                   const half = round2(standardDayHours / 2);
                   setCellPopover(null);
-                  void applyCalendarCell(target.workerId, target.isoDate, true, half, null, true);
+                  void applyCalendarCell(target.workerId, target.isoDate, true, half, null, true, target.nightShift);
                 }}
               >
                 Yarim ({round2(standardDayHours / 2)}s)
@@ -2507,7 +2775,7 @@ export const AttendanceView: React.FC = () => {
                 type="button"
                 className="att-preset-btn absent"
                 onClick={() => {
-                  setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, pendingCommitAbsent: true } : null));
+                  setCellPopover((prev) => (prev ? { ...prev, isAbsent: true, nightShift: false, pendingCommitAbsent: true } : null));
                 }}
               >
                 Kelmadi
