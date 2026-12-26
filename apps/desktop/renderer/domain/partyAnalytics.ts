@@ -172,7 +172,9 @@ export function getPartyHealth(ticketsList: PartyPattaItem[]): PartyHealthResult
     const missingStr = skippedTickets.map((t) => `Patta ${t.pattaNumber}`).join(', ');
     return {
       status: 'skipped',
-      label: `⚠️ ${missingStr} kiritilmagan!`,
+      label: skippedTickets.length === 1
+        ? `⚠️ Patta ${skippedTickets[0].pattaNumber} kiritilmagan`
+        : `⚠️ ${skippedTickets.length} ta patta o'tkazilgan`,
       isError: true,
       hasMismatch: true,
       message: `${missingStr} o'tkazib yuborilgan!`
@@ -193,10 +195,12 @@ export function getPartyHealth(ticketsList: PartyPattaItem[]): PartyHealthResult
     const surplusStr = surplusTickets.map((t) => `Patta ${t.pattaNumber} (+${t.enteredQty - t.expectedQty})`).join(', ');
     return {
       status: 'surplus',
-      label: `⚠️ Ortiqcha: ${surplusStr}`,
+      label: surplusTickets.length === 1
+        ? `⚠️ Ortiqcha: Patta ${surplusTickets[0].pattaNumber} (+${surplusTickets[0].enteredQty - surplusTickets[0].expectedQty})`
+        : `⚠️ Ortiqcha · ${surplusTickets.length} ta`,
       isError: true,
       hasMismatch: true,
-      message: 'Ortiqcha son kiritilgan!'
+      message: `Ortiqcha: ${surplusStr}`
     };
   }
 
@@ -204,10 +208,12 @@ export function getPartyHealth(ticketsList: PartyPattaItem[]): PartyHealthResult
     const deficitStr = deficitTickets.map((t) => `Patta ${t.pattaNumber} (-${t.expectedQty - t.enteredQty})`).join(', ');
     return {
       status: 'deficit',
-      label: `⚠️ Kamomat: ${deficitStr}`,
+      label: deficitTickets.length === 1
+        ? `⚠️ Kamomat: Patta ${deficitTickets[0].pattaNumber} (-${deficitTickets[0].expectedQty - deficitTickets[0].enteredQty})`
+        : `⚠️ Kamomat · ${deficitTickets.length} ta`,
       isError: true,
       hasMismatch: true,
-      message: 'Kamomat mavjud!'
+      message: `Kamomat: ${deficitStr}`
     };
   }
 

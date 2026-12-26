@@ -1306,7 +1306,12 @@ export const PattaHisobView: React.FC = () => {
 
                                   <td className="pcol-holat" style={{ border: 0 }}>
                                     {partyHealth.isError || partyHealth.hasMismatch ? (
-                                      <span className="party-badge mismatch">{partyHealth.label}</span>
+                                      <span
+                                        className="party-badge mismatch"
+                                        title={partyHealth.message || partyHealth.label}
+                                      >
+                                        {partyHealth.label}
+                                      </span>
                                     ) : partyHealth.status === 'complete' ? (
                                       <span className="party-badge complete">Topshirildi</span>
                                     ) : (

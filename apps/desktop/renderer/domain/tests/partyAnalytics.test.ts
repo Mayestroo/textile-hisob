@@ -111,6 +111,29 @@ describe('party printed/legacy number namespaces', () => {
   });
 });
 
+describe('getPartyHealth compact labels', () => {
+  const row = (pattaNumber: number, isSubmitted: boolean, expectedQty = 10, enteredQty = isSubmitted ? expectedQty : 0) => ({
+    pattaNumber, size: 'M', expectedQty, enteredQty, isSubmitted, deficit: expectedQty - enteredQty
+  });
+
+  it('keeps multi-item skipped, surplus, and deficit labels compact while keeping full details in message', () => {
+    const skipped = getPartyHealth([row(1, false), row(2, false), row(3, true)]);
+    expect(skipped.status).toBe('skipped');
+    expect(skipped.label).toBe("⚠️ 2 ta patta o'tkazilgan");
+    expect(skipped.message).toContain('Patta 1, Patta 2');
+
+    const surplus = getPartyHealth([row(1, true, 10, 12), row(2, true, 10, 15)]);
+    expect(surplus.status).toBe('surplus');
+    expect(surplus.label).toBe('⚠️ Ortiqcha · 2 ta');
+    expect(surplus.message).toContain('Patta 1 (+2), Patta 2 (+5)');
+
+    const deficit = getPartyHealth([row(1, true, 10, 8), row(2, true, 10, 7)]);
+    expect(deficit.status).toBe('deficit');
+    expect(deficit.label).toBe('⚠️ Kamomat · 2 ta');
+    expect(deficit.message).toContain('Patta 1 (-2), Patta 2 (-3)');
+  });
+});
+
 describe('buildPartyTicketsList with non-contiguous printed numbers', () => {
   it('maps slots to the exact printed list and resolves relative numbers through it', () => {
     const party = {

@@ -6352,8 +6352,9 @@ html, body, #root {
 
 .patta-hisob-partiya-cols {
   display: grid;
-  grid-template-columns: minmax(110px, 1.3fr) minmax(70px, 0.9fr) minmax(140px, 1.6fr) minmax(100px, 1.2fr) minmax(100px, 1.2fr) minmax(130px, 1.4fr) minmax(130px, 1.4fr) minmax(50px, 0.5fr);
+  grid-template-columns: minmax(110px, 1.3fr) minmax(70px, 0.8fr) minmax(130px, 1.4fr) minmax(100px, 1.1fr) minmax(100px, 1.1fr) minmax(160px, 1.8fr) minmax(125px, 1.3fr) minmax(50px, 0.5fr);
   align-items: center;
+  gap: 8px;
   height: 40px;
   background: #fafbfc;
   border-bottom: 1px solid #f1f5f9;
@@ -6380,8 +6381,9 @@ html, body, #root {
 
 .patta-hisob-partiya-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.3fr) minmax(70px, 0.9fr) minmax(140px, 1.6fr) minmax(100px, 1.2fr) minmax(100px, 1.2fr) minmax(130px, 1.4fr) minmax(130px, 1.4fr) minmax(50px, 0.5fr);
+  grid-template-columns: minmax(110px, 1.3fr) minmax(70px, 0.8fr) minmax(130px, 1.4fr) minmax(100px, 1.1fr) minmax(100px, 1.1fr) minmax(160px, 1.8fr) minmax(125px, 1.3fr) minmax(50px, 0.5fr);
   align-items: center;
+  gap: 8px;
   min-height: 46px;
   font-size: 15px;
   cursor: pointer;
@@ -6389,6 +6391,10 @@ html, body, #root {
   padding: 0 16px;
   border-bottom: 1px solid #f8fafc;
   background: #ffffff;
+}
+
+.patta-hisob-partiya-row > td {
+  min-width: 0;
 }
 
 .patta-hisob-partiya-row:hover {
@@ -6427,11 +6433,16 @@ html, body, #root {
 .patta-hisob-partiya-row .pcol-holat {
   display: flex;
   justify-content: center;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .patta-hisob-partiya-row .pcol-vaqt {
   color: #64748b;
-  font-size: 15px;
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .patta-hisob-partiya-row .pcol-amal {
@@ -6441,11 +6452,15 @@ html, body, #root {
 
 .party-badge {
   display: inline-block;
-  padding: 3px 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 3px 10px;
   border-radius: 9999px;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 600;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .party-badge.pending {
