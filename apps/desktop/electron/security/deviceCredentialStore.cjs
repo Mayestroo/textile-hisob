@@ -126,6 +126,14 @@ function parseCredentialRecord(rawContent, companyId) {
   return record;
 }
 
+function tryReadRawEquals(targetPath, expectedRaw) {
+  try {
+    return fs.readFileSync(targetPath, 'utf8') === expectedRaw;
+  } catch {
+    return false;
+  }
+}
+
 function tryReadEncryptedCredential(targetPath, companyId, safeStorage) {
   if (!fs.existsSync(targetPath)) {
     return { ok: false };
@@ -244,6 +252,15 @@ function readDeviceCredential(companyId, options = {}) {
 
   const primary = tryReadEncryptedCredential(filePath, companyId, safeStorage);
   if (primary.ok) {
+    // Heal missing/stale backup copies (for example on PCs upgraded from versions
+    // written before backup files were introduced) without rewriting on every read.
+    if (!fs.existsSync(backupPath) || !tryReadRawEquals(backupPath, primary.raw)) {
+      try {
+        writeAtomicDurable(backupPath, primary.raw);
+      } catch {
+        // Returning the valid credential remains safe even if backup heal fails.
+      }
+    }
     return primary.credential;
   }
 

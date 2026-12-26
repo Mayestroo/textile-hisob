@@ -9,6 +9,7 @@ import { useAuthStore } from '../authStore';
 import { captureSessionIdentity, isSessionCurrent } from '../sessionGuard';
 import { createWorkbookCommand, localCommitSyncNotice, reloadWorkbookProjection, schedulePostWriteSync, submitWorkbookCommand } from '../businessMutations';
 import { isTicketDateWithinPeriod } from '../../domain/ticketPeriodScope';
+import { appendAuditLog } from '../../features/journal/auditLog';
 
 type MutationResult = {
   success: false;
@@ -354,12 +355,13 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
 
       if (!isCurrentSession()) return rejectStaleSession();
 
+        const syncTicketId = createCanonicalUuid();
         let commandResult: any;
         try {
           commandResult = await eAPI.SubmitTicketCommand({
             commandId: createCanonicalUuid(),
             operationId: createCanonicalUuid(),
-            ticketId: createCanonicalUuid(),
+            ticketId: syncTicketId,
             companyId,
             modelId: model.id,
             periodId: activePeriod?.id,
@@ -426,6 +428,12 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         // Back-to-back pattas share one VPS sync and one refresh afterwards.
         if (session) schedulePostWriteSync(eAPI, companyId, { get, set, session, initialLicenseStatus, preserveBatchDraft: false });
         else schedulePostWriteSync(eAPI, companyId);
+        appendAuditLog({
+          id: `ticket_submit_${syncTicketId}`,
+          amal: 'Patta kiritildi',
+          actionType: 'create',
+          obyekt: `${model.name} · Partiya ${currentPartyStr} · Patta №${actualPattaNum} (${qty} dona)`
+        });
         state.addNotification(
           'info',
           'Sinxronlash navbatda',
@@ -469,6 +477,12 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         console.warn('Audit transaction log failed:', e);
       }
 
+      appendAuditLog({
+        id: `ticket_submit_${submittedRecord.id}`,
+        amal: 'Patta kiritildi',
+        actionType: 'create',
+        obyekt: `${model.name} · Partiya ${currentPartyStr} · Patta №${actualPattaNum} (${qty} dona)`
+      });
       state.addNotification(
         'success',
         'Muvaffaqiyatli saqlandi',
@@ -518,6 +532,13 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         notifyMutation(state, makeMutationResult(result.code || '_COMMAND_REQUIRED', result.error || 'Ticket deletion was rejected'));
         return false;
       }
+      const modelName = state.models.find((m) => m.id === ticket.modelId)?.name || ticket.modelId;
+      appendAuditLog({
+        id: `ticket_delete_${ticket.id}`,
+        amal: "Kiritilgan patta o'chirildi",
+        actionType: 'delete',
+        obyekt: `${modelName} · Partiya ${ticket.partyNumber} · Patta №${ticket.pattaNumber} (${ticket.qty} dona)`
+      });
       if (result.localOnly) {
         get().addNotification('success', 'Patta lokalda o\'chirildi', `Partiya ${ticket.partyNumber}, Patta ${ticket.pattaNumber} serverda yaratilmagan rad etilgan yozuv edi.`);
       } else {
@@ -571,6 +592,12 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
       companyId: initialLicenseStatus?.companyId || undefined
     })) || get().licenseStatus !== initialLicenseStatus) return false;
 
+    appendAuditLog({
+      id: `ticket_delete_${ticket.id}`,
+      amal: "Kiritilgan patta o'chirildi",
+      actionType: 'delete',
+      obyekt: `${model?.name || ticket.modelId} · Partiya ${ticket.partyNumber} · Patta №${ticket.pattaNumber} (${ticket.qty} dona)`
+    });
     state.addNotification(
       'success',
       'Patta bekor qilindi',
@@ -714,6 +741,11 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         notifyMutation(state, makeMutationResult(result.code || '_COMMAND_REQUIRED', result.error || 'Ticket edit was rejected'));
         return false;
       }
+      appendAuditLog({
+        amal: 'Tahrirlandi',
+        actionType: 'edit',
+        obyekt: `${model.name} · Partiya ${ticket.partyNumber} · Patta №${ticket.pattaNumber} (${ticket.qty} dona)`
+      });
       get().addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`Partiya ${ticket.partyNumber}, Patta #${ticket.pattaNumber} operatsiyalari yangilandi.`));
       return true;
     }
@@ -777,6 +809,11 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
       companyId: initialLicenseStatus?.companyId || undefined
     })) || get().licenseStatus !== initialLicenseStatus) return false;
 
+    appendAuditLog({
+      amal: 'Tahrirlandi',
+      actionType: 'edit',
+      obyekt: `${model.name} · Partiya ${ticket.partyNumber} · Patta №${ticket.pattaNumber} (${ticket.qty} dona)`
+    });
     state.addNotification(
       'success',
       'Patta yangilandi',

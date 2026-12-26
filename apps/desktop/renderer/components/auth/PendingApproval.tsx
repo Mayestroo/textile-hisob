@@ -27,8 +27,14 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
 
   const isBlocked = propBlocked || licenseStatus?.isBlocked;
   const isMissingCredential = Boolean(propMissingCredential || licenseStatus?.deviceCredentialReady === false);
+  const isHardwareIdIncomplete = Boolean(!isBlocked && !isMissingCredential && licenseStatus?.hardwareIdIncomplete);
   const isActivated = licenseStatus?.isActivated;
   const isMissingCompany = !isBlocked && !isMissingCredential && isActivated && !companyId;
+  const normalizedMessage = (licenseStatus?.message || '').trim();
+  const isGenericPendingMessage = !normalizedMessage
+    || normalizedMessage === "Administrator tasdig'i kutilmoqda"
+    || normalizedMessage === 'Administrator tasdig‘i kutilmoqda';
+  const showDetailedMessage = !isBlocked && !isMissingCredential && !isMissingCompany && !isHardwareIdIncomplete && !isGenericPendingMessage;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(deviceId);
@@ -115,6 +121,8 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             ? "Qurilma Bloklangan"
             : isMissingCredential
             ? "Qurilma Xavfsiz Kaliti Topilmadi"
+            : isHardwareIdIncomplete
+            ? "Qurilma Tekshirilmoqda..."
             : isMissingCompany
             ? "Korxona (Sex) Biriktirilmagan"
             : "Tasdiq Kutilmoqda..."}
@@ -129,6 +137,10 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             <>
               Elektr uzilishi yoki Windows foydalanuvchisi o'zgargani sabab qurilmaning shifrlangan kaliti (<code>DEVICE_CREDENTIAL_REQUIRED</code>) o'qilmadi. Tiklash uchun administrator Telegram botda ushbu qurilmaning eski aktivatsiyasini bekor qilib qayta tasdiqlashi kerak.
             </>
+          ) : isHardwareIdIncomplete ? (
+            <>
+              {normalizedMessage || "Kompyuter ishga tushgandan so'ng qurilma identifikatori o'qilmoqda. Dastur bir necha soniyada avtomatik qayta tekshiradi."}
+            </>
           ) : isMissingCompany ? (
             <>
               Ushbu qurilmaga rol berilgan, lekin ma'lumotlar aralashib ketmasligi uchun <strong>korxona (sex) biriktirish majburiydir</strong>. Boshqaruvchi Telegram bot orqali korxona biriktirgach, dastur avtomatik ishga tushadi.
@@ -139,6 +151,24 @@ export const PendingApproval: React.FC<PendingApprovalProps> = ({ isBlocked: pro
             </>
           )}
         </p>
+
+        {showDetailedMessage && (
+          <div
+            style={{
+              backgroundColor: 'rgba(245, 158, 11, 0.1)',
+              border: '1px solid rgba(245, 158, 11, 0.3)',
+              borderRadius: 'var(--radius-md)',
+              padding: '10px 14px',
+              fontSize: '14px',
+              color: 'var(--text-primary)',
+              lineHeight: 1.5,
+              marginBottom: '18px',
+              textAlign: 'left'
+            }}
+          >
+            {normalizedMessage}
+          </div>
+        )}
 
         {/* Device ID / HWID box */}
         <div

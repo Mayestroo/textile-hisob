@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   TicketDraftSave: (args) => ipcRenderer.invoke('ticket-draft-save', args),
   OutboxDiagnostics: (companyId) => ipcRenderer.invoke('outbox-diagnostics', companyId),
   OutboxPending: (options) => ipcRenderer.invoke('outbox-pending', options),
+  AuditJournalRead: (companyId, options) => ipcRenderer.invoke('audit-journal-read', companyId, options),
   AllocationReviewList: (options) => ipcRenderer.invoke('allocation-review-list', options),
   AllocationReviewRetry: (options) => ipcRenderer.invoke('allocation-review-retry', options),
   AllocationReviewCancel: (options) => ipcRenderer.invoke('allocation-review-cancel', options),

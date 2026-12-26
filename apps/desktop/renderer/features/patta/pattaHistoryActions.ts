@@ -1,6 +1,7 @@
 import type { PrintedPartyRecord } from '../../types/workbook';
+import { appendAuditLog } from '../journal/auditLog';
 
-type PartyReference = Pick<PrintedPartyRecord, 'id' | 'partyNumber'>;
+type PartyReference = Pick<PrintedPartyRecord, 'id' | 'partyNumber'> & { modelName?: string };
 type ConfirmOptions = {
   title?: string;
   message: string;
@@ -22,5 +23,11 @@ export async function confirmAndArchivePartyHistoryRecord(
   });
   if (!confirmed) return false;
   await archiveParty(party.id);
+  appendAuditLog({
+    id: `party_delete_${party.id}`,
+    amal: "O'chirildi",
+    actionType: 'delete',
+    obyekt: `${party.modelName ? `${party.modelName} · ` : ''}Partiya ${party.partyNumber}`
+  });
   return true;
 }

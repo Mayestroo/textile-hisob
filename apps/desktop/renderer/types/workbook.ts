@@ -199,4 +199,5 @@ export interface LicenseStatus {
   requireTicketValidation?: boolean;
   activationRequestStatus?: 'PENDING' | 'REJECTED';
   activationRequestId?: string;
+  hardwareIdIncomplete?: boolean;
 }

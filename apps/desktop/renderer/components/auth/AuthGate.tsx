@@ -22,11 +22,44 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const companyId = useAuthStore((s) => s.companyId) || licenseStatus?.companyId;
   const isBlocked = licenseStatus?.isBlocked || authStatus === 'suspended';
   const isMissingCredential = licenseStatus?.deviceCredentialReady === false;
+  const isHardwareIdIncomplete = Boolean(licenseStatus?.hardwareIdIncomplete);
+  const isWaitingForActivation = Boolean(
+    licenseStatus
+    && !isBlocked
+    && !isMissingCredential
+    && (isHardwareIdIncomplete || authStatus === 'pending_approval' || authStatus === 'unauthenticated' || !companyId)
+  );
 
   useEffect(() => {
     // Check license on initial app boot
-    useWorkbookStore.getState().checkLicense();
+    void useWorkbookStore.getState().checkLicense().catch(() => {});
   }, []);
+
+  // App (with its 60s poll) is not mounted while AuthGate blocks access, so retry
+  // here to recover automatically after cold-boot timeouts or delayed network startup.
+  useEffect(() => {
+    if (!isWaitingForActivation) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const delayMs = isHardwareIdIncomplete ? 5000 : 15000;
+
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        try {
+          await useWorkbookStore.getState().checkLicense();
+        } catch {
+          // Next retry will run automatically until activation succeeds or unmounts.
+        }
+        if (!cancelled) schedule();
+      }, delayMs);
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isWaitingForActivation, isHardwareIdIncomplete]);
 
   if (isBlocked) {
     return <PendingApproval isBlocked={true} />;

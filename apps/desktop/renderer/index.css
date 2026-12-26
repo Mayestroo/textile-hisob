@@ -9804,6 +9804,16 @@ html, body, #root {
   color: #93c5fd;
 }
 
+.amallar-badge-create {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+[data-theme="dark"] .amallar-badge-create {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
 .amallar-badge-edit {
   background: #fef3c7;
   color: #b45309;

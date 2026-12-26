@@ -9,6 +9,7 @@ import {
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
 import { createWorkbookCommand, submitWorkbookCommand } from '../businessMutations';
 import { useAuthStore } from '../authStore';
+import { appendAuditLog } from '../../features/journal/auditLog';
 
 async function tryWorkerMutation(
   state: Pick<WorkbookStore, 'addNotification' | 'licenseStatus'>,
@@ -196,7 +197,15 @@ export const createWorkerSlice: StateCreator<WorkbookStore, [], [], WorkerSlice>
       balanceAdjustments: adjustments
     }, hasManualMoney ? selectedPeriodId : undefined);
     if (sync?.handled) {
-      if (hasManualMoney && !sync.success) {
+      if (sync.success) {
+        const changedFields = Object.keys(sanitized).filter((key) => sanitized[key as keyof Worker] !== undefined).join(', ');
+        const label = sanitized.name || currentWorker?.name || `Ishchi #${workerId}`;
+        appendAuditLog({
+          amal: 'Tahrirlandi',
+          actionType: 'edit',
+          obyekt: changedFields ? `${label} (#${workerId}: ${changedFields})` : `${label} (#${workerId})`
+        });
+      } else if (hasManualMoney) {
         invalidatePayroll('WORKER_ADJUSTMENT_WRITE_UNVERIFIED');
       }
       return sync.success;
@@ -211,6 +220,13 @@ export const createWorkerSlice: StateCreator<WorkbookStore, [], [], WorkerSlice>
         get().saveToDisk({ workers: updatedWorkers, companyId: initialLicenseStatus?.companyId });
       }, 1200, 'worker', () => get().licenseStatus === initialLicenseStatus);
     }
+    const changedFields = Object.keys(sanitized).filter((key) => sanitized[key as keyof Worker] !== undefined).join(', ');
+    const label = sanitized.name || currentWorker?.name || `Ishchi #${workerId}`;
+    appendAuditLog({
+      amal: 'Tahrirlandi',
+      actionType: 'edit',
+      obyekt: changedFields ? `${label} (#${workerId}: ${changedFields})` : `${label} (#${workerId})`
+    });
     return true;
   },
 
@@ -274,6 +290,11 @@ export const createWorkerSlice: StateCreator<WorkbookStore, [], [], WorkerSlice>
         return false;
       }
       if (result.success) {
+        appendAuditLog({
+          amal: "Ishchi qo'shildi",
+          actionType: 'create',
+          obyekt: nextWorker.name
+        });
         state.addNotification('info', 'Ishchi yaratish navbatda', 'Yangi ishchi yaratish so‘rovi lokal outboxga yozildi; ID server tasdiqlagach belgilanadi.');
       }
       return result.success;
@@ -285,15 +306,28 @@ export const createWorkerSlice: StateCreator<WorkbookStore, [], [], WorkerSlice>
   deleteWorker: async (workerId: number) => {
     const state = get();
     const initialLicenseStatus = state.licenseStatus;
+    const workerName = state.workers.find((w) => w.id === workerId)?.name || `Ishchi #${workerId}`;
     const sync = await tryWorkerMutation(state, get, set, 'DeactivateWorker', String(workerId), { workerId });
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', "Ishchi o'chirildi", 'Ishchi  tarixini saqlagan holda faol ro‘yxatdan olindi.');
+      if (sync.success) {
+        appendAuditLog({
+          amal: "O'chirildi",
+          actionType: 'delete',
+          obyekt: `${workerName} (#${workerId})`
+        });
+        state.addNotification('info', "Ishchi o'chirildi", 'Ishchi  tarixini saqlagan holda faol ro‘yxatdan olindi.');
+      }
       return sync.success;
     }
     const updatedWorkers = state.workers.filter((w) => w.id !== workerId);
     const updatedDeletedWorkerIds = Array.from(new Set([...(state.deletedWorkerIds || []), workerId]));
     set({ workers: updatedWorkers, deletedWorkerIds: updatedDeletedWorkerIds });
     if (!(await get().saveToDisk({ workers: updatedWorkers, deletedWorkerIds: updatedDeletedWorkerIds, companyId: initialLicenseStatus?.companyId })) || get().licenseStatus !== initialLicenseStatus) return false;
+    appendAuditLog({
+      amal: "O'chirildi",
+      actionType: 'delete',
+      obyekt: `${workerName} (#${workerId})`
+    });
     return true;
   }
 });

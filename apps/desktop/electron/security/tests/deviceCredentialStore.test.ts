@@ -231,4 +231,26 @@ describe('DeviceCredentialStore Unit & Security Tests', () => {
     expect(fs.existsSync(backupPath)).toBe(false);
     expect(hasDeviceCredential(companyId, { baseDir: testBaseDir })).toBe(false);
   });
+
+  it('11. heals missing backup file when reading a valid primary credential', () => {
+    const companyId = 'comp_novda';
+    const secret = 'pre_backup_upgraded_token_456';
+    storeDeviceCredential(companyId, secret, {
+      safeStorage: mockSafeStorage,
+      baseDir: testBaseDir
+    });
+
+    const primaryPath = getCredentialFilePath(companyId, testBaseDir);
+    const backupPath = getBackupCredentialFilePath(companyId, testBaseDir);
+    fs.unlinkSync(backupPath);
+    expect(fs.existsSync(backupPath)).toBe(false);
+
+    const retrieved = readDeviceCredential(companyId, {
+      safeStorage: mockSafeStorage,
+      baseDir: testBaseDir
+    });
+    expect(retrieved).toBe(secret);
+    expect(fs.existsSync(backupPath)).toBe(true);
+    expect(fs.readFileSync(backupPath, 'utf8')).toBe(fs.readFileSync(primaryPath, 'utf8'));
+  });
 });

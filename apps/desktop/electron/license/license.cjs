@@ -36,6 +36,13 @@ function isCommandTimeout(error) {
   return error?.code === 'ETIMEDOUT' || error?.signal === 'SIGTERM';
 }
 
+function isCommandUnavailable(error) {
+  // On Windows, a missing command (e.g. wmic removed on Win11) fails fast with
+  // ENOENT, exit code 1, or exit code 9009. Other non-zero exits (e.g. WMI service
+  // still starting or recovering after power loss) are treated as transient.
+  return error?.code === 'ENOENT' || error?.status === 1 || error?.status === 9009;
+}
+
 /**
  * The hardware id is computed once per process. Computing it runs `reg query`
  * and `wmic` synchronously, which blocks the whole main process; the license
@@ -46,31 +53,44 @@ function isCommandTimeout(error) {
  * the session. A missing command (wmic is gone from current Windows builds)
  * fails fast and the same way every time, so that result is kept.
  */
-function createHardwareIdProvider({ run = execSync, platform = process.platform } = {}) {
+function createHardwareIdResolver({ run = execSync, platform = process.platform } = {}) {
   let cached = null;
-  return function getHardwareId() {
+  return function resolveHardwareId() {
     if (cached) return cached;
     let raw = '';
     let complete = true;
+    let sawMachineGuid = false;
     if (platform === 'win32') {
       try {
-        const output = run('reg query "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+        const output = run('reg query "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: 'utf-8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
         const match = output.match(/MachineGuid\s+REG_SZ\s+([a-fA-F0-9\-]+)/);
-        if (match?.[1]) raw += match[1].trim();
+        if (match?.[1]) {
+          raw += match[1].trim();
+          sawMachineGuid = true;
+        }
       } catch (error) { if (isCommandTimeout(error)) complete = false; }
+      if (!sawMachineGuid) complete = false;
       try {
-        const output = run('wmic bios get serialnumber', { encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+        const output = run('wmic bios get serialnumber', { encoding: 'utf-8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
         const serial = output.split('\n').map((line) => line.trim()).find((line) => line && !line.toLowerCase().includes('serialnumber'));
         if (serial) raw += `_${serial}`;
-      } catch (error) { if (isCommandTimeout(error)) complete = false; }
+      } catch (error) { if (isCommandTimeout(error) || !isCommandUnavailable(error)) complete = false; }
     }
     const cpu = os.cpus()?.[0]?.model || 'CPU';
     raw += `_${cpu}_${os.hostname()}_${os.userInfo?.().username || 'user'}_hardware_id_seed`;
     const hash = crypto.createHash('sha256').update(raw).digest('hex').toUpperCase();
     const id = `${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}`;
-    if (complete) cached = id;
-    return id;
+    const result = { id, complete };
+    if (complete) cached = result;
+    return result;
   };
+}
+
+function createHardwareIdProvider(options) {
+  const resolve = createHardwareIdResolver(options);
+  const getId = () => resolve().id;
+  getId.resolve = resolve;
+  return getId;
 }
 
 const getHardwareId = createHardwareIdProvider();
@@ -151,16 +171,47 @@ function getLicenseBackupFilePath(userDataDir) {
   return path.join(userDataDir, 'license.lic.bak');
 }
 
+function readVerifiedLicenseFile(filePath, machineId, publicKey) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const data = JSON.parse(raw);
+    const verified = verifyActivationRecord(machineId, data, publicKey);
+    if (verified.valid && verified.payload.status === 'active') {
+      return { raw, payload: verified.payload, signature: verified.signature };
+    }
+  } catch {}
+  return null;
+}
+
+function isSameSignedActivation(existing, payload, signature) {
+  return Boolean(
+    existing
+    && existing.signature === signature
+    && canonicalActivationPayload(existing.payload) === canonicalActivationPayload(payload)
+  );
+}
+
 function persistVerifiedActivation(userDataDir, machineId, record, publicKey) {
   const verified = verifyActivationRecord(machineId, record, publicKey);
   if (!verified.valid) return { success: false, error: verified.reason };
   if (verified.payload.status !== 'active') return { success: false, error: 'Litsenziya faol emas yoki bekor qilingan' };
-  const serialized = JSON.stringify({ payload: verified.payload, signature: verified.signature, persistedAt: new Date().toISOString() });
   const target = getLicenseFilePath(userDataDir);
   const backup = getLicenseBackupFilePath(userDataDir);
   try {
-    writeAtomicDurable(target, serialized, { mode: 0o600, flag: 'w' });
-    try { writeAtomicDurable(backup, serialized, { mode: 0o600, flag: 'w' }); } catch {}
+    // Avoid rewriting unchanged license files on every periodic poll;
+    // unnecessary writes increase exposure to power-loss corruption on PCs without a UPS.
+    const existingPrimary = readVerifiedLicenseFile(target, machineId, publicKey);
+    const primaryMatches = isSameSignedActivation(existingPrimary, verified.payload, verified.signature);
+    const serialized = primaryMatches
+      ? existingPrimary.raw
+      : JSON.stringify({ payload: verified.payload, signature: verified.signature, persistedAt: new Date().toISOString() });
+    if (!primaryMatches) {
+      writeAtomicDurable(target, serialized, { mode: 0o600, flag: 'w' });
+    }
+    const existingBackup = readVerifiedLicenseFile(backup, machineId, publicKey);
+    if (!isSameSignedActivation(existingBackup, verified.payload, verified.signature)) {
+      try { writeAtomicDurable(backup, serialized, { mode: 0o600, flag: 'w' }); } catch {}
+    }
     return { success: true, licenseInfo: verified.payload };
   } catch (err) {
     return { success: false, error: `Litsenziyani saqlashda xatolik: ${err.message}` };
@@ -176,8 +227,7 @@ function statusFromVerified(verified, machineId) {
   return { isActivated: true, isTrial: false, isBlocked: false, machineId, role: payload.role, companyId: payload.companyId, companyName: payload.companyName, isCompanyAssigned: true, requireTicketValidation: payload.requireTicketValidation, expiry: payload.expiresAt || 'LIFETIME', isLifetime: payload.expiresAt === null, activatedAt: payload.issuedAt, activationId: payload.activationId, message: 'Imzolangan litsenziya faol' };
 }
 
-function checkLicenseStatus(userDataDir, publicKey) {
-  const machineId = getHardwareId();
+function checkLicenseStatusForMachine(userDataDir, machineId, publicKey) {
   const primaryPath = getLicenseFilePath(userDataDir);
   const backupPath = getLicenseBackupFilePath(userDataDir);
   for (const candidatePath of [primaryPath, backupPath]) {
@@ -188,6 +238,11 @@ function checkLicenseStatus(userDataDir, publicKey) {
       if (verified.valid && verified.payload.status === 'active') {
         if (candidatePath === backupPath) {
           try { writeAtomicDurable(primaryPath, raw, { mode: 0o600, flag: 'w' }); } catch {}
+        } else {
+          const existingBackup = readVerifiedLicenseFile(backupPath, machineId, publicKey);
+          if (!isSameSignedActivation(existingBackup, verified.payload, verified.signature)) {
+            try { writeAtomicDurable(backupPath, raw, { mode: 0o600, flag: 'w' }); } catch {}
+          }
         }
         return statusFromVerified(verified, machineId);
       }
@@ -195,6 +250,10 @@ function checkLicenseStatus(userDataDir, publicKey) {
     } catch {}
   }
   return pendingStatus(machineId);
+}
+
+function checkLicenseStatus(userDataDir, publicKey) {
+  return checkLicenseStatusForMachine(userDataDir, getHardwareId(), publicKey);
 }
 
 function activationRequestFilePath(userDataDir, machineId) {
@@ -252,13 +311,24 @@ function parseActivationRequestStateFile(targetPath, machineId, options = {}) {
   return { state, raw };
 }
 
+function ensureRequestBackupMatches(backupPath, raw) {
+  try {
+    if (fs.readFileSync(backupPath, 'utf8') === raw) return;
+  } catch {}
+  try { writeAtomicDurable(backupPath, raw, { mode: 0o600, flag: 'wx' }); } catch {}
+}
+
 function loadOrCreateActivationRequest(userDataDir, machineId, options = {}) {
   const filePath = activationRequestFilePath(userDataDir, machineId);
   const backupPath = `${filePath}.bak`;
   let primaryError = null;
   try {
-    const { state } = parseActivationRequestStateFile(filePath, machineId, options);
-    if (state.requestToken && !state.requestTokenCiphertext) saveActivationRequestState(filePath, state, options);
+    const { state, raw } = parseActivationRequestStateFile(filePath, machineId, options);
+    if (state.requestToken && !state.requestTokenCiphertext) {
+      saveActivationRequestState(filePath, state, options);
+    } else {
+      ensureRequestBackupMatches(backupPath, raw);
+    }
     return { filePath, state };
   } catch (error) {
     primaryError = error;
@@ -370,8 +440,19 @@ function requestJson(url, options = {}) {
 }
 
 async function checkRemoteActivation(userDataDir, options = {}) {
-  const machineId = getHardwareId();
-  const localStatus = checkLicenseStatus(userDataDir, options.publicKey);
+  const hwResolver = typeof options.resolveHardwareId === 'function'
+    ? options.resolveHardwareId
+    : (typeof getHardwareId.resolve === 'function' ? getHardwareId.resolve : () => ({ id: getHardwareId(), complete: true }));
+  const hwInfo = hwResolver();
+  const machineId = hwInfo.id;
+  const localStatus = checkLicenseStatusForMachine(userDataDir, machineId, options.publicKey);
+  if (hwInfo.complete === false && !localStatus.isActivated) {
+    // Do not create or POST a request with a partial hardware ID from a timed-out cold boot.
+    return {
+      ...pendingStatus(machineId, 'Qurilma identifikatori o‘qilmoqda. Biroz kuting — dastur avtomatik qayta tekshiradi.'),
+      hardwareIdIncomplete: true
+    };
+  }
   try {
     const baseUrl = resolveApiBaseUrl({
       baseUrl: options.baseUrl || process.env.NOVDA_SYNC_SERVER_URL || DEFAULT_ACTIVATION_API_URL,
@@ -396,11 +477,20 @@ async function checkRemoteActivation(userDataDir, options = {}) {
     if (!requestToken) {
       return localStatus.isActivated
         ? { ...localStatus, deviceCredentialReady: false, deviceCredentialError: 'DEVICE_CREDENTIAL_UNAVAILABLE' }
-        : pendingStatus(machineId, 'Aktivatsiya so‘rovi qurilmada saqlangan; xavfsiz  hisob maʼlumotlari mavjud emas');
+        : {
+            ...pendingStatus(machineId, 'Aktivatsiya so‘rovi qurilmada saqlangan; xavfsiz hisob maʼlumotlari mavjud emas'),
+            ...(isValidCompanyId(state.credentialCompanyId)
+              ? { deviceCredentialReady: false, deviceCredentialError: 'DEVICE_CREDENTIAL_UNAVAILABLE' }
+              : {})
+          };
     }
     const now = Date.now();
     const lastSubmitted = state.lastSubmittedAt ? Date.parse(state.lastSubmittedAt) : 0;
-    if (!Number.isFinite(lastSubmitted) || now - lastSubmitted > 5 * 60 * 1000) {
+    const needsSubmit = !localStatus.isActivated
+      || Boolean(state.requestToken)
+      || state.credentialCompanyId !== localStatus.companyId
+      || !Number.isFinite(lastSubmitted);
+    if (needsSubmit && (!Number.isFinite(lastSubmitted) || now - lastSubmitted > 5 * 60 * 1000)) {
       const postUrl = activationApiUrl(baseUrl, '/api/activation/requests', allowHttp);
       await send(postUrl, {
         method: 'POST',
@@ -428,7 +518,7 @@ async function checkRemoteActivation(userDataDir, options = {}) {
     if (request.status === 'APPROVED') {
       const persisted = persistVerifiedActivation(userDataDir, machineId, request.activation, options.publicKey);
       if (!persisted.success) return localStatus.isActivated ? localStatus : pendingStatus(machineId, persisted.error);
-      const activationStatus = checkLicenseStatus(userDataDir, options.publicKey);
+      const activationStatus = checkLicenseStatusForMachine(userDataDir, machineId, options.publicKey);
       try {
         const saveCredential = options.storeDeviceCredential || storeDeviceCredential;
         if (readCredential(activationStatus.companyId) !== requestToken) {
@@ -451,7 +541,7 @@ async function checkRemoteActivation(userDataDir, options = {}) {
       }
     }
     if (request.status === 'REVOKED') {
-      const revoked = verifyActivationRecord(machineId, request.activation);
+      const revoked = verifyActivationRecord(machineId, request.activation, options.publicKey);
       if (revoked.valid && revoked.payload.status === 'revoked') {
         if (localStatus.companyId) {
           try { (options.deleteDeviceCredential || deleteDeviceCredential)(localStatus.companyId); } catch {}
@@ -493,10 +583,13 @@ async function requestNewActivation(userDataDir, options = {}) {
   if (current.activationRequestStatus !== 'REJECTED') {
     return { success: false, error: 'ACTIVATION_RESUBMIT_REQUIRES_REJECTION', status: current };
   }
-  try {
-    fs.unlinkSync(activationRequestFilePath(userDataDir, current.machineId));
-  } catch (error) {
-    if (error?.code !== 'ENOENT') return { success: false, error: 'ACTIVATION_REQUEST_RESET_FAILED', status: current };
+  const reqFilePath = activationRequestFilePath(userDataDir, current.machineId);
+  for (const target of [reqFilePath, `${reqFilePath}.bak`]) {
+    try {
+      fs.unlinkSync(target);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return { success: false, error: 'ACTIVATION_REQUEST_RESET_FAILED', status: current };
+    }
   }
   const status = await checkRemoteActivation(userDataDir, options);
   return {

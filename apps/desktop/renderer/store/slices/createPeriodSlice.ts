@@ -7,6 +7,7 @@ import { PrintedPartyRecord, SubmittedTicketRecord } from '../../types/workbook'
 import { formatDateIso, getUzbekMonthName } from '../../utils/formatters';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
 import { createWorkbookCommand, localCommitSyncNotice, submitWorkbookCommand } from '../businessMutations';
+import { appendAuditLog } from '../../features/journal/auditLog';
 
 const defaultStartDate = `${formatDateIso().slice(0, 7)}-01`;
 const defaultPeriodName = getUzbekMonthName(defaultStartDate);
@@ -78,7 +79,10 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
       startDate: newPeriod.startDate
     });
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${newPeriod.name}" davri yaratildi (${newPeriod.startDate}).`));
+      if (sync.success) {
+        appendAuditLog({ id: `period_create_${newPeriod.id}`, amal: 'Yangi oy ochildi', actionType: 'create', obyekt: `${newPeriod.name} (${newPeriod.startDate})` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${newPeriod.name}" davri yaratildi (${newPeriod.startDate}).`));
+      }
       return sync.success;
     }
 
@@ -89,6 +93,7 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
       selectedArchiveData: null
     });
     if (!(await state.saveToDisk({ currentPeriod: newPeriod, companyId: state.licenseStatus?.companyId }))) return false;
+    appendAuditLog({ id: `period_create_${newPeriod.id}`, amal: 'Yangi oy ochildi', actionType: 'create', obyekt: `${newPeriod.name} (${newPeriod.startDate})` });
     state.addNotification('success', 'Yangi davr boshlandi', `"${newPeriod.name}" davri ochildi (${newPeriod.startDate}).`);
     return true;
   },
@@ -108,11 +113,15 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
       startDate: cleanDate
     });
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`Joriy davr "${updated.name}" deb yangilandi.`));
+      if (sync.success) {
+        appendAuditLog({ amal: 'Oy tahrirlandi', actionType: 'edit', obyekt: `${updated.name} (${updated.startDate})` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`Joriy davr "${updated.name}" deb yangilandi.`));
+      }
       return sync.success;
     }
     set({ currentPeriod: updated, payrollValuation: { companyId: state.licenseStatus?.companyId || '', period: null, workers: [], accountingStatus: 'UNAVAILABLE', accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN' } });
     if (!(await state.saveToDisk({ currentPeriod: updated, companyId: state.licenseStatus?.companyId }))) return false;
+    appendAuditLog({ amal: 'Oy tahrirlandi', actionType: 'edit', obyekt: `${updated.name} (${updated.startDate})` });
     state.addNotification('success', 'Davr yangilandi', `Joriy oylik "${updated.name}" deb saqlandi (${updated.startDate}).`);
     return true;
   },
@@ -273,6 +282,7 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
     }, archivePayload);
     if (sync?.handled) {
       if (sync.success) {
+        appendAuditLog({ id: `period_close_${closedPeriod.id}`, vaqt: closedPeriod.closedAt, amal: 'Oy yopildi', actionType: 'edit', obyekt: closedPeriod.name || closedPeriod.id });
         set({ selectedArchiveFilename: null, selectedArchiveData: null });
         state.addNotification(
           'info',
@@ -359,6 +369,7 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
       selectedArchiveData: null
     });
 
+    appendAuditLog({ id: `period_close_${closedPeriod.id}`, vaqt: closedPeriod.closedAt, amal: 'Oy yopildi', actionType: 'edit', obyekt: closedPeriod.name || closedPeriod.id });
     state.addNotification(
       'success',
       'Davr muvaffaqiyatli arxivlandi',

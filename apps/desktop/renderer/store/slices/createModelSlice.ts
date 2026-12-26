@@ -7,6 +7,7 @@ import { triggerDebouncedSave } from '../helpers/debounceSave';
 import { getElectronApi, resolveElectronRuntimeMode } from '../runtimeMode';
 import { createWorkbookCommand, hasFocusedEditableControl, localCommitSyncNotice, preserveWorkbookProjectionDrafts, reloadWorkbookProjection, schedulePostWriteRefresh, submitWorkbookCommand } from '../businessMutations';
 import { formatDateIso } from '../../utils/formatters';
+import { appendAuditLog } from '../../features/journal/auditLog';
 
 async function tryModelMutation(
   state: Pick<WorkbookStore, 'addNotification' | 'licenseStatus'>,
@@ -224,6 +225,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
     if (sync?.handled) {
       if (sync.success) {
         set({ activeSheet: cleanName });
+        appendAuditLog({ amal: "Model qo'shildi", actionType: 'create', obyekt: cleanName });
         state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${cleanName}" modeli yaratildi.`));
       }
       return;
@@ -243,6 +245,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       deletedModelIds: updatedDeletedModelIds,
       companyId: state.licenseStatus?.companyId
     }))) return;
+    appendAuditLog({ amal: "Model qo'shildi", actionType: 'create', obyekt: cleanName });
     state.addNotification(
       'success',
       "Model qo'shildi",
@@ -257,9 +260,11 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       return;
     }
 
+    const deletedModelName = state.models.find((m) => m.id === modelId)?.name || modelId;
     const sync = await tryModelMutation(state, get, set, 'DeactivateModel', modelId, { modelId });
     if (sync?.handled) {
       if (sync.success) {
+        appendAuditLog({ amal: "Model o'chirildi", actionType: 'delete', obyekt: deletedModelName });
         set({ activeSheet: get().models[0]?.name || 'Umumiy' });
         state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice('Model faol ro‘yxatdan olindi; tarixi saqlanadi.'));
       }
@@ -271,6 +276,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
     const nextSheet = updatedModels[0]?.name || 'Umumiy';
     set({ models: updatedModels, activeSheet: nextSheet, deletedModelIds: updatedDeletedModelIds });
     if (!(await get().saveToDisk({ models: updatedModels, deletedModelIds: updatedDeletedModelIds, companyId: state.licenseStatus?.companyId }))) return;
+    appendAuditLog({ amal: "Model o'chirildi", actionType: 'delete', obyekt: deletedModelName });
     state.addNotification('info', "O'chirildi", "Model va uning hisob varag'i o'chirildi.");
   },
 
@@ -302,6 +308,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
         const activeSheet = get().activeSheet;
         if (activeSheet === targetModel.name || activeSheet === targetModel.id || activeSheet === oldId) set({ activeSheet: cleanName });
         else if (activeSheet === targetModel.hisobSheetName || activeSheet === `${oldId}-hisob`) set({ activeSheet: `${cleanName}-hisob` });
+        appendAuditLog({ amal: 'Model nomi o\'zgardi', actionType: 'edit', obyekt: `${targetModel.name} → ${cleanName}` });
         state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`Model nomi "${cleanName}" ga o‘zgartirildi.`));
       }
       return;
@@ -369,6 +376,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       companyId: state.licenseStatus?.companyId
     }))) return;
 
+    appendAuditLog({ amal: 'Model nomi o\'zgardi', actionType: 'edit', obyekt: `${targetModel.name} → ${cleanName}` });
     state.addNotification('success', 'Nomlandi', `Model nomi "${cleanName}" ga o'zgartirildi.`);
   },
 
@@ -415,12 +423,16 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       ? await tryModelMutation(state, get, set, 'UpsertModel', modelId, modelCommandPayload(updatedModel))
       : null;
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`'${cleanOpName}' operatsiyasi modelga qo‘shildi.`));
+      if (sync.success) {
+        appendAuditLog({ amal: "Operatsiya qo'shildi", actionType: 'create', obyekt: `${updatedModel?.name || modelId} · ${cleanOpName} (${rate} so'm)` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`'${cleanOpName}' operatsiyasi modelga qo‘shildi.`));
+      }
       return;
     }
 
     set({ models: updatedModels });
     if (!(await get().saveToDisk({ models: updatedModels, companyId: state.licenseStatus?.companyId }))) return;
+    appendAuditLog({ amal: "Operatsiya qo'shildi", actionType: 'create', obyekt: `${updatedModel?.name || modelId} · ${cleanOpName} (${rate} so'm)` });
     state.addNotification('success', "Qo'shildi", `'${cleanOpName}' bazaga va Excelga qo'shildi!`);
   },
 
@@ -499,6 +511,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
           const saved = await eAPI.TicketDraftSave({ companyId, modelId, form: updatedForms[modelId] });
           if (!saved?.success) state.addNotification('warning', '_TICKET_DRAFT_SAVE_FAILED', saved?.error || 'The updated ticket draft could not be saved.');
         }
+        appendAuditLog({ amal: "Operatsiya o'chirildi", actionType: 'delete', obyekt: `${state.models.find((m) => m.id === modelId)?.name || modelId} · ${cleanOpName}` });
         state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${cleanOpName}" operatsiyasi modeldan olindi.`));
       }
       return;
@@ -510,6 +523,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
     });
 
     if (!(await get().saveToDisk({ models: updatedModels, ticketForms: updatedForms, companyId: state.licenseStatus?.companyId }))) return;
+    appendAuditLog({ amal: "Operatsiya o'chirildi", actionType: 'delete', obyekt: `${state.models.find((m) => m.id === modelId)?.name || modelId} · ${cleanOpName}` });
     state.addNotification('info', "O'chirildi", `"${cleanOpName}" operatsiyasi muvaffaqiyatli o'chirildi.`);
   },
 
@@ -534,11 +548,15 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       ? await tryModelMutation(state, get, set, 'UpsertModel', modelId, modelCommandPayload(updatedModel))
       : null;
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${opName}" stavkasi yangilandi.`));
+      if (sync.success) {
+        appendAuditLog({ amal: "Operatsiya narxi o'zgardi", actionType: 'edit', obyekt: `${updatedModel.name} · ${opName} → ${rate} so'm` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${opName}" stavkasi yangilandi.`));
+      }
       return sync.success;
     }
 
     set({ models: updatedModels });
+    appendAuditLog({ amal: "Operatsiya narxi o'zgardi", actionType: 'edit', obyekt: `${updatedModel.name} · ${opName} → ${rate} so'm` });
     triggerDebouncedSave(() => {
       get().saveToDisk({ models: updatedModels, companyId: state.licenseStatus?.companyId });
       }, 1200, 'model', () => get().licenseStatus === state.licenseStatus);
@@ -571,7 +589,10 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
 
     const sync = await tryModelMutation(state, get, set, 'UpsertModel', modelId, modelCommandPayload(updatedModel));
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${updatedModel.name}" operatsiyalari yangilandi.`));
+      if (sync.success) {
+        appendAuditLog({ amal: 'Operatsiyalar yangilandi', actionType: 'edit', obyekt: `${updatedModel.name} (${updatedModel.operations.length} ta)` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${updatedModel.name}" operatsiyalari yangilandi.`));
+      }
       return sync.success;
     }
 
@@ -579,6 +600,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
     triggerDebouncedSave(() => {
       get().saveToDisk({ models: updatedModels, companyId: state.licenseStatus?.companyId });
     }, 1200, 'model', () => get().licenseStatus === state.licenseStatus);
+    appendAuditLog({ amal: 'Operatsiyalar yangilandi', actionType: 'edit', obyekt: `${updatedModel.name} (${updatedModel.operations.length} ta)` });
     state.addNotification('success', 'Saqlandi', `"${updatedModel.name}" operatsiyalari muvaffaqiyatli saqlandi.`);
     return true;
   },
@@ -648,6 +670,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
           const saved = await eAPI.TicketDraftSave({ companyId, modelId, form: updatedTicketForms[modelId] });
           if (!saved?.success) state.addNotification('warning', '_TICKET_DRAFT_SAVE_FAILED', saved?.error || 'The updated ticket draft could not be saved.');
         }
+        appendAuditLog({ amal: "Operatsiya nomi o'zgardi", actionType: 'edit', obyekt: `${state.models.find((m) => m.id === modelId)?.name || modelId} · ${oldOpName} → ${cleanNewName}` });
         state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice(`"${oldOpName}" nomi modelda yangilandi.`));
       }
       return;
@@ -655,6 +678,7 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
 
     set({ models: updatedModels, ticketForms: updatedTicketForms });
     if (!(await get().saveToDisk({ models: updatedModels, ticketForms: updatedTicketForms, companyId: state.licenseStatus?.companyId }))) return;
+    appendAuditLog({ amal: "Operatsiya nomi o'zgardi", actionType: 'edit', obyekt: `${state.models.find((m) => m.id === modelId)?.name || modelId} · ${oldOpName} → ${cleanNewName}` });
     state.addNotification('success', 'Nom yangilandi', `"${oldOpName}" nomi "${cleanNewName}" ga o'zgartirildi.`);
   },
 
@@ -663,7 +687,14 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
   updateHisobQuantity: async (modelId: string, workerId: number, opName: string, qty: number, source?: { originalTicketId: string; originalEntryId: string }) => {
     const state = get();
     const sync = await tryHisobAdjustment(state, get, set, modelId, workerId, opName, qty, source);
-    if (sync?.handled) return sync.success;
+    if (sync?.handled) {
+      if (sync.success) {
+        const mName = state.models.find((m) => m.id === modelId)?.name || modelId;
+        const wName = state.workers.find((w) => w.id === workerId)?.name || `#${workerId}`;
+        appendAuditLog({ amal: 'Tahrirlandi', actionType: 'edit', obyekt: `${mName} · ${wName} · ${opName} → ${qty}` });
+      }
+      return sync.success;
+    }
     const updatedModels = state.models.map((m) => {
       if (m.id === modelId) {
         const hq = m.hisobQuantities || {};
@@ -685,6 +716,9 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
     });
 
     set({ models: updatedModels });
+    { const mName = state.models.find((m) => m.id === modelId)?.name || modelId;
+      const wName = state.workers.find((w) => w.id === workerId)?.name || `#${workerId}`;
+      appendAuditLog({ amal: 'Tahrirlandi', actionType: 'edit', obyekt: `${mName} · ${wName} · ${opName} → ${qty}` }); }
     triggerDebouncedSave(() => {
       get().saveToDisk({ models: updatedModels, companyId: state.licenseStatus?.companyId }, { skipReconcile: true });
       }, 1200, 'model', () => get().licenseStatus === state.licenseStatus);
@@ -739,7 +773,10 @@ export const createModelSlice: StateCreator<WorkbookStore, [], [], ModelSlice> =
       ? await tryModelMutation(state, get, set, 'UpsertModel', modelId, modelCommandPayload(updatedModel))
       : null;
     if (sync?.handled) {
-      if (sync.success) state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice('Operatsiyalar tartibi yangilandi.'));
+      if (sync.success) {
+        appendAuditLog({ amal: 'Tahrirlandi', actionType: 'edit', obyekt: `${updatedModel?.name || modelId} · Operatsiyalar tartibi` });
+        state.addNotification('info', 'Sinxronlash navbatda', localCommitSyncNotice('Operatsiyalar tartibi yangilandi.'));
+      }
       return;
     }
 

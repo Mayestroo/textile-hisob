@@ -607,6 +607,39 @@ ipcMain.handle('outbox-pending', (event, args) => {
   }
 });
 
+ipcMain.handle('audit-journal-read', (_event, targetCompanyId, options) => {
+  try {
+    const ready = assertRuntimeReady(targetCompanyId);
+    const rawLimit = typeof options?.limit === 'number' ? Math.trunc(options.limit) : 500;
+    const limit = Math.max(1, Math.min(rawLimit || 500, 1000));
+    const rows = ready.db.prepare(`
+      SELECT operation_id, command_type, entity_type, entity_id, payload_json, status, created_at
+      FROM local_outbox
+      WHERE company_id = ?
+        AND status != 'REJECTED'
+        AND command_type NOT IN ('UpdateBatchSettings')
+      ORDER BY created_at DESC, causal_sequence DESC
+      LIMIT ?
+    `).all(ready.companyId, limit);
+    const entries = rows.map((row) => {
+      let payload = null;
+      try { payload = row.payload_json ? JSON.parse(row.payload_json) : null; } catch { payload = null; }
+      return {
+        operationId: row.operation_id,
+        commandType: row.command_type,
+        entityType: row.entity_type,
+        entityId: row.entity_id,
+        status: row.status,
+        createdAt: row.created_at,
+        payload
+      };
+    });
+    return { success: true, entries };
+  } catch (err) {
+    return ErrorResponse(err, 'AUDIT_JOURNAL_READ_FAILED');
+  }
+});
+
 ipcMain.handle('allocation-review-list', (event, args) => {
   try {
     const ready = assertRuntimeReady(typeof args === 'string' ? args : args?.companyId);

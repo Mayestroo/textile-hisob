@@ -52,4 +52,39 @@ describe('hardware id provider', () => {
       .toBe(createHardwareIdProvider({ run, platform: 'win32' })());
     expect(getHardwareId()).toBe(getHardwareId());
   });
+
+  it('does not cache an id when MachineGuid is missing on Windows', () => {
+    let regReady = false;
+    const run = vi.fn((command: string) => {
+      if (command.startsWith('reg')) return regReady ? REG_OUTPUT : '';
+      return WMIC_OUTPUT;
+    });
+    const provider = createHardwareIdProvider({ run, platform: 'win32' });
+    const first = provider.resolve();
+    expect(first.complete).toBe(false);
+    regReady = true;
+    const second = provider.resolve();
+    expect(second.complete).toBe(true);
+    expect(second.id).not.toBe(first.id);
+    expect(provider.resolve().id).toBe(second.id);
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not cache an id when wmic fails with a transient non-timeout error status', () => {
+    let wmicReady = false;
+    const run = vi.fn((command: string) => {
+      if (command.startsWith('reg')) return REG_OUTPUT;
+      if (!wmicReady) throw Object.assign(new Error('WMI service starting'), { status: 0x80041002 });
+      return WMIC_OUTPUT;
+    });
+    const provider = createHardwareIdProvider({ run, platform: 'win32' });
+    const first = provider.resolve();
+    expect(first.complete).toBe(false);
+    wmicReady = true;
+    const second = provider.resolve();
+    expect(second.complete).toBe(true);
+    expect(second.id).not.toBe(first.id);
+    expect(provider.resolve().id).toBe(second.id);
+    expect(run).toHaveBeenCalledTimes(4);
+  });
 });

@@ -313,4 +313,140 @@ describe('Ed25519 license verification', () => {
     expect(recovered).toMatchObject({ isActivated: true, companyId: 'company-a', machineId });
     expect(() => JSON.parse(fs.readFileSync(target, 'utf8'))).not.toThrow();
   });
+
+  it('heals missing license.lic.bak from valid license.lic and avoids rewriting unchanged files', () => {
+    const machineId = license.getHardwareId();
+    const target = path.join(userData, 'license.lic');
+    const backup = path.join(userData, 'license.lic.bak');
+    const signed = record({ machineId });
+    expect(license.persistVerifiedActivation(userData, machineId, signed, publicPem)).toMatchObject({ success: true });
+
+    fs.unlinkSync(backup);
+    expect(license.checkLicenseStatus(userData, publicPem)).toMatchObject({ isActivated: true, machineId });
+    expect(fs.existsSync(backup)).toBe(true);
+
+    const primaryBefore = fs.readFileSync(target, 'utf8');
+    const backupBefore = fs.readFileSync(backup, 'utf8');
+    expect(license.persistVerifiedActivation(userData, machineId, signed, publicPem)).toMatchObject({ success: true });
+    expect(fs.readFileSync(target, 'utf8')).toBe(primaryBefore);
+    expect(fs.readFileSync(backup, 'utf8')).toBe(backupBefore);
+  });
+
+  it('skips creating or posting an activation request when hardware ID is incomplete after cold boot', async () => {
+    const requestJson = vi.fn();
+    const incompleteId = '0000-1111-2222-3333';
+    const status = await license.checkRemoteActivation(userData, {
+      baseUrl: 'https://sync.novdatextile.uz',
+      requestJson,
+      resolveHardwareId: () => ({ id: incompleteId, complete: false }),
+      ...requestTokenStorage
+    });
+
+    expect(status).toMatchObject({ isActivated: false, machineId: incompleteId, hardwareIdIncomplete: true });
+    expect(requestJson).not.toHaveBeenCalled();
+    expect(fs.existsSync(license.activationRequestFilePath(userData, incompleteId))).toBe(false);
+  });
+
+  it('skips periodic POST and request file rewrites once the device is already activated', async () => {
+    const machineId = license.getHardwareId();
+    const signedActivation = record({ machineId });
+    const methods: string[] = [];
+    const storedCredentials = new Map<string, string>();
+    const requestJson = async (url: URL, options: any = {}) => {
+      methods.push(options.method || 'GET');
+      if (options.method === 'POST') {
+        return { success: true, request: { requestId: options.body.requestId, status: 'PENDING' } };
+      }
+      return {
+        success: true,
+        request: {
+          requestId: url.pathname.split('/').pop(),
+          status: 'APPROVED',
+          activation: signedActivation
+        }
+      };
+    };
+    const opts = {
+      baseUrl: 'https://sync.novdatextile.uz',
+      requestJson,
+      publicKey: publicPem,
+      ...requestTokenStorage,
+      storeDeviceCredential: (companyId: string, token: string) => { storedCredentials.set(companyId, token); },
+      readDeviceCredential: (companyId: string) => storedCredentials.get(companyId) || null
+    };
+
+    const first = await license.checkRemoteActivation(userData, opts);
+    expect(first).toMatchObject({ isActivated: true, deviceCredentialReady: true });
+    expect(methods).toEqual(['POST', 'GET']);
+
+    // Force lastSubmittedAt to be old (> 5 min ago) to verify already-activated devices skip POST.
+    const requestFile = license.activationRequestFilePath(userData, machineId);
+    const saved = JSON.parse(fs.readFileSync(requestFile, 'utf8'));
+    saved.lastSubmittedAt = '2020-01-01T00:00:00.000Z';
+    const staleRaw = JSON.stringify(saved);
+    fs.writeFileSync(requestFile, staleRaw);
+    fs.writeFileSync(`${requestFile}.bak`, staleRaw);
+
+    methods.length = 0;
+    const second = await license.checkRemoteActivation(userData, opts);
+    expect(second).toMatchObject({ isActivated: true, deviceCredentialReady: true });
+    expect(methods).toEqual(['GET']);
+    expect(fs.readFileSync(requestFile, 'utf8')).toBe(staleRaw);
+  });
+
+  it('flags missing device credentials when a previously activated device loses its encrypted key', async () => {
+    const machineId = license.getHardwareId();
+    const requestFile = license.activationRequestFilePath(userData, machineId);
+    fs.writeFileSync(requestFile, JSON.stringify({
+      requestId: '11111111-1111-4111-8111-111111111111',
+      machineId,
+      credentialCompanyId: 'company-a',
+      createdAt: '2026-09-21T12:00:00.000Z',
+      lastSubmittedAt: '2026-09-21T12:00:00.000Z'
+    }));
+
+    const status = await license.checkRemoteActivation(userData, {
+      baseUrl: 'https://sync.novdatextile.uz',
+      requestJson: vi.fn(),
+      readDeviceCredential: () => null,
+      ...requestTokenStorage
+    });
+
+    expect(status).toMatchObject({
+      isActivated: false,
+      deviceCredentialReady: false,
+      deviceCredentialError: 'DEVICE_CREDENTIAL_UNAVAILABLE'
+    });
+  });
+
+  it('deletes both primary and backup request files when resubmitting after rejection', async () => {
+    const requestIds: string[] = [];
+    const requestJson = async (url: URL, options: any = {}) => {
+      if (options.method === 'POST') {
+        requestIds.push(options.body.requestId);
+        return { success: true, request: { requestId: options.body.requestId, status: 'PENDING' } };
+      }
+      const reqId = url.pathname.split('/').pop()!;
+      const isFirst = reqId === requestIds[0];
+      return {
+        success: true,
+        request: {
+          requestId: reqId,
+          status: isFirst ? 'REJECTED' : 'PENDING',
+          rejectionReason: isFirst ? 'Noto‘g‘ri korxona' : null
+        }
+      };
+    };
+
+    const result = await license.requestNewActivation(userData, {
+      baseUrl: 'https://sync.novdatextile.uz',
+      requestJson,
+      ...requestTokenStorage
+    });
+
+    expect(result.success).toBe(true);
+    expect(requestIds).toHaveLength(2);
+    expect(requestIds[1]).not.toBe(requestIds[0]);
+    expect(result.status).toMatchObject({ activationRequestStatus: 'PENDING', activationRequestId: requestIds[1] });
+  });
 });
