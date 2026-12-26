@@ -219,4 +219,64 @@ describe('SQLite Projection Reader Adapter (Narrow Read Seam)', () => {
     expect(projection.projections.accounting['model-a']['1'].Sew).toBe(5);
     expect(before).toEqual(after);
   });
+
+  it('uses per-entry allocated qty rather than ticket qty for split tickets in hisobQuantities and projections', () => {
+    const db = databaseManager.getCompanyDatabase(tempUserDataDir, companyId);
+    const now = '2026-12-17T06:03:14.865Z';
+    const ticketId = '22222222-2222-4222-8222-222222222222';
+
+    db.prepare(`
+      INSERT INTO models (
+        id, company_id, name, operations_json, patta_ops_order_json,
+        created_at, updated_at, provenance
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('model-split', companyId, 'Split Model', JSON.stringify([{ id: 'op1', name: 'Pastel yon yopish', rate: 500 }]), '[]', now, now, 'TEST');
+
+    db.prepare(`
+      INSERT INTO workers (id, company_id, name, created_at, updated_at, provenance)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(142, companyId, 'Worker 142', now, now, 'TEST');
+    db.prepare(`
+      INSERT INTO workers (id, company_id, name, created_at, updated_at, provenance)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(178, companyId, 'Worker 178', now, now, 'TEST');
+    db.prepare(`
+      INSERT INTO workers (id, company_id, name, created_at, updated_at, provenance)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(217, companyId, 'Worker 217', now, now, 'TEST');
+
+    db.prepare(`
+      INSERT INTO periods (id, company_id, name, start_date, is_closed, created_at, updated_at, provenance)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+    `).run('period-dec', companyId, '2026-Dekabr oyligi', '2026-12-05', now, now, 'TEST');
+
+    db.prepare(`
+      INSERT INTO tickets (
+        id, company_id, model_id, period_id, party_number, patta_number,
+        qty, status, is_closed, submitted_at, created_at, provenance
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', 0, ?, ?, 'TEST')
+    `).run(ticketId, companyId, 'model-split', 'period-dec', '365', 3405, 662, now, now);
+
+    const insertEntry = db.prepare(`
+      INSERT INTO ticket_entries (
+        id, ticket_id, company_id, op_name, worker_id, worker_name_snapshot,
+        rate_snapshot, qty, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 500, ?, ?)
+    `);
+    insertEntry.run('entry-1', ticketId, companyId, 'Pastel yon yopish', 217, 'Worker 217', 100, now);
+    insertEntry.run('entry-2', ticketId, companyId, 'Pastel yon yopish', 178, 'Worker 178', 170, now);
+    insertEntry.run('entry-3', ticketId, companyId, 'Pastel yon yopish', 142, 'Worker 142', 392, now);
+
+    const projection = projectionReader.loadWorkbookProjectionFromSqlite(db, companyId);
+    const model = projection.models.find((m: any) => m.id === 'model-split');
+
+    expect(model.hisobQuantities).toEqual({
+      '142': { 'Pastel yon yopish': 392 },
+      '178': { 'Pastel yon yopish': 170 },
+      '217': { 'Pastel yon yopish': 100 }
+    });
+    expect(projection.projections.accounting['model-split']['142']['Pastel yon yopish']).toBe(392);
+    expect(projection.projections.accounting['model-split']['178']['Pastel yon yopish']).toBe(170);
+    expect(projection.projections.accounting['model-split']['217']['Pastel yon yopish']).toBe(100);
+  });
 });

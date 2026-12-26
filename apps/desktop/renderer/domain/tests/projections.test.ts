@@ -915,5 +915,53 @@ describe('Phase 2 Step 2 Narrow Correction Pass — Focused Domain Tests', () =>
     expect(origRev).toEqual(origSnapshot);
     expect(origRev.status).toBe('APPROVED');
   });
+
+  it('21. split-ticket entries accumulate entry.qty instead of ticket.qty', () => {
+    const splitTicket: TicketFact = {
+      ticketId: 'split-1',
+      modelId: 'm-1',
+      qty: 662,
+      status: 'CONFIRMED',
+      entries: [
+        { workerId: 217, opName: 'Pastel yon yopish', qty: 100 },
+        { workerId: 178, opName: 'Pastel yon yopish', qty: 170 },
+        { workerId: 142, opName: 'Pastel yon yopish', qty: 392 }
+      ]
+    };
+    const pendingSplit: TicketFact = {
+      ticketId: 'split-2',
+      modelId: 'm-1',
+      qty: 500,
+      status: 'PENDING_SYNC',
+      entries: [
+        { workerId: 142, opName: 'Pastel yon yopish', qty: 200 },
+        { workerId: 217, opName: 'Pastel yon yopish', qty: 300 }
+      ]
+    };
+    const legacyNoEntryQty: TicketFact = {
+      ticketId: 'legacy-1',
+      modelId: 'm-1',
+      qty: 50,
+      status: 'CONFIRMED',
+      entries: [{ workerId: 142, opName: 'Pastel yon yopish' }]
+    };
+
+    const res = buildHisobProjections({ tickets: [splitTicket, pendingSplit, legacyNoEntryQty] });
+    expect(getAccountingQuantity(res, 'm-1', 142, 'Pastel yon yopish')).toBe(442); // 392 + 50
+    expect(getOptimisticQuantity(res, 'm-1', 142, 'Pastel yon yopish')).toBe(642); // 392 + 200 + 50
+    expect(getAccountingQuantity(res, 'm-1', 178, 'Pastel yon yopish')).toBe(170);
+    expect(getAccountingQuantity(res, 'm-1', 217, 'Pastel yon yopish')).toBe(100);
+    expect(getOptimisticQuantity(res, 'm-1', 217, 'Pastel yon yopish')).toBe(400); // 100 + 300
+
+    expect(() => buildHisobProjections({
+      tickets: [{
+        ticketId: 'bad-entry-qty',
+        modelId: 'm-1',
+        qty: 10,
+        status: 'CONFIRMED',
+        entries: [{ workerId: 142, opName: 'Sew', qty: 0 }]
+      }]
+    })).toThrowError(ProjectionValidationError);
+  });
 });
 

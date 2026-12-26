@@ -380,17 +380,19 @@ export function reconcileModelHisobQuantities(
       ticketTotalsByModel[mId] = {};
     }
     const mHq = ticketTotalsByModel[mId];
-    const qty = Number(t.qty) || 0;
-    if (qty <= 0) continue;
+    const ticketQty = Number(t.qty) || 0;
+    if (ticketQty <= 0) continue;
 
     for (const e of t.entries) {
       if (e.workerId === undefined || e.workerId === null || !e.opName) continue;
+      const entryQty = e.qty === undefined || e.qty === null ? ticketQty : (Number(e.qty) || 0);
+      if (entryQty <= 0) continue;
       const targetWorkerId = e.workerId;
 
       if (!mHq[targetWorkerId]) {
         mHq[targetWorkerId] = {};
       }
-      mHq[targetWorkerId][e.opName] = (mHq[targetWorkerId][e.opName] || 0) + qty;
+      mHq[targetWorkerId][e.opName] = (mHq[targetWorkerId][e.opName] || 0) + entryQty;
     }
   }
 

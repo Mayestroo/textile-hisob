@@ -39,6 +39,25 @@ describe('Phase 1 domain corrections', () => {
     expect(result[0].hisobQuantities).toEqual({ 1: { Sew: 3 } });
   });
 
+  it('reconciles split-ticket allocations using entry.qty instead of ticket.qty', () => {
+    const result = reconcileModelHisobQuantities(
+      [model()],
+      [{
+        id: 'ticket-split',
+        modelId: 'model-a',
+        partyNumber: '365',
+        pattaNumber: 3405,
+        qty: 662,
+        entries: [
+          { opName: 'Sew', workerId: 1, qty: 392 },
+          { opName: 'Sew', workerId: 2, qty: 270 }
+        ],
+        submittedAt: 'now'
+      }]
+    );
+    expect(result[0].hisobQuantities).toEqual({ 1: { Sew: 392 }, 2: { Sew: 270 } });
+  });
+
   it('migrates pending form entries when an operation is renamed', async () => {
     const state: any = {
       models: [model()],

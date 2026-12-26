@@ -29,6 +29,7 @@ export type TicketStatus =
 export interface TicketEntryFact {
   workerId: number | string;
   opName: string;
+  qty?: number;
   workerNameSnapshot?: string;
   rateSnapshot?: number;
   brak?: string;
@@ -285,12 +286,15 @@ export function buildHisobProjections(input: BuildProjectionsInput): HisobProjec
       const opName = String(entry.opName || '').trim();
       if (!opName) continue;
 
+      const entryQty = entry.qty === undefined || entry.qty === null
+        ? qty
+        : validateTicketQuantity(entry.qty, t.ticketId);
       const acc = getOrCreateAcc(t.modelId, workerIdStr, opName);
 
       if (t.status === 'CONFIRMED') {
-        acc.confirmedQty += qty;
+        acc.confirmedQty += entryQty;
       } else if (t.status === 'PENDING_SYNC') {
-        acc.pendingQty += qty;
+        acc.pendingQty += entryQty;
       }
     }
   }

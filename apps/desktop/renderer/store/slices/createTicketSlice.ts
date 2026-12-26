@@ -538,7 +538,7 @@ export const createTicketSlice: StateCreator<WorkbookStore, [], [], TicketSlice>
         if (updatedHisobQuantities[entry.workerId]) {
           const currentOps = { ...updatedHisobQuantities[entry.workerId] };
           if (currentOps[entry.opName] !== undefined) {
-            currentOps[entry.opName] = Math.max(0, currentOps[entry.opName] - ticket.qty);
+            currentOps[entry.opName] = Math.max(0, currentOps[entry.opName] - (entry.qty ?? ticket.qty));
             updatedHisobQuantities[entry.workerId] = currentOps;
           }
         }
