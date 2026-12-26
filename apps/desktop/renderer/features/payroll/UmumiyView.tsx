@@ -17,7 +17,7 @@ import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
 import { formatUzbekDate } from '../../utils/formatters';
 import { getElectronApi, resolveElectronRuntimeMode } from '../../store/runtimeMode';
-import { ModelConfig, PayrollValuation, Worker } from '../../types/workbook';
+import { ModelConfig, PayrollValuation, SubmittedTicketRecord, Worker } from '../../types/workbook';
 import { listPayouts, markPayout, PayoutError, WorkerPayout } from './payoutApi';
 
 const VIRTUAL_THRESHOLD = 30;
@@ -608,6 +608,7 @@ interface ClosedPeriodReport {
   models: ModelConfig[];
   workers: Worker[];
   valuation: PayrollValuation;
+  submittedTickets: SubmittedTicketRecord[];
 }
 
 /**
@@ -627,7 +628,10 @@ async function readClosedPeriodReport(companyId: string, periodId: string, model
         return {
           models: Array.isArray(archive.data.models) ? archive.data.models as ModelConfig[] : models,
           workers: archive.data.workers as Worker[],
-          valuation: archive.payrollValuation as PayrollValuation
+          valuation: archive.payrollValuation as PayrollValuation,
+          submittedTickets: Array.isArray(archive.data.submittedTickets)
+            ? archive.data.submittedTickets as SubmittedTicketRecord[]
+            : []
         };
       }
     } catch { /* fall back to the period valuation below */ }
@@ -641,7 +645,8 @@ async function readClosedPeriodReport(companyId: string, periodId: string, model
   return {
     models,
     workers: valuation.workers.map((row) => ({ id: Number(row.workerId), name: String(row.name || `#${row.workerId}`), staj: Number(row.staj || 0) })),
-    valuation
+    valuation,
+    submittedTickets: [] as SubmittedTicketRecord[]
   };
 }
 
@@ -650,6 +655,8 @@ export const UmumiyView: React.FC = () => {
   const models = useWorkbookStore((s) => s.models);
   const currentPeriod = useWorkbookStore((s) => s.currentPeriod);
   const selectedArchiveFilename = useWorkbookStore((s) => s.selectedArchiveFilename);
+  const selectedArchiveData = useWorkbookStore((s) => s.selectedArchiveData);
+  const loadArchivedPeriod = useWorkbookStore((s) => s.loadArchivedPeriod);
   const periods = useWorkbookStore((s) => s.periods);
   const payrollValuation = useWorkbookStore((s) => s.payrollValuation);
   const companyId = useWorkbookStore((s) => s.licenseStatus?.companyId);
@@ -689,11 +696,22 @@ export const UmumiyView: React.FC = () => {
   const [filterMode, setFilterMode] = useState<'all' | 'avans' | 'jarima' | 'manfiy' | 'nol' | 'oklad' | 'magazin' | 'oldi' | 'olmadi'>('all');
 
   // Which month is shown: the open period, or a closed one to look back at.
-  const [viewPeriodId, setViewPeriodId] = useState(currentPeriod.id);
-  useEffect(() => { setViewPeriodId(currentPeriod.id); }, [currentPeriod.id, companyId]);
   const closedPeriods = useMemo(() => periods
     .filter((period) => period.isClosed && period.id !== currentPeriod.id)
     .sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || ''))), [periods, currentPeriod.id]);
+  const [viewPeriodId, setViewPeriodId] = useState(currentPeriod.id);
+  useEffect(() => {
+    if (!selectedArchiveFilename) {
+      setViewPeriodId(currentPeriod.id);
+      return;
+    }
+    const matched = closedPeriods.find((period) =>
+      period.id === selectedArchiveData?.period?.id
+      || period.id === selectedArchiveFilename
+      || period.archiveFilename === selectedArchiveFilename
+    );
+    setViewPeriodId(matched ? matched.id : currentPeriod.id);
+  }, [currentPeriod.id, companyId, selectedArchiveFilename, selectedArchiveData, closedPeriods]);
   const viewingClosed = viewPeriodId !== currentPeriod.id && closedPeriods.some((period) => period.id === viewPeriodId);
   const viewedPeriodId = viewingClosed ? viewPeriodId : currentPeriod.id;
   const viewedPeriod = viewingClosed ? closedPeriods.find((period) => period.id === viewPeriodId) : currentPeriod;
@@ -948,8 +966,27 @@ export const UmumiyView: React.FC = () => {
   }, [openModal]);
 
   const handleOpenWorkerDetail = useCallback((workerId: number) => {
+    if (viewingClosed && viewedPeriod) {
+      if (!activeClosedReport) return;
+      openModal({
+        type: 'worker_detail',
+        workerId,
+        data: {
+          periodContext: {
+            companyId,
+            period: viewedPeriod,
+            workers: activeClosedReport.workers,
+            models: activeClosedReport.models,
+            payrollValuation: activeClosedReport.valuation,
+            submittedTickets: activeClosedReport.submittedTickets,
+            isClosed: true
+          }
+        }
+      });
+      return;
+    }
     openModal({ type: 'worker_detail', workerId });
-  }, [openModal]);
+  }, [openModal, viewingClosed, viewedPeriod, activeClosedReport, companyId]);
 
   const currentRowHeight = isCompact ? ROW_HEIGHT_COMPACT : ROW_HEIGHT_STANDARD;
   const currentHeaderHeight = isCompact ? COLUMN_HEADER_HEIGHT_COMPACT : COLUMN_HEADER_HEIGHT_STANDARD;
@@ -1011,7 +1048,7 @@ export const UmumiyView: React.FC = () => {
           {closedReportError
             ? `Yopilgan oy hisobini o‘qib bo‘lmadi: ${closedReportError}`
             : 'Yopilgan oy: summalarni o‘zgartirib bo‘lmaydi, faqat oylik berilganini belgilash mumkin.'}
-          <button type="button" onClick={() => setViewPeriodId(currentPeriod.id)}>Joriy oyga qaytish</button>
+          <button type="button" onClick={() => { setViewPeriodId(currentPeriod.id); if (selectedArchiveFilename) void loadArchivedPeriod(null); }}>Joriy oyga qaytish</button>
         </div>
       )}
 

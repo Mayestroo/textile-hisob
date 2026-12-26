@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPeriodSlice } from '../createPeriodSlice';
 import { createPattaBatchSlice } from '../createPattaBatchSlice';
 declare const require: (id: string) => any;
@@ -34,6 +34,10 @@ describe(' period legacy-storage boundary', () => {
         getRuntimeMode: vi.fn().mockResolvedValue({ success: true, mode: 'sync' })
       }
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('fails closed without typed  bridges and does not fall back to legacy storage', async () => {
@@ -116,6 +120,7 @@ describe(' period legacy-storage boundary', () => {
       { id: 't2', partyRecordId: 'party-1', pattaNumber: 2, size: 'M', quantity: 50, workerId: 'w2', submittedAt: '2026-09-03T10:00:00.000Z' }
     ];
 
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
     vi.stubGlobal('window', {
       electronAPI: {
         getRuntimeMode: vi.fn().mockResolvedValue({ success: true, mode: 'legacy' }),

@@ -231,4 +231,46 @@ describe('PattaHisobView Butun davr statistics', () => {
     expect(screen.getByRole('tab', { name: /Faol/ }).getAttribute('aria-selected')).toBe('true');
     expect(view.container.querySelector('.patta-hisob-kpis')?.textContent || '').toContain('18 / 20 dona');
   });
+
+  it('hides delete on closed parties and replaces edit/delete with read-only view on closed pattas', async () => {
+    const openModal = vi.fn();
+    useWorkbookStore.setState({ openModal });
+    const view = render(<PattaHisobView />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    // Switch to Yopilgan tab
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: /Yopilgan/ }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    // Expand Model B (contains party-span's closed November patta t-span-1)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Model B/ }));
+    });
+    const partyRow = view.container.querySelector('tr[data-party-id="party-span"]')!;
+    expect(partyRow).toBeTruthy();
+    expect(partyRow.querySelector('.party-del-btn')).toBeNull();
+
+    // Expand party-span to inspect its pattas
+    await act(async () => {
+      fireEvent.click(partyRow);
+    });
+    const ticketRow = view.container.querySelector('tr[data-ticket-id="t-span-1"]')!;
+    expect(ticketRow).toBeTruthy();
+    expect(ticketRow.querySelector('.ticket-act-btn.edit')).toBeNull();
+    expect(ticketRow.querySelector('.ticket-act-btn.del')).toBeNull();
+    const viewBtn = ticketRow.querySelector('.ticket-act-btn.view') as HTMLButtonElement;
+    expect(viewBtn).toBeTruthy();
+
+    fireEvent.click(viewBtn);
+    expect(openModal).toHaveBeenCalledWith({
+      type: 'edit_ticket',
+      data: expect.objectContaining({
+        id: 't-span-1',
+        periodId: 'period-nov',
+        readOnly: true
+      })
+    });
+  });
 });

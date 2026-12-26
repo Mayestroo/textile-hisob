@@ -5,8 +5,23 @@ import { formatMoney } from '../../../engine/formulaEngine';
 import { displayedMoney, payrollDisplay } from '../../../engine/payrollDisplay';
 import { useAuthStore } from '../../../store/authStore';
 import { useWorkbookStore } from '../../../store/workbookStore';
-import { Worker } from '../../../types/workbook';
+import { ModelConfig, PayrollPeriod, PayrollValuation, SubmittedTicketRecord, Worker } from '../../../types/workbook';
 import { formatDateIso, formatTicketDateTime } from '../../../utils/formatters';
+
+interface WorkerDetailPeriodContext {
+  companyId?: string;
+  period: PayrollPeriod;
+  workers: Worker[];
+  models: ModelConfig[];
+  payrollValuation: PayrollValuation;
+  submittedTickets?: SubmittedTicketRecord[];
+  isClosed?: boolean;
+}
+
+const UNAVAILABLE_VALUATION: PayrollValuation = {
+  companyId: '', period: null, workers: [], accountingStatus: 'UNAVAILABLE',
+  accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN'
+};
 
 interface WorkerOperationRecord {
   kind: 'PAYROLL' | 'AUDIT';
@@ -35,22 +50,46 @@ export const WorkerDetailModal: React.FC = () => {
   const modalData = useWorkbookStore((s) => s.modalState.data);
   const closeModal = useWorkbookStore((s) => s.closeModal);
   const openModal = useWorkbookStore((s) => s.openModal);
-  const workers = useWorkbookStore((s) => s.workers);
-  const models = useWorkbookStore((s) => s.models);
-  const submittedTickets = useWorkbookStore((s) => s.submittedTickets);
-  const currentPeriod = useWorkbookStore((s) => s.currentPeriod);
-  const payrollValuation = useWorkbookStore((s) => s.payrollValuation);
+  const storeWorkers = useWorkbookStore((s) => s.workers);
+  const storeModels = useWorkbookStore((s) => s.models);
+  const storeSubmittedTickets = useWorkbookStore((s) => s.submittedTickets);
+  const storeCurrentPeriod = useWorkbookStore((s) => s.currentPeriod);
+  const storePayrollValuation = useWorkbookStore((s) => s.payrollValuation);
   const licenseCompanyId = useWorkbookStore((s) => s.licenseStatus?.companyId);
   const authState = useAuthStore();
   const authCompanyId = authState.companyId;
   const authUserId = authState.user?.uid || '';
   const authRole = authState.role || '';
   const companyId = licenseCompanyId || authCompanyId;
-  const periodId = currentPeriod.id;
+  const rawPeriodContext = modalData?.periodContext as WorkerDetailPeriodContext | undefined;
+  const hasPeriodContext = Boolean(rawPeriodContext);
+  const periodContextMatchesCompany = Boolean(
+    rawPeriodContext && (!rawPeriodContext.companyId || !companyId || rawPeriodContext.companyId === companyId)
+  );
+  const isViewingClosedContext = hasPeriodContext && Boolean(rawPeriodContext?.isClosed || rawPeriodContext?.period?.isClosed);
+  const activePeriod: PayrollPeriod = hasPeriodContext
+    ? (periodContextMatchesCompany ? rawPeriodContext!.period : { id: '', name: '', startDate: '', isClosed: true })
+    : storeCurrentPeriod;
+  const workers = hasPeriodContext
+    ? (periodContextMatchesCompany ? rawPeriodContext!.workers || [] : [])
+    : storeWorkers;
+  const models = hasPeriodContext
+    ? (periodContextMatchesCompany ? rawPeriodContext!.models || [] : [])
+    : storeModels;
+  const submittedTickets = hasPeriodContext
+    ? (periodContextMatchesCompany ? rawPeriodContext!.submittedTickets || [] : [])
+    : storeSubmittedTickets;
+  const payrollValuation = hasPeriodContext
+    ? (periodContextMatchesCompany ? rawPeriodContext!.payrollValuation : UNAVAILABLE_VALUATION)
+    : storePayrollValuation;
+  const periodId = activePeriod.id;
   const licenseStatus = useWorkbookStore((s) => s.licenseStatus);
   const selectedArchiveFilename = useWorkbookStore((s) => s.selectedArchiveFilename);
   const selectedArchiveData = useWorkbookStore((s) => s.selectedArchiveData);
-  const detailPeriodId = selectedArchiveFilename ? selectedArchiveData?.period?.id || '' : periodId;
+  const detailPeriodId = hasPeriodContext
+    ? periodId
+    : (selectedArchiveFilename ? selectedArchiveData?.period?.id || '' : periodId);
+  const isReadOnlyPeriod = Boolean(activePeriod.isClosed || isViewingClosedContext || (!hasPeriodContext && selectedArchiveFilename));
   const canEditTickets = authState.permissions.includes('edit:patta');
   const [jumpError, setJumpError] = useState('');
   const displayWorkers = useMemo(() => {
@@ -106,7 +145,7 @@ export const WorkerDetailModal: React.FC = () => {
     } as Worker;
   }, [isOpen, workers, workerId, payrollValuation, display.masterReport]);
 
-  const detailScope = JSON.stringify([companyId || '', detailPeriodId, selectedArchiveFilename || '', workerId || '', licenseStatus?.activationId || '', licenseStatus?.machineId || '', licenseStatus?.role || '', authUserId, authRole, modalModelId || '', modalOpName || '']);
+  const detailScope = JSON.stringify([companyId || '', detailPeriodId, hasPeriodContext ? `period:${detailPeriodId}` : (selectedArchiveFilename || ''), workerId || '', licenseStatus?.activationId || '', licenseStatus?.machineId || '', licenseStatus?.role || '', authUserId, authRole, modalModelId || '', modalOpName || '']);
   const detailFilterKey = `worker-detail:filters:${detailScope}`;
   const defaults = useMemo(() => ({
     searchQuery: '',
@@ -154,7 +193,7 @@ export const WorkerDetailModal: React.FC = () => {
     const companyAtOpen = companyId;
     const periodAtOpen = periodId;
     const activationAtOpen = licenseStatus?.activationId || licenseStatus?.machineId || '';
-    if (!ticket || ticket.id !== ticketId || !activeCompany || activeCompany !== companyAtOpen
+    if (hasPeriodContext || isReadOnlyPeriod || !ticket || ticket.id !== ticketId || !activeCompany || activeCompany !== companyAtOpen
       || ((ticket as any).companyId && (ticket as any).companyId !== companyAtOpen)
       || (state.payrollValuation.companyId && state.payrollValuation.companyId !== companyAtOpen)
       || ticket.periodId !== periodAtOpen || state.currentPeriod.id !== periodAtOpen
@@ -172,7 +211,7 @@ export const WorkerDetailModal: React.FC = () => {
         }
       }
     });
-  }, [companyId, periodId, licenseStatus?.activationId, licenseStatus?.machineId, canEditTickets, openModal, workerId]);
+  }, [hasPeriodContext, isReadOnlyPeriod, companyId, periodId, licenseStatus?.activationId, licenseStatus?.machineId, canEditTickets, openModal, workerId]);
 
   React.useEffect(() => {
     if (detailFilters.scope !== detailScope) setDetailFilters({ scope: detailScope, ...initialDetailFilters() });
@@ -195,13 +234,15 @@ export const WorkerDetailModal: React.FC = () => {
 
   const operationRecords = useMemo<WorkerOperationRecord[]>(() => {
     if (!isOpen || !workerId || !detailPeriodId
-      || (!selectedArchiveFilename && payrollValuation.companyId && companyId && payrollValuation.companyId !== companyId)) return [];
+      || ((hasPeriodContext || !selectedArchiveFilename) && payrollValuation.companyId && companyId && payrollValuation.companyId !== companyId)) return [];
 
     const records: WorkerOperationRecord[] = [];
     const modelMetaMap = new Map(display.displayModels.map((m: any) => [m.id, m.name || m.id]));
     const modelIdByName = new Map(display.displayModels.map((m: any) => [m.name, m.id]));
-    const scopedTickets = selectedArchiveFilename ? selectedArchiveData?.submittedTickets || [] : submittedTickets || [];
-    const isOpenCurrentPeriod = !selectedArchiveFilename && !currentPeriod.isClosed && detailPeriodId === currentPeriod.id;
+    const scopedTickets = hasPeriodContext
+      ? submittedTickets
+      : (selectedArchiveFilename ? selectedArchiveData?.submittedTickets || [] : submittedTickets || []);
+    const isOpenCurrentPeriod = !hasPeriodContext && !selectedArchiveFilename && !storeCurrentPeriod.isClosed && detailPeriodId === storeCurrentPeriod.id;
 
     for (const ticket of scopedTickets) {
       if (ticket.periodId !== detailPeriodId || ((ticket as any).companyId && (ticket as any).companyId !== companyId)) continue;
@@ -243,14 +284,14 @@ export const WorkerDetailModal: React.FC = () => {
     }
 
     return records;
-  }, [isOpen, workerId, display.displayModels, display.ready, display.operationRates, submittedTickets, detailPeriodId, companyId, selectedArchiveFilename, selectedArchiveData, payrollValuation.companyId, currentPeriod.isClosed, currentPeriod.id]);
+  }, [isOpen, workerId, display.displayModels, display.ready, display.operationRates, submittedTickets, detailPeriodId, companyId, hasPeriodContext, selectedArchiveFilename, selectedArchiveData, payrollValuation.companyId, storeCurrentPeriod.isClosed, storeCurrentPeriod.id]);
 
   const payrollRecords = useMemo<WorkerOperationRecord[]>(() => {
     const hasPriorPeriodTickets = submittedTickets.some((ticket) => Boolean(ticket.periodId) && ticket.periodId !== periodId
       && (!(ticket as any).companyId || (ticket as any).companyId === companyId));
     const hasPriorCompanyTickets = submittedTickets.some((ticket) => Boolean((ticket as any).companyId)
       && Boolean(companyId) && (ticket as any).companyId !== companyId);
-    if (!isOpen || !workerId || selectedArchiveFilename || (!display.ready && (hasPriorPeriodTickets || hasPriorCompanyTickets))
+    if (!isOpen || !workerId || (!hasPeriodContext && selectedArchiveFilename) || (!display.ready && (hasPriorPeriodTickets || hasPriorCompanyTickets))
       || (payrollValuation.period?.periodId && payrollValuation.period.periodId !== periodId)
       || (payrollValuation.companyId && companyId && payrollValuation.companyId !== companyId)) return [];
     return display.displayModels.flatMap((model: any) => model.operations.flatMap((op: any) => {
@@ -259,12 +300,12 @@ export const WorkerDetailModal: React.FC = () => {
       if (amount === 0 && qty === 0) return [];
       return [{
         kind: 'PAYROLL' as const, id: `payroll_${model.id}_${workerId}_${op.name}`, ticketId: 'PAYROLL',
-        periodId, submittedAt: `Davr: ${currentPeriod.name}`, konveyer: '—', modelId: model.id, modelName: model.name,
+        periodId, submittedAt: `Davr: ${activePeriod.name}`, konveyer: '—', modelId: model.id, modelName: model.name,
         partyNumber: '—', pattaNumber: 0, size: '—', color: '—', opName: op.name,
         rate: display.operationRates[model.id]?.[op.name] ?? null, qty, summa: amount
       }];
     }));
-  }, [isOpen, workerId, display, periodId, currentPeriod.name, selectedArchiveFilename, payrollValuation.period, payrollValuation.companyId, companyId, submittedTickets]);
+  }, [isOpen, workerId, display, periodId, activePeriod.name, hasPeriodContext, selectedArchiveFilename, payrollValuation.period, payrollValuation.companyId, companyId, submittedTickets]);
 
   const allRecords = useMemo(() => [...payrollRecords, ...operationRecords], [payrollRecords, operationRecords]);
   const workerHasUnknownMoney = !display.ready
@@ -482,7 +523,7 @@ export const WorkerDetailModal: React.FC = () => {
 
     const csvContent = '\uFEFF' + [
       toCsvCell(`Ishchi: ${worker.name} (ID: ${worker.id})`),
-      toCsvCell(`Davr: ${currentPeriod.name} (${periodId})`),
+      toCsvCell(`Davr: ${activePeriod.name} (${periodId})`),
       toCsvCell(`Hisob holati: ${display.label || 'Tasdiqlangan davr qiymati'}`),
       toCsvCell(`Piecework ish haqi: ${payrollWorker && !workerHasUnknownMoney ? displayedMoney(payrollWorker.pieceworkGross, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
       toCsvCell(`Oklad (piecework ustiga qo‘shilgan): ${payrollWorker && manualMoneyReady ? displayedMoney(payrollWorker.oklad, display.ready, display.incomplete) : 'Noma’lum'} so‘m`),
@@ -562,9 +603,9 @@ export const WorkerDetailModal: React.FC = () => {
   const sizeColorLabel = (r: WorkerOperationRecord) => [r.size, r.color].filter((part) => part && part !== '—').join(' · ') || '—';
 
   const initials = worker.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '#';
-  const periodLabel = selectedArchiveFilename
+  const periodLabel = !hasPeriodContext && selectedArchiveFilename
     ? `Arxiv: ${selectedArchiveData?.period?.name || selectedArchiveFilename}`
-    : `Davr: ${currentPeriod.name}`;
+    : `Davr: ${activePeriod.name || periodId}`;
   const showOpStrip = displayOp !== '—' && !displayOp.startsWith('Barcha operatsiyalar');
   const filteredEmpty = filteredRecords.length === 0 && allRecords.length > 0 && hasActiveFilters;
 
@@ -628,7 +669,7 @@ export const WorkerDetailModal: React.FC = () => {
               </div>
               <div className="e3-detail-subtitle">
                 <span className="e3-detail-period-chip">{periodLabel}</span>
-                {(currentPeriod.isClosed || selectedArchiveFilename) && (
+                {isReadOnlyPeriod && (
                   <span className="e3-detail-closed-chip">Faqat ko‘rish</span>
                 )}
                 <span>Bajarilgan operatsiyalar, pattalar va ish haqi tafsilotlari</span>
@@ -888,7 +929,7 @@ export const WorkerDetailModal: React.FC = () => {
                 {filteredRecords.map((r, idx) => {
                   const partyPattaText = getPartyPattaLabel(r);
                   const isPayroll = r.kind === 'PAYROLL';
-                  const canEdit = !isPayroll && canEditTickets && r.periodId === detailPeriodId && !selectedArchiveFilename && !currentPeriod.isClosed;
+                  const canEdit = !isPayroll && canEditTickets && r.periodId === detailPeriodId && !isReadOnlyPeriod;
                   const lineSum = isPayroll ? r.summa : (r.summa ?? (r.qty && r.rate ? r.qty * r.rate : null));
                   const when = splitDateTime(r.submittedAt);
 

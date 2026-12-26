@@ -63,4 +63,131 @@ describe('WorkerDetailModal open-period patta rate display', () => {
     expect(auditRow.querySelector('.e3-col-qty')!.textContent).toBe('40');
     expect(auditRow.querySelector('.e3-col-sum')!.textContent).toContain(formatMoney(60000));
   });
+
+  it('shows closed-period context data read-only instead of the current open month', () => {
+    useWorkbookStore.setState({
+      modalState: {
+        type: 'worker_detail',
+        workerId: 1,
+        data: {
+          periodContext: {
+            companyId: 'company-one',
+            period: { id: 'period-closed', name: 'Avgust', startDate: '2026-08-01', endDate: '2026-08-31', isClosed: true },
+            workers: [{ id: 1, name: 'Ali (Avgust)', staj: 0, avans: 10000, jarima: 0 }],
+            models: [{
+              id: 'model-aug', name: 'AvgustModel', hisobSheetName: 'AvgustModel-hisob', title: 'AvgustModel',
+              party: '', color: '', size: '', pattaOpsOrder: ['Tikish'],
+              operations: [{ id: 'op-aug', name: 'Tikish', rate: 2000 }], hisobQuantities: { 1: { Tikish: 15 } }
+            }],
+            submittedTickets: [{
+              id: 'ticket-aug', modelId: 'model-aug', periodId: 'period-closed', partyNumber: '9',
+              pattaNumber: 33, qty: 15, status: 'CONFIRMED', submittedAt: '2026-08-18 14:20',
+              entries: [{ entryId: 'entry-aug', opName: 'Tikish', workerId: 1, qty: 15, rateSnapshot: 2000 }]
+            }],
+            payrollValuation: {
+              companyId: 'company-one',
+              period: { periodId: 'period-closed', periodName: 'Avgust', isClosed: true },
+              workers: [{
+                workerId: 1, workerName: 'Ali (Avgust)', pieceworkGross: 30000, oklad: 0, gross: 30000,
+                foiz: 300, magazin: 0, staj: 0, avans: 10000, jarima: 0, net: 19700,
+                models_breakdown: { 'model-aug': { name: 'AvgustModel', earnings: 30000, operations: [{ name: 'Tikish', qty: 15, amount: 30000 }] } }
+              }],
+              accountingStatus: 'COMPLETE',
+              accountingReasons: [],
+              syncStatus: 'CURRENT',
+              tariffs: [{ id: 'model-aug', operations: [{ name: 'Tikish', rate: 2000 }] }]
+            },
+            isClosed: true
+          }
+        }
+      } as any
+    });
+
+    render(<WorkerDetailModal />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('Davr: Avgust');
+    expect(dialog.textContent).toContain('Faqat ko‘rish');
+    expect(dialog.textContent).toContain('Ali (Avgust)');
+    expect(dialog.textContent).toContain('AvgustModel');
+    expect(dialog.textContent).not.toContain('DZ_Cayshab');
+    expect(dialog.textContent).not.toContain('Davr: Sentyabr');
+    expect(dialog.querySelector('.e3-detail-kpi-sof')!.textContent).toContain(formatMoney(19700));
+    expect(dialog.querySelectorAll('[data-ticket-edit-link]')).toHaveLength(0);
+    const auditRow = Array.from(dialog.querySelectorAll('tbody tr')).find((tr) => !tr.classList.contains('is-payroll'))!;
+    expect(auditRow).toBeTruthy();
+    expect(auditRow.querySelector('.e3-col-party')!.textContent).toContain('9 / #33');
+    expect(auditRow.querySelector('.e3-col-qty')!.textContent).toBe('15');
+    expect(auditRow.querySelector('.e3-col-sum')!.textContent).toContain(formatMoney(30000));
+  });
+
+  it('does not leak open-period tickets when a closed-period context has empty submittedTickets', () => {
+    useWorkbookStore.setState({
+      modalState: {
+        type: 'worker_detail',
+        workerId: 1,
+        data: {
+          periodContext: {
+            companyId: 'company-one',
+            period: { id: 'period-closed', name: 'Avgust', startDate: '2026-08-01', endDate: '2026-08-31', isClosed: true },
+            workers: [{ id: 1, name: 'Ali', staj: 0, avans: 0, jarima: 0 }],
+            models: [],
+            submittedTickets: [],
+            payrollValuation: {
+              companyId: 'company-one',
+              period: { periodId: 'period-closed', periodName: 'Avgust', isClosed: true },
+              workers: [{
+                workerId: 1, workerName: 'Ali', pieceworkGross: 30000, oklad: 0, gross: 30000,
+                foiz: 300, magazin: 0, staj: 0, avans: 0, jarima: 0, net: 29700,
+                models_breakdown: { 'model-aug': { name: 'AvgustModel', earnings: 30000, operations: [{ name: 'Tikish', qty: 15, amount: 30000 }] } }
+              }],
+              accountingStatus: 'COMPLETE',
+              accountingReasons: [],
+              syncStatus: 'CURRENT',
+              tariffs: [{ id: 'model-aug', operations: [{ name: 'Tikish', rate: 2000 }] }]
+            },
+            isClosed: true
+          }
+        }
+      } as any
+    });
+
+    render(<WorkerDetailModal />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('AvgustModel');
+    expect(dialog.textContent).not.toContain('DZ_Cayshab');
+    const auditRows = Array.from(dialog.querySelectorAll('tbody tr')).filter((tr) => !tr.classList.contains('is-payroll'));
+    expect(auditRows).toHaveLength(0);
+  });
+
+  it('does not leak another company or current month when periodContext.companyId mismatches', () => {
+    useWorkbookStore.setState({
+      modalState: {
+        type: 'worker_detail',
+        workerId: 1,
+        data: {
+          periodContext: {
+            companyId: 'other-company',
+            period: { id: 'period-closed', name: 'Avgust', startDate: '2026-08-01', endDate: '2026-08-31', isClosed: true },
+            workers: [{ id: 1, name: 'Secret Worker', staj: 0, avans: 0, jarima: 0 }],
+            models: [],
+            submittedTickets: [],
+            payrollValuation: {
+              companyId: 'other-company',
+              period: { periodId: 'period-closed', periodName: 'Avgust', isClosed: true },
+              workers: [{ workerId: 1, workerName: 'Secret Worker', gross: 99999, net: 99999, models_breakdown: {} }],
+              accountingStatus: 'COMPLETE', accountingReasons: [], syncStatus: 'CURRENT'
+            },
+            isClosed: true
+          }
+        }
+      } as any
+    });
+
+    render(<WorkerDetailModal />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).not.toContain('Secret Worker');
+    expect(dialog.textContent).not.toContain('DZ_Cayshab');
+    expect(dialog.textContent).not.toContain('Davr: Sentyabr');
+    expect(dialog.querySelector('.e3-detail-kpi-sof')!.textContent).toContain('Noma’lum');
+  });
 });

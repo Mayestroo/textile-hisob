@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useWorkbookStore } from '../../../store/workbookStore';
-import { X, Check, AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { X, Check, AlertCircle, Plus, Trash2, Lock } from 'lucide-react';
 import { formatMoney } from '../../../engine/formulaEngine';
 import { payrollDisplay } from '../../../engine/payrollDisplay';
 import { SubmittedTicketRecord } from '../../../types/workbook';
@@ -19,6 +19,7 @@ export const EditSubmittedTicketModal: React.FC = () => {
   const licenseStatus = useWorkbookStore((s) => s.licenseStatus);
   const currentPeriod = useWorkbookStore((s) => s.currentPeriod);
   const selectedArchiveFilename = useWorkbookStore((s) => s.selectedArchiveFilename);
+  const selectedArchiveData = useWorkbookStore((s) => s.selectedArchiveData);
   const payrollValuation = useWorkbookStore((s) => s.payrollValuation);
   const payrollCompanyId = payrollValuation?.companyId;
   const authCompanyId = useAuthStore((s) => s.companyId);
@@ -32,24 +33,51 @@ export const EditSubmittedTicketModal: React.FC = () => {
   const authRole = useAuthStore((s) => s.role || '');
 
   const isOpen = modalType === 'edit_ticket';
+  const isReadOnly = Boolean((modalData as any)?.readOnly);
   const returnToWorkerDetail = Number((modalData as any)?.returnToWorkerDetail);
   const closeTicketModal = useCallback(() => {
     if (Number.isSafeInteger(returnToWorkerDetail) && returnToWorkerDetail > 0) openModal({ type: 'worker_detail', workerId: returnToWorkerDetail, data: { focusTicketId: modalData?.id } });
     else closeModal();
-  }, [returnToWorkerDetail, openModal, closeModal]);
+  }, [returnToWorkerDetail, openModal, closeModal, modalData?.id]);
 
-  // Find the ticket from state to ensure fresh data
+  // Find the ticket from state to ensure fresh data; in read-only view, fall back to archive or passed snapshot.
   const ticket = useMemo(() => {
     if (!isOpen || !modalData) return null;
+    if (isReadOnly) {
+      return submittedTickets.find((s) => s.id === modalData.id)
+        || selectedArchiveData?.submittedTickets?.find((s) => s.id === modalData.id)
+        || modalData;
+    }
     return submittedTickets.find((s) => s.id === modalData.id) || null;
-  }, [isOpen, modalData, submittedTickets]);
+  }, [isOpen, modalData, isReadOnly, submittedTickets, selectedArchiveData]);
 
   const model = useMemo(() => {
     if (!ticket) return null;
-    return models.find((m) => m.id === ticket.modelId || m.name === ticket.modelId) || null;
-  }, [ticket, models]);
+    const live = models.find((m) => m.id === ticket.modelId || m.name === ticket.modelId);
+    if (live) return live;
+    if (!isReadOnly) return null;
+    const archived = selectedArchiveData?.models?.find((m) => m.id === ticket.modelId || m.name === ticket.modelId);
+    if (archived) return archived;
+    const fallbackOps = Array.from(new Set((ticket.entries || []).map((entry) => entry.opName))).map((name, index) => ({
+      id: `readonly-op-${index}`,
+      name,
+      rate: ticket.entries?.find((entry) => entry.opName === name)?.rateSnapshot ?? (null as unknown as number)
+    }));
+    return {
+      id: ticket.modelId,
+      name: ticket.modelId,
+      hisobSheetName: `${ticket.modelId}-hisob`,
+      title: ticket.modelId,
+      party: '',
+      color: '',
+      size: '',
+      pattaOpsOrder: fallbackOps.map((op) => op.name),
+      operations: fallbackOps,
+      hisobQuantities: {}
+    };
+  }, [ticket, models, isReadOnly, selectedArchiveData]);
   const jumpContext = (modalData as any)?.jumpContext;
-  const jumpContextInvalid = Boolean(jumpContext && (
+  const jumpContextInvalid = Boolean(!isReadOnly && jumpContext && (
     jumpContext.companyId !== (licenseStatus?.companyId || useAuthStore.getState().companyId)
     || ((ticket as any)?.companyId && (ticket as any).companyId !== jumpContext.companyId)
     || (payrollCompanyId && jumpContext.companyId !== payrollCompanyId)
@@ -70,10 +98,20 @@ export const EditSubmittedTicketModal: React.FC = () => {
     for (const w of workers) {
       map.set(w.id, w.name);
     }
+    if (isReadOnly) {
+      for (const w of selectedArchiveData?.workers || []) {
+        if (!map.has(w.id)) map.set(w.id, w.name);
+      }
+      for (const entry of ticket?.entries || []) {
+        if (entry.workerId && entry.workerNameSnapshot && !map.has(entry.workerId)) {
+          map.set(entry.workerId, entry.workerNameSnapshot);
+        }
+      }
+    }
     return map;
-  }, [workers]);
+  }, [workers, isReadOnly, selectedArchiveData, ticket]);
 
-  const periodEditClosed = Boolean(currentPeriod?.isClosed || selectedArchiveFilename || (ticket?.periodId && ticket.periodId !== currentPeriod?.id));
+  const periodEditClosed = Boolean(isReadOnly || currentPeriod?.isClosed || selectedArchiveFilename || (ticket?.periodId && ticket.periodId !== currentPeriod?.id));
 
   // Open-period work uses the current period's authoritative tariff; closed/unready views fall back to the saved ticket rate.
   const operationsList = useMemo(() => {
@@ -130,36 +168,44 @@ export const EditSubmittedTicketModal: React.FC = () => {
   }) || [], [model, allocations, ticketQty]);
 
   if (!isOpen) return null;
-  if (jumpContextInvalid || periodEditClosed || !ticket || !model || !canEditTickets) return <div role="alert" className="modal-overlay phase-c-dialog" style={{ zIndex: 9999, padding: 20 }}>
+  if (!ticket || !model || (!isReadOnly && (jumpContextInvalid || periodEditClosed || !canEditTickets))) return <div role="alert" className="modal-overlay phase-c-dialog" style={{ zIndex: 9999, padding: 20 }}>
     <div className="modal-card" style={{ padding: 24, maxWidth: 520 }}>
       <p>Patta tahrirlash ochilmadi: tanlangan patta topilmadi yoki kompaniya, davr, arxiv holati yoxud ruxsat o‘zgardi.</p>
       <button className="soft-btn" onClick={closeTicketModal}>Yopish</button>
     </div>
   </div>;
 
+  const resolveRowRate = (opName: string, snapshot?: number) => {
+    if (isReadOnly && snapshot !== undefined && snapshot !== null && Number.isFinite(Number(snapshot))) {
+      return Number(snapshot);
+    }
+    const op = operationsList.find((item) => item.name === opName);
+    return op?.rate ?? (snapshot !== undefined && snapshot !== null && Number.isFinite(Number(snapshot)) ? Number(snapshot) : null);
+  };
+
   // Calculate live total sum for assigned operations
   let liveTotalAmount = 0;
   let assignedOpsCount = 0;
   let unknownRateCount = 0;
 
-  for (const op of operationsList) {
-    const rows = allocations.filter((entry) => entry.opName === op.name);
-    for (const row of rows) {
+  for (const row of allocations) {
     const wId = row.workerId ? parseInt(row.workerId, 10) : null;
     if (wId && workerMap.has(wId)) {
-      if (op.rate !== null) liveTotalAmount += op.rate * (Number(row.qty) || 0);
+      const rate = resolveRowRate(row.opName, row.rateSnapshot);
+      if (rate !== null) liveTotalAmount += rate * (Number(row.qty) || 0);
       else unknownRateCount++;
       assignedOpsCount++;
-    }
     }
   }
 
   const updateAllocation = (key: string, field: 'opName' | 'workerId' | 'qty', val: string) => {
+    if (isReadOnly) return;
     setAllocations((prev) => prev.map((row) => row.key === key ? { ...row, [field]: val.trim() } : row));
     if (errorMsg) setErrorMsg(null);
   };
 
   const handleSave = async () => {
+    if (isReadOnly) return;
     setErrorMsg(null);
     const latest = useWorkbookStore.getState();
     const actor = useAuthStore.getState();
@@ -250,7 +296,7 @@ export const EditSubmittedTicketModal: React.FC = () => {
           <div className="ticket-edit-heading">
             <div className="ticket-edit-title-row">
               <h2 id="ticket-edit-title" style={{ fontSize: '20px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                Patta #{ticket.pattaNumber} ni tahrirlash
+                {isReadOnly ? `Patta #${ticket.pattaNumber}` : `Patta #${ticket.pattaNumber} ni tahrirlash`}
               </h2>
               <span style={{
                 background: '#f59e0b',
@@ -262,6 +308,22 @@ export const EditSubmittedTicketModal: React.FC = () => {
               }}>
                 Partiya {ticket.partyNumber}
               </span>
+              {isReadOnly && (
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  background: '#ede9fe',
+                  color: '#6d28d9',
+                  padding: '2px 8px',
+                  borderRadius: 'var(--radius-full)',
+                  fontSize: '13.5px',
+                  fontWeight: 700
+                }}>
+                  <Lock size={12} />
+                  Faqat ko‘rish
+                </span>
+              )}
             </div>
             <div style={{ fontSize: '15px', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span>Model: <strong style={{ color: 'var(--text-primary)' }}>{model.name}</strong></span>
@@ -278,7 +340,7 @@ export const EditSubmittedTicketModal: React.FC = () => {
 
           <button
             type="button"
-            aria-label="Tahrirlash oynasini yopish"
+            aria-label={isReadOnly ? "Ko'rish oynasini yopish" : "Tahrirlash oynasini yopish"}
             onClick={closeTicketModal}
             className="soft-btn"
             style={{
@@ -317,7 +379,9 @@ export const EditSubmittedTicketModal: React.FC = () => {
         {/* Allocation editor with a separate scroll area on narrow screens. */}
         <div className="ticket-edit-body">
           <div style={{ fontSize: '15px', color: 'var(--text-muted)', marginBottom: '10px' }}>
-            ℹ️ Xato kiritilgan operatsiyalarda kerakli <strong>Ishchi ID raqamini</strong> o'zgartiring. Saqlanganda ish sonlari va summalar butun tizim bo'ylab avtomatik yangilanadi.
+            {isReadOnly
+              ? 'Bu patta yopilgan davrga tegishli — ma’lumotlar faqat ko‘rish uchun.'
+              : <>ℹ️ Xato kiritilgan operatsiyalarda kerakli <strong>Ishchi ID raqamini</strong> o'zgartiring. Saqlanganda ish sonlari va summalar butun tizim bo'ylab avtomatik yangilanadi.</>}
           </div>
 
           <div className="ticket-edit-table-scroll" role="region" aria-label="Ishchi taqsimotlari" tabIndex={0}>
@@ -325,7 +389,7 @@ export const EditSubmittedTicketModal: React.FC = () => {
             <colgroup>
               <col style={{ width: 48 }} /><col style={{ width: 240 }} /><col style={{ width: 120 }} />
               <col style={{ width: 100 }} /><col /><col style={{ width: 104 }} />
-              <col style={{ width: 140 }} /><col style={{ width: 56 }} />
+              <col style={{ width: 140 }} />{!isReadOnly && <col style={{ width: 56 }} />}
             </colgroup>
             <thead>
               <tr style={{ background: 'var(--bg-surface-subtle)', borderBottom: '2px solid var(--border-subtle)', height: '34px' }}>
@@ -336,18 +400,18 @@ export const EditSubmittedTicketModal: React.FC = () => {
                 <th style={{ textAlign: 'left', paddingLeft: '12px', color: 'var(--text-secondary)' }}>Ishchi F.I.O</th>
                 <th style={{ width: '90px', textAlign: 'center', color: 'var(--text-secondary)' }}>Dona</th>
                 <th style={{ width: '115px', textAlign: 'right', paddingRight: '12px', color: 'var(--text-secondary)' }}>Summa</th>
-                <th><span className="ticket-edit-sr-only">Amallar</span></th>
+                {!isReadOnly && <th><span className="ticket-edit-sr-only">Amallar</span></th>}
               </tr>
             </thead>
             <tbody>
               {allocations.map((row, idx) => {
-                const op = operationsList.find((item) => item.name === row.opName);
+                const rate = resolveRowRate(row.opName, row.rateSnapshot);
                 const valStr = row.workerId || '';
                 const wId = valStr ? parseInt(valStr, 10) : null;
                 const hasId = valStr !== '';
                 const isFound = wId ? workerMap.has(wId) : false;
                 const workerName = isFound && wId ? workerMap.get(wId) : '';
-                const opAmount = isFound && op?.rate != null ? op.rate * (Number(row.qty) || 0) : null;
+                const opAmount = isFound && rate !== null ? rate * (Number(row.qty) || 0) : null;
 
                 return (
                   <tr
@@ -365,34 +429,42 @@ export const EditSubmittedTicketModal: React.FC = () => {
 
                     {/* Operatsiya nomi */}
                     <td style={{ paddingLeft: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      <select className="soft-input" aria-label={`${idx + 1}-taqsimot operatsiyasi`} value={row.opName} onChange={(e) => updateAllocation(row.key, 'opName', e.target.value)}>
-                        {model.operations.map((operation) => <option key={operation.id} value={operation.name}>{operation.name}</option>)}
-                      </select>
+                      {isReadOnly ? (
+                        <span>{row.opName}</span>
+                      ) : (
+                        <select className="soft-input" aria-label={`${idx + 1}-taqsimot operatsiyasi`} value={row.opName} onChange={(e) => updateAllocation(row.key, 'opName', e.target.value)}>
+                          {model.operations.map((operation) => <option key={operation.id} value={operation.name}>{operation.name}</option>)}
+                        </select>
+                      )}
                     </td>
 
                     {/* Dona narxi */}
                     <td style={{ textAlign: 'right', paddingRight: '12px', color: 'var(--text-muted)', fontWeight: 600, fontSize: '15px' }}>
-                      {op?.rate == null ? 'Noma’lum' : `${op.rate.toLocaleString()} so'm`}
+                      {rate == null ? 'Noma’lum' : `${rate.toLocaleString()} so'm`}
                     </td>
 
                     {/* Worker ID input */}
                     <td style={{ padding: '4px 8px', textAlign: 'center' }}>
-                      <input
-                        type="number"
-                        placeholder="ID"
-                        aria-label={`${idx + 1}-taqsimot ishchi ID`}
-                        value={valStr}
-                        onChange={(e) => updateAllocation(row.key, 'workerId', e.target.value)}
-                        className="soft-input"
-                        style={{
-                          width: '100%',
-                          textAlign: 'center',
-                          fontWeight: 700,
-                          fontSize: '15px',
-                          borderColor: hasId ? (isFound ? 'var(--primary)' : '#ef4444') : 'var(--border-subtle)',
-                          backgroundColor: hasId ? (isFound ? 'var(--primary-light)' : 'rgba(239, 68, 68, 0.12)') : 'var(--bg-surface)'
-                        }}
-                      />
+                      {isReadOnly ? (
+                        <span style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-primary)' }}>{hasId ? valStr : '—'}</span>
+                      ) : (
+                        <input
+                          type="number"
+                          placeholder="ID"
+                          aria-label={`${idx + 1}-taqsimot ishchi ID`}
+                          value={valStr}
+                          onChange={(e) => updateAllocation(row.key, 'workerId', e.target.value)}
+                          className="soft-input"
+                          style={{
+                            width: '100%',
+                            textAlign: 'center',
+                            fontWeight: 700,
+                            fontSize: '15px',
+                            borderColor: hasId ? (isFound ? 'var(--primary)' : '#ef4444') : 'var(--border-subtle)',
+                            backgroundColor: hasId ? (isFound ? 'var(--primary-light)' : 'rgba(239, 68, 68, 0.12)') : 'var(--bg-surface)'
+                          }}
+                        />
+                      )}
                     </td>
 
                     {/* Worker Name Display */}
@@ -423,20 +495,28 @@ export const EditSubmittedTicketModal: React.FC = () => {
                     </td>
 
                       {/* Allocation quantity and amount must occupy separate columns. */}
-                    <td className="ticket-edit-qty">
-                      <input type="number" min="1" max={ticketQty} value={row.qty} onChange={(e) => updateAllocation(row.key, 'qty', e.target.value)} className="soft-input" aria-label={`${row.opName} allocation quantity`} />
+                    <td className="ticket-edit-qty" style={isReadOnly ? { textAlign: 'center', fontWeight: 700 } : undefined}>
+                      {isReadOnly ? (
+                        <span>{row.qty || '—'}</span>
+                      ) : (
+                        <input type="number" min="1" max={ticketQty} value={row.qty} onChange={(e) => updateAllocation(row.key, 'qty', e.target.value)} className="soft-input" aria-label={`${row.opName} allocation quantity`} />
+                      )}
                     </td>
                     <td style={{ textAlign: 'right', paddingRight: '12px', fontWeight: 700, color: opAmount !== null && opAmount > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                       {opAmount === null ? '—' : formatMoney(opAmount)}
                     </td>
-                    <td><button type="button" className="ticket-edit-remove" aria-label="Taqsimotni olib tashlash" onClick={() => setAllocations((prev) => prev.filter((item) => item.key !== row.key))}><Trash2 size={16} /></button></td>
+                    {!isReadOnly && (
+                      <td><button type="button" className="ticket-edit-remove" aria-label="Taqsimotni olib tashlash" onClick={() => setAllocations((prev) => prev.filter((item) => item.key !== row.key))}><Trash2 size={16} /></button></td>
+                    )}
                   </tr>
                 );
               })}
             </tbody>
           </table>
           </div>
-          <div style={{ marginTop: 10 }}><button type="button" className="soft-btn" onClick={() => setAllocations((prev) => [...prev, { key: `new-${Date.now()}-${Math.random()}`, opName: model.operations[0]?.name || '', workerId: '', qty: '' }])}><Plus size={14} /> Ishchi taqsimoti qo‘shish</button></div>
+          {!isReadOnly && (
+            <div style={{ marginTop: 10 }}><button type="button" className="soft-btn" onClick={() => setAllocations((prev) => [...prev, { key: `new-${Date.now()}-${Math.random()}`, opName: model.operations[0]?.name || '', workerId: '', qty: '' }])}><Plus size={14} /> Ishchi taqsimoti qo‘shish</button></div>
+          )}
           <div aria-live="polite" className="ticket-edit-progress">
             {allocationProgress.map((progress) => <div key={progress.name} className="ticket-edit-progress-row">
               <span>{progress.name}: {progress.total}/{ticketQty} · qoldi {progress.remaining}</span>
@@ -469,31 +549,33 @@ export const EditSubmittedTicketModal: React.FC = () => {
                 cursor: 'pointer'
               }}
             >
-              Bekor qilish
+              {isReadOnly ? 'Yopish' : 'Bekor qilish'}
             </button>
 
-            <button
-              onClick={handleSave}
-              disabled={isSaving}
-              className="soft-btn"
-              style={{
-                padding: '7px 20px',
-                borderRadius: 'var(--radius-md)',
-                fontSize: '15px',
-                fontWeight: 700,
-                backgroundColor: 'var(--primary)',
-                color: '#ffffff',
-                border: 'none',
-                cursor: isSaving ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                boxShadow: 'var(--shadow-sm)'
-              }}
-            >
-              <Check size={16} />
-              <span>{isSaving ? 'Saqlanmoqda...' : 'Saqlash va hisoblarni yangilash'}</span>
-            </button>
+            {!isReadOnly && (
+              <button
+                onClick={handleSave}
+                disabled={isSaving}
+                className="soft-btn"
+                style={{
+                  padding: '7px 20px',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: '15px',
+                  fontWeight: 700,
+                  backgroundColor: 'var(--primary)',
+                  color: '#ffffff',
+                  border: 'none',
+                  cursor: isSaving ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  boxShadow: 'var(--shadow-sm)'
+                }}
+              >
+                <Check size={16} />
+                <span>{isSaving ? 'Saqlanmoqda...' : 'Saqlash va hisoblarni yangilash'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

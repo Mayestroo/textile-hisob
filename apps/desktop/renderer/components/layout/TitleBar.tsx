@@ -40,6 +40,10 @@ function formatPeriodHeader(period: { name?: string; startDate?: string }): stri
 export const TitleBar: React.FC = () => {
   const workersCount = useWorkbookStore(selectWorkerCount);
   const currentPeriod = useWorkbookStore((s) => s.currentPeriod);
+  const periods = useWorkbookStore((s) => s.periods);
+  const selectedArchiveFilename = useWorkbookStore((s) => s.selectedArchiveFilename);
+  const selectedArchiveData = useWorkbookStore((s) => s.selectedArchiveData);
+  const loadArchivedPeriod = useWorkbookStore((s) => s.loadArchivedPeriod);
   const exportExcel = useWorkbookStore((s) => s.exportExcel);
   const addNotification = useWorkbookStore((s) => s.addNotification);
   const saveToDisk = useWorkbookStore((s) => s.saveToDisk);
@@ -57,6 +61,7 @@ export const TitleBar: React.FC = () => {
   const countdown = useTrialCountdown(licenseStatus);
   const online = useOnline();
   const [databaseRuntimeMode, setDatabaseRuntimeMode] = useState<DatabaseRuntimeMode>('checking');
+  const [isSwitchingPeriod, setIsSwitchingPeriod] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -87,7 +92,62 @@ export const TitleBar: React.FC = () => {
   };
 
   const isLicActive = licenseStatus?.isActivated;
-  const periodDisplay = useMemo(() => formatPeriodHeader(currentPeriod), [currentPeriod]);
+  const orderedPeriods = useMemo(() => {
+    const byId = new Map<string, typeof currentPeriod>();
+    for (const period of periods || []) {
+      if (period?.id) byId.set(period.id, period);
+    }
+    if (currentPeriod?.id && !byId.has(currentPeriod.id)) {
+      byId.set(currentPeriod.id, currentPeriod);
+    }
+    return Array.from(byId.values()).sort((a, b) => {
+      const dateCmp = String(a.startDate || '').localeCompare(String(b.startDate || ''));
+      if (dateCmp !== 0) return dateCmp;
+      if (Boolean(a.isClosed) !== Boolean(b.isClosed)) return a.isClosed ? -1 : 1;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+  }, [periods, currentPeriod]);
+
+  const activePeriodIndex = useMemo(() => {
+    if (orderedPeriods.length === 0) return -1;
+    if (selectedArchiveFilename) {
+      const archiveIdx = orderedPeriods.findIndex((p) =>
+        p.id === selectedArchiveData?.period?.id
+        || p.id === selectedArchiveFilename
+        || p.archiveFilename === selectedArchiveFilename
+      );
+      if (archiveIdx >= 0) return archiveIdx;
+    }
+    const currentIdx = orderedPeriods.findIndex((p) => p.id === currentPeriod?.id);
+    return currentIdx >= 0 ? currentIdx : orderedPeriods.length - 1;
+  }, [orderedPeriods, selectedArchiveFilename, selectedArchiveData, currentPeriod?.id]);
+
+  const displayedPeriod = activePeriodIndex >= 0
+    ? orderedPeriods[activePeriodIndex]
+    : (selectedArchiveData?.period || currentPeriod);
+  const isViewingArchived = Boolean(
+    selectedArchiveFilename && displayedPeriod?.id && displayedPeriod.id !== currentPeriod?.id
+  );
+  const prevPeriod = activePeriodIndex > 0 ? orderedPeriods[activePeriodIndex - 1] : null;
+  const nextPeriod = activePeriodIndex >= 0 && activePeriodIndex < orderedPeriods.length - 1
+    ? orderedPeriods[activePeriodIndex + 1]
+    : null;
+
+  const navigateToPeriod = async (target: typeof currentPeriod | null) => {
+    if (!target || isSwitchingPeriod) return;
+    setIsSwitchingPeriod(true);
+    try {
+      if (target.id === currentPeriod?.id) {
+        await loadArchivedPeriod(null);
+      } else {
+        await loadArchivedPeriod(target.archiveFilename || target.id);
+      }
+    } finally {
+      setIsSwitchingPeriod(false);
+    }
+  };
+
+  const periodDisplay = useMemo(() => formatPeriodHeader(displayedPeriod || currentPeriod), [displayedPeriod, currentPeriod]);
   const avatarLetter = (authRole === 'print' ? 'P' : authRole === 'type' ? 'T' : 'A').toUpperCase();
 
   return (
@@ -123,14 +183,18 @@ export const TitleBar: React.FC = () => {
           <button
             type="button"
             className="titlebar-period-btn"
-            title="Oylik davrini boshqarish"
-            onClick={() => openModal({ type: 'period_manager' })}
+            aria-label="Oldingi oy"
+            title={prevPeriod ? `Oldingi oy: ${formatPeriodHeader(prevPeriod)}` : 'Oldingi oy mavjud emas'}
+            disabled={!prevPeriod || isSwitchingPeriod}
+            onClick={() => void navigateToPeriod(prevPeriod)}
           >
             <ChevronLeft size={14} />
           </button>
           <span
-            className="titlebar-period-label"
-            title="Oylik davrini boshqarish (bosish orqali ochish)"
+            className={`titlebar-period-label ${isViewingArchived ? 'is-archived' : ''}`}
+            title={isViewingArchived
+              ? 'Yopilgan oy arxivi (oylik davrini boshqarish uchun bosing)'
+              : 'Oylik davrini boshqarish (bosish orqali ochish)'}
             onClick={() => openModal({ type: 'period_manager' })}
           >
             {periodDisplay}
@@ -138,8 +202,10 @@ export const TitleBar: React.FC = () => {
           <button
             type="button"
             className="titlebar-period-btn"
-            title="Oylik davrini boshqarish"
-            onClick={() => openModal({ type: 'period_manager' })}
+            aria-label="Keyingi oy"
+            title={nextPeriod ? `Keyingi oy: ${formatPeriodHeader(nextPeriod)}` : 'Keyingi oy mavjud emas'}
+            disabled={!nextPeriod || isSwitchingPeriod}
+            onClick={() => void navigateToPeriod(nextPeriod)}
           >
             <ChevronRight size={14} />
           </button>

@@ -10,7 +10,8 @@ import {
   Search,
   Archive,
   Globe,
-  Pencil
+  Pencil,
+  Eye
 } from 'lucide-react';
 import { useWorkbookStore, DEFAULT_BATCH_SIZES } from '../../store/workbookStore';
 import { PrintedPartyRecord, SubmittedTicketRecord } from '../../types/workbook';
@@ -319,6 +320,11 @@ export const PattaHisobView: React.FC = () => {
 
   const submittedTickets: SubmittedTicketRecord[] = journalRead.facts?.tickets || EMPTY_TICKETS;
   const ticketById = useMemo(() => indexTicketsById(submittedTickets), [submittedTickets]);
+  const effectivePeriods = journalRead.facts?.periods || periods;
+  const periodById = useMemo(
+    () => new Map<string, { id: string; isClosed?: boolean }>((effectivePeriods || []).map((p: any) => [String(p.id), p])),
+    [effectivePeriods]
+  );
 
   const activePeriodName = isAllTimeMode
     ? "Butun davr bo'yicha (Barcha oylar)"
@@ -344,6 +350,24 @@ export const PattaHisobView: React.FC = () => {
     });
     return { lifecycleItems: res.items, lifecycleDiagnostics: res.incomplete, excludedAttempts: res.excludedAttempts };
   }, [sourcePrintedPartyHistory, submittedTickets, periods, isAllTimeMode, isArchiveMode, selectedArchiveData, selectedArchiveFilename, journalRead.facts]);
+  const lifecycleItemsByParty = useMemo(
+    () => groupBy(lifecycleItems.filter((item) => item.partyId), (item) => item.partyId as string),
+    [lifecycleItems]
+  );
+  const lifecycleItemByTicketId = useMemo(() => {
+    const map = new Map<string, (typeof lifecycleItems)[number]>();
+    for (const item of lifecycleItems) {
+      if (item.ticketId) map.set(item.ticketId, item);
+    }
+    return map;
+  }, [lifecycleItems]);
+  const lifecycleItemByPartyPatta = useMemo(() => {
+    const map = new Map<string, (typeof lifecycleItems)[number]>();
+    for (const item of lifecycleItems) {
+      if (item.partyId) map.set(`${item.partyId}:${item.pattaNumber}`, item);
+    }
+    return map;
+  }, [lifecycleItems]);
   // Expected slot metadata may come from the print template; submission identity,
   // accepted state and actual quantity always come from the journal selector.
   const journalPartyRows = useMemo(() => {
@@ -1235,6 +1259,14 @@ export const PattaHisobView: React.FC = () => {
                             const partyActualIsh = rowStats.actualIsh;
                             const remainingIsh = Math.max(0, totalIsh - partyActualIsh);
                             const hasUnknownActual = rowStats.hasUnknownActual;
+                            const partyAllItems = lifecycleItemsByParty.get(row.id) || [];
+                            const isPartyReadOnly = isArchiveMode
+                              || isAllTimeMode
+                              || seriesTab === 'closed'
+                              || seriesTab === 'ended'
+                              || seriesTab === 'legacy'
+                              || Boolean(row.isClosed || row.isArchived || row.endedAt)
+                              || partyAllItems.some((item) => item.lifecycle !== 'active');
 
                             return (
                               <React.Fragment key={row.id}>
@@ -1287,7 +1319,7 @@ export const PattaHisobView: React.FC = () => {
                                   </td>
 
                                   <td className="pcol-amal" style={{ border: 0 }} onClick={(e) => e.stopPropagation()}>
-                                    {!isArchiveMode && !isAllTimeMode && (
+                                    {!isPartyReadOnly && (
                                       <button
                                         type="button"
                                         onClick={async () => {
@@ -1318,7 +1350,7 @@ export const PattaHisobView: React.FC = () => {
                                               : `Kiritilgan: ${partyActualIsh.toLocaleString('ru-RU')} dona`}</span>
                                             <span className="stat-pill highlight">Qoldi: {remainingIsh.toLocaleString('ru-RU')} dona</span>
 
-                                            {!isArchiveMode && !isAllTimeMode && partyHealth.hasMismatch && (
+                                            {!isPartyReadOnly && partyHealth.hasMismatch && (
                                               <button
                                                 type="button"
                                                 onClick={async (e) => {
@@ -1369,6 +1401,20 @@ export const PattaHisobView: React.FC = () => {
                                             {partyTickets.map((t) => {
                                               const isDiff = t.isSubmitted && t.enteredQty !== t.expectedQty;
                                               const diff = t.isSubmitted ? t.enteredQty - t.expectedQty : 0;
+                                              const rawTicket = t.id ? ticketById.get(t.id) : undefined;
+                                              const itemForTicket = (t.id ? lifecycleItemByTicketId.get(t.id) : undefined)
+                                                || lifecycleItemByPartyPatta.get(`${row.id}:${t.pattaNumber}`);
+                                              const ticketPeriodId = rawTicket?.periodId || itemForTicket?.periodId;
+                                              const ticketPeriod = ticketPeriodId ? periodById.get(String(ticketPeriodId)) : undefined;
+                                              const isTicketReadOnly = isArchiveMode
+                                                || isAllTimeMode
+                                                || seriesTab === 'closed'
+                                                || seriesTab === 'ended'
+                                                || seriesTab === 'legacy'
+                                                || Boolean(row.isClosed || row.isArchived || row.endedAt)
+                                                || Boolean(rawTicket?.isClosed)
+                                                || Boolean(ticketPeriod?.isClosed)
+                                                || Boolean(itemForTicket && itemForTicket.lifecycle !== 'active');
 
                                               return (
                                                 <tr key={t.pattaNumber} data-ticket-id={t.id || undefined} data-patta-number={t.pattaNumber}>
@@ -1403,49 +1449,70 @@ export const PattaHisobView: React.FC = () => {
                                                   </td>
                                                   <td style={{ textAlign: 'center' }}>
                                                     <div className="ticket-action-btns">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                          if (t.isSubmitted && t.id) {
-                                                            const rawTicket = ticketById.get(t.id);
-                                                            useWorkbookStore.getState().openModal({
-                                                              type: 'edit_ticket',
-                                                              data: rawTicket || t
-                                                            } as any);
-                                                          }
-                                                        }}
-                                                        className="ticket-act-btn edit"
-                                                        title="Tahrirlash"
-                                                      >
-                                                        <Pencil size={11} />
-                                                      </button>
-                                                      {!isArchiveMode && !isAllTimeMode && (
-                                                        <button
-                                                          type="button"
-                                                          onClick={async () => {
-                                                            if (t.isSubmitted && t.id) {
-                                                              const ok = await confirmAction({
-                                                                title: "Pattani bekor qilish",
-                                                                message: `Ushbu Patta ${t.actualPattaNumber || t.pattaNumber} ga kiritilgan hisobotni bekor qilmoqchimisiz?`,
-                                                                confirmText: "Bekor qilish",
-                                                                isDanger: true
-                                                              });
-                                                              if (ok) {
-                                                                deleteSubmittedTicket(t.id!);
+                                                      {isTicketReadOnly ? (
+                                                        t.isSubmitted && t.id ? (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                              useWorkbookStore.getState().openModal({
+                                                                type: 'edit_ticket',
+                                                                data: {
+                                                                  ...(rawTicket || t),
+                                                                  readOnly: true
+                                                                }
+                                                              } as any);
+                                                            }}
+                                                            className="ticket-act-btn view"
+                                                            title="Ko'rish"
+                                                            aria-label={`Patta ${t.actualPattaNumber || t.pattaNumber} ko'rish`}
+                                                          >
+                                                            <Eye size={12} />
+                                                          </button>
+                                                        ) : null
+                                                      ) : (
+                                                        <>
+                                                          <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                              if (t.isSubmitted && t.id) {
+                                                                useWorkbookStore.getState().openModal({
+                                                                  type: 'edit_ticket',
+                                                                  data: rawTicket || t
+                                                                } as any);
                                                               }
-                                                            } else {
-                                                              addNotification(
-                                                                'info',
-                                                                'Ma\'lumot',
-                                                                `Patta ${t.actualPattaNumber || t.pattaNumber} hali kiritilmagan`
-                                                              );
-                                                            }
-                                                          }}
-                                                          className="ticket-act-btn del"
-                                                          title="O'chirish"
-                                                        >
-                                                          <Trash2 size={11} />
-                                                        </button>
+                                                            }}
+                                                            className="ticket-act-btn edit"
+                                                            title="Tahrirlash"
+                                                          >
+                                                            <Pencil size={11} />
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                              if (t.isSubmitted && t.id) {
+                                                                const ok = await confirmAction({
+                                                                  title: "Pattani bekor qilish",
+                                                                  message: `Ushbu Patta ${t.actualPattaNumber || t.pattaNumber} ga kiritilgan hisobotni bekor qilmoqchimisiz?`,
+                                                                  confirmText: "Bekor qilish",
+                                                                  isDanger: true
+                                                                });
+                                                                if (ok) {
+                                                                  deleteSubmittedTicket(t.id!);
+                                                                }
+                                                              } else {
+                                                                addNotification(
+                                                                  'info',
+                                                                  'Ma\'lumot',
+                                                                  `Patta ${t.actualPattaNumber || t.pattaNumber} hali kiritilmagan`
+                                                                );
+                                                              }
+                                                            }}
+                                                            className="ticket-act-btn del"
+                                                            title="O'chirish"
+                                                          >
+                                                            <Trash2 size={11} />
+                                                          </button>
+                                                        </>
                                                       )}
                                                     </div>
                                                   </td>

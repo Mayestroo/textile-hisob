@@ -141,10 +141,7 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
           state.addNotification('error', result?.code || 'PERIOD_ARCHIVE_READ_FAILED', result?.error || ' period archive could not be loaded.');
           return;
         }
-        set({ selectedArchiveFilename: filename, selectedArchiveData: result.data, payrollValuation: {
-          companyId, period: null, workers: [], accountingStatus: 'UNAVAILABLE',
-          accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN'
-        } });
+        set({ selectedArchiveFilename: filename, selectedArchiveData: result.data });
         state.addNotification('info', 'Arxiv yuklandi', `"${result.data.period?.name || filename}"  arxivi ochildi.`);
       } catch (error) {
         state.addNotification('error', 'PERIOD_ARCHIVE_READ_FAILED', error instanceof Error ? error.message : ' period archive could not be loaded.');
@@ -156,10 +153,7 @@ export const createPeriodSlice: StateCreator<WorkbookStore, [], [], PeriodSlice>
       try {
         const res = await eAPI.archiveRead(filename, companyId);
         if (res.success && res.data) {
-          set({ selectedArchiveFilename: filename, selectedArchiveData: res.data, payrollValuation: {
-            companyId: companyId || '', period: null, workers: [], accountingStatus: 'UNAVAILABLE',
-            accountingReasons: ['PAYROLL_VALUATION_UNAVAILABLE'], syncStatus: 'UNKNOWN'
-          } });
+          set({ selectedArchiveFilename: filename, selectedArchiveData: res.data });
           state.addNotification('info', 'Arxiv yuklandi', `"${res.data.period?.name || filename}" arxivi ko'rish uchun ochildi.`);
           return;
         }

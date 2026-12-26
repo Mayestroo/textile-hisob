@@ -236,4 +236,37 @@ describe('Patta worker assignment and allocation editor interactions', () => {
     expect(cells[2].textContent).toContain("1,500 so'm");
     expect(cells[6].textContent).toBe(formatMoney(60000));
   });
+
+  it('opens a closed/archived ticket in read-only view mode without edit or save controls', () => {
+    const closedTicket = {
+      ...ticket,
+      id: 'ticket-closed-99',
+      periodId: 'period-closed',
+      pattaNumber: 2924,
+      partyNumber: '289',
+      qty: 135,
+      entries: [{ entryId: 'e-1', opName: 'Yeng tikish', workerId: 99, workerNameSnapshot: 'Sobir', qty: 135, rateSnapshot: 1200 }]
+    };
+    useAuthStore.setState({ permissions: [] as any });
+    useWorkbookStore.setState({
+      submittedTickets: [],
+      workers: [],
+      currentPeriod: { id: 'period-open', isClosed: false } as any,
+      modalState: { type: 'edit_ticket', data: { ...closedTicket, readOnly: true } }
+    });
+
+    render(<EditSubmittedTicketModal />);
+    const dialog = screen.getByRole('dialog', { name: 'Patta #2924' });
+    expect(dialog.textContent).toContain('Faqat ko‘rish');
+    expect(dialog.textContent).toContain('Sobir');
+    expect(dialog.textContent).toContain('1,200 so\'m');
+    expect(dialog.textContent).toContain(formatMoney(162000));
+    expect(dialog.querySelectorAll('input, select')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Saqlash/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ishchi taqsimoti qo‘shish/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Taqsimotni olib tashlash' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Yopish' }));
+    expect(useWorkbookStore.getState().closeModal).toHaveBeenCalled();
+  });
 });

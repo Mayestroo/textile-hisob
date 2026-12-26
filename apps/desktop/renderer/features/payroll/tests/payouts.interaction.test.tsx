@@ -127,4 +127,80 @@ describe('salary payouts on Umumiy hisobot', () => {
       expect.stringContaining('serverda hali yo‘q')));
     expect((box as HTMLInputElement).checked).toBe(false);
   });
+
+  it('passes the closed month report context when double-clicking a worker in a closed month', async () => {
+    const openModal = vi.fn();
+    const closedWorkers = [{ id: 1, name: 'Ali (Noyabr)', staj: 0 }, { id: 2, name: 'Vali (Noyabr)', staj: 0 }];
+    const closedModels = [{
+      id: 'm-nov', name: 'NovModel', hisobSheetName: 'NovModel-hisob', title: 'NovModel',
+      party: '', color: '', size: '', pattaOpsOrder: ['Tikish'],
+      operations: [{ id: 'op-nov', name: 'Tikish', rate: 1000 }], hisobQuantities: {}
+    }];
+    const closedTickets = [{
+      id: 't-nov-1', modelId: 'm-nov', periodId: 'november', partyNumber: '7', pattaNumber: 12,
+      qty: 20, status: 'CONFIRMED', submittedAt: '2026-11-15 09:30',
+      entries: [{ entryId: 'e-nov-1', opName: 'Tikish', workerId: 1, qty: 20, rateSnapshot: 1000 }]
+    }];
+    const closedValuation = valuation('november', true, { 1: 200000, 2: 300000 });
+    (window as any).electronAPI.PeriodArchiveRead = vi.fn(async ({ filename }: any) => filename === 'november'
+      ? {
+        success: true,
+        data: { workers: closedWorkers, models: closedModels, submittedTickets: closedTickets },
+        payrollValuation: closedValuation
+      }
+      : { success: false, code: 'PERIOD_ARCHIVE_NOT_FOUND' });
+    useWorkbookStore.setState({ openModal });
+
+    render(<UmumiyView />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hisobot oyi' }), { target: { value: 'november' } });
+
+    const aliName = await screen.findByText('Ali (Noyabr)');
+    fireEvent.doubleClick(aliName);
+
+    expect(openModal).toHaveBeenCalledWith({
+      type: 'worker_detail',
+      workerId: 1,
+      data: {
+        periodContext: {
+          companyId: 'company-one',
+          period: expect.objectContaining({ id: 'november', name: 'Noyabr', isClosed: true }),
+          workers: closedWorkers,
+          models: closedModels,
+          payrollValuation: closedValuation,
+          submittedTickets: closedTickets,
+          isClosed: true
+        }
+      }
+    });
+  });
+
+  it('passes empty submittedTickets instead of current month tickets when archive read falls back to PayrollRead', async () => {
+    const openModal = vi.fn();
+    useWorkbookStore.setState({
+      openModal,
+      submittedTickets: [{
+        id: 't-open-1', modelId: 'm-open', periodId: 'open', partyNumber: '1', pattaNumber: 1,
+        qty: 50, status: 'CONFIRMED', submittedAt: '2026-12-05 10:00',
+        entries: [{ entryId: 'e-open-1', opName: 'Tikish', workerId: 1, qty: 50 }]
+      }] as any
+    });
+
+    render(<UmumiyView />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hisobot oyi' }), { target: { value: 'november' } });
+
+    const workerCell = await screen.findByText('W1');
+    fireEvent.doubleClick(workerCell);
+
+    expect(openModal).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'worker_detail',
+      workerId: 1,
+      data: {
+        periodContext: expect.objectContaining({
+          period: expect.objectContaining({ id: 'november', isClosed: true }),
+          submittedTickets: [],
+          isClosed: true
+        })
+      }
+    }));
+  });
 });

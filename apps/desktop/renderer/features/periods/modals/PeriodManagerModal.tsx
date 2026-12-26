@@ -422,30 +422,22 @@ export const PeriodManagerModal: React.FC = () => {
     <div className="period-modal-overlay" onClick={closeModal}>
       <div
         className="period-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="period-modal-title"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '12px',
-                background: '#dcfce7',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0
-              }}
-            >
-              <Calendar size={22} color="#059669" strokeWidth={2.2} />
+        <div className="period-modal-header">
+          <div className="period-modal-header-main">
+            <div className="period-modal-icon">
+              <Calendar size={22} strokeWidth={2.2} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '23px', fontWeight: 800, color: 'var(--text-primary, #0f172a)', letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+              <h2 id="period-modal-title" className="period-modal-title">
                 Oyni yopish
               </h2>
-              <p style={{ margin: '3px 0 0', fontSize: '15px', color: 'var(--text-muted, #64748b)', fontWeight: 500 }}>
+              <p className="period-modal-subtitle">
                 Joriy oyni arxivga o'tkazing va yangisini boshlang
               </p>
             </div>
@@ -456,320 +448,239 @@ export const PeriodManagerModal: React.FC = () => {
             onClick={closeModal}
             className="period-modal-close-btn"
             title="Oynani yopish"
+            aria-label="Oynani yopish"
           >
             <X size={16} strokeWidth={2.2} />
           </button>
         </div>
 
         {/* Segmented Control Tabs */}
-        <div className="period-segmented-track">
-          <button
-            type="button"
-            className={`period-segmented-pill ${activeTab === 'current' ? 'active' : ''}`}
-            onClick={() => setActiveTab('current')}
-          >
-            Joriy oy
-          </button>
-          <button
-            type="button"
-            className={`period-segmented-pill ${activeTab === 'history' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('history');
-              void fetchArchives();
-            }}
-          >
-            Arxiv ({closedCount})
-          </button>
+        <div className="period-modal-tabs-bar">
+          <div className="period-segmented-track">
+            <button
+              type="button"
+              className={`period-segmented-pill ${activeTab === 'current' ? 'active' : ''}`}
+              onClick={() => setActiveTab('current')}
+            >
+              Joriy oy
+            </button>
+            <button
+              type="button"
+              className={`period-segmented-pill ${activeTab === 'history' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('history');
+                void fetchArchives();
+              }}
+            >
+              Arxiv ({closedCount})
+            </button>
+          </div>
         </div>
 
         {/* Body */}
         {activeTab === 'current' ? (
-          <form onSubmit={handleClosePeriod}>
-            {/* Active Month Overview Card */}
-            <div className="period-summary-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontSize: '21px', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                    {currentPeriod.name || 'Joriy oylik'}
-                  </span>
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      background: '#dcfce7',
-                      color: '#15803d',
-                      padding: '2px 10px',
-                      borderRadius: '9999px',
-                      fontSize: '15px',
-                      fontWeight: 700
-                    }}
-                  >
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
-                    Faol
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setIsEditingCurrent(!isEditingCurrent)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#047857',
-                    fontWeight: 700,
-                    fontSize: '15px',
-                    cursor: 'pointer',
-                    padding: '2px 6px'
-                  }}
-                >
-                  {isEditingCurrent ? 'Yopish' : 'Tahrirlash'}
-                </button>
-              </div>
-
-              <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', marginTop: '4px' }}>
-                {formatPeriodStartDate(currentPeriod.startDate)} dan boshlangan
-              </div>
-
-              {/* Inline Editing Form if toggled */}
-              {isEditingCurrent && (
-                <div
-                  style={{
-                    background: 'var(--bg-surface-subtle, #f8fafc)',
-                    border: '1px solid var(--border-subtle, #e2e8f0)',
-                    borderRadius: '12px',
-                    padding: '12px 14px',
-                    marginTop: '12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px'
-                  }}
-                >
-                  <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-secondary, #475569)' }}>
-                    Joriy oy nomi va boshlanish sanasini tuzatish:
+          <form className="period-modal-form" onSubmit={handleClosePeriod}>
+            <div className="period-modal-body">
+              {/* Active Month Overview Card */}
+              <div className="period-summary-card">
+                <div className="period-summary-top">
+                  <div>
+                    <div className="period-summary-title-row">
+                      <span className="period-summary-name">
+                        {currentPeriod.name || 'Joriy oylik'}
+                      </span>
+                      <span className="period-status-badge">
+                        <span className="period-status-dot" />
+                        Faol
+                      </span>
+                    </div>
+                    <div className="period-summary-date">
+                      {formatPeriodStartDate(currentPeriod.startDate)} dan boshlangan
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <input
-                      type="text"
-                      value={currentEditName}
-                      onChange={(e) => setCurrentEditName(e.target.value)}
-                      placeholder="Oylik nomi..."
-                      className="period-modal-input"
-                      style={{ flex: 2, height: '36px', minWidth: '180px' }}
-                      required
-                    />
-                    <input
-                      type="date"
-                      value={currentEditStartDate}
-                      onChange={(e) => setCurrentEditStartDate(e.target.value)}
-                      className="period-modal-input"
-                      style={{ flex: 1, height: '36px', minWidth: '130px' }}
-                      required
-                    />
-                    <button
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={handleSaveCurrentEdit}
-                      className="period-btn-primary"
-                      style={{ padding: '0 14px', height: '36px', fontSize: '15px' }}
-                    >
-                      <Check size={14} />
-                      <span>Saqlash</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingCurrent(false)}
-                      className="period-btn-secondary"
-                      style={{ padding: '0 12px', height: '36px', fontSize: '15px' }}
-                    >
-                      Bekor qilish
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              {/* Divider */}
-              <div style={{ borderTop: '1px solid var(--border-subtle, #f1f5f9)', margin: '16px 0 14px' }} />
-
-              {/* 4 Stats Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
-                <div>
-                  <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', fontWeight: 500, marginBottom: '4px' }}>
-                    Ishchilar
-                  </div>
-                  <div style={{ fontSize: '21px', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                    {workers.length}
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', fontWeight: 500, marginBottom: '4px' }}>
-                    Jami hisoblangan
-                  </div>
-                  <div style={{ fontSize: '21px', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                    {displayedMoney(payroll.totalUmumiy, currentDisplay.ready, currentDisplay.incomplete)}
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', fontWeight: 500, marginBottom: '4px' }}>
-                    Avans
-                  </div>
-                  <div style={{ fontSize: '21px', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                    {formatMoney(totalAvans)}
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', fontWeight: 500, marginBottom: '4px' }}>
-                    To'lanadigan
-                  </div>
-                  <div style={{ fontSize: '21px', fontWeight: 800, color: '#047857' }}>
-                    {displayedMoney(Math.max(0, payroll.totalSofFoyda), currentDisplay.ready, currentDisplay.incomplete)}
-                  </div>
-                </div>
-              </div>
-
-              {currentDisplay.label && (
-                <div role="status" style={{ marginTop: '10px', padding: '6px 10px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.1)', color: '#b45309', fontSize: '14px', fontWeight: 650 }}>
-                  {currentDisplay.label}
-                </div>
-              )}
-            </div>
-
-            {/* Section: Yopilganda nima bo'ladi */}
-            <div style={{ marginTop: '22px' }}>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #0f172a)', margin: '0 0 12px' }}>
-                Yopilganda nima bo'ladi
-              </h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '15px', color: 'var(--text-secondary, #334155)', lineHeight: 1.45 }}>
-                  <span
-                    style={{
-                      width: '18px',
-                      height: '18px',
-                      borderRadius: '50%',
-                      background: '#dcfce7',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#16a34a',
-                      flexShrink: 0
-                    }}
-                  >
-                    <Check size={12} strokeWidth={3} />
-                  </span>
-                  <span>
-                    Hisobot <strong style={{ color: 'var(--text-primary, #0f172a)', fontWeight: 700 }}>Excel (.xlsx)</strong> fayli sifatida yuklab olinadi
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '15px', color: 'var(--text-secondary, #334155)', lineHeight: 1.45 }}>
-                  <span
-                    style={{
-                      width: '18px',
-                      height: '18px',
-                      borderRadius: '50%',
-                      background: '#dcfce7',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#16a34a',
-                      flexShrink: 0
-                    }}
-                  >
-                    <Check size={12} strokeWidth={3} />
-                  </span>
-                  <span>
-                    To'liq ma'lumotlar <strong style={{ color: 'var(--text-primary, #0f172a)', fontWeight: 700 }}>Arxivga</strong> saqlanadi, istalgan payt ko'rish mumkin
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '15px', color: 'var(--text-secondary, #334155)', lineHeight: 1.45 }}>
-                  <span
-                    style={{
-                      width: '18px',
-                      height: '18px',
-                      borderRadius: '50%',
-                      background: '#dcfce7',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#16a34a',
-                      flexShrink: 0
-                    }}
-                  >
-                    <Check size={12} strokeWidth={3} />
-                  </span>
-                  <span>
-                    Kiritilmagan partiyalar yangi oyga o'tadi. Ishchilar va stavkalar saqlanadi
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Input Fields (2 columns) */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '20px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #0f172a)', marginBottom: '6px' }}>
-                  Yopish sanasi
-                </label>
-                <input
-                  type="date"
-                  value={closeDate}
-                  onChange={(e) => handleCloseDateChange(e.target.value)}
-                  required
-                  className="period-modal-input"
-                />
-                <span style={{ display: 'block', fontSize: '14.5px', color: 'var(--text-muted, #64748b)', marginTop: '5px' }}>
-                  Yangi oy yopish sanasidan keyingi kuni boshlanadi
-                </span>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <label style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
-                    Yangi oy nomi
-                  </label>
                   <button
                     type="button"
-                    onClick={() => {
-                      const auto = getUzbekMonthName(nextPeriodStartDate);
-                      setNextPeriodName(auto);
-                      setIsAutoName(true);
-                    }}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#047857',
-                      fontSize: '15px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      padding: 0
-                    }}
+                    onClick={() => setIsEditingCurrent(!isEditingCurrent)}
+                    className="period-link-btn"
                   >
-                    Avtomatik
+                    {isEditingCurrent ? 'Yopish' : 'Tahrirlash'}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={nextPeriodName}
-                  onChange={(e) => {
-                    setNextPeriodName(e.target.value);
-                    setIsAutoName(false);
-                  }}
-                  placeholder="Masalan: 2026-Oktabr oyligi"
-                  required
-                  className="period-modal-input"
-                />
-                <span style={{ display: 'block', fontSize: '14.5px', color: 'var(--text-muted, #64748b)', marginTop: '5px' }}>
-                  Keyinroq o'zgartirish mumkin
-                </span>
+
+                {/* Inline Editing Form if toggled */}
+                {isEditingCurrent && (
+                  <div className="period-inline-edit">
+                    <div className="period-inline-edit-label">
+                      Joriy oy nomi va boshlanish sanasini tuzatish:
+                    </div>
+                    <div className="period-inline-edit-row">
+                      <input
+                        type="text"
+                        value={currentEditName}
+                        onChange={(e) => setCurrentEditName(e.target.value)}
+                        placeholder="Oylik nomi..."
+                        className="period-modal-input"
+                        style={{ flex: 2, height: '38px', minWidth: '180px' }}
+                        required
+                      />
+                      <input
+                        type="date"
+                        value={currentEditStartDate}
+                        onChange={(e) => setCurrentEditStartDate(e.target.value)}
+                        className="period-modal-input"
+                        style={{ flex: 1, height: '38px', minWidth: '140px' }}
+                        required
+                      />
+                      <button
+                        type="button"
+                        disabled={isProcessing}
+                        onClick={handleSaveCurrentEdit}
+                        className="period-btn-primary"
+                        style={{ padding: '0 14px', height: '38px', fontSize: '14px' }}
+                      >
+                        <Check size={14} />
+                        <span>Saqlash</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingCurrent(false)}
+                        className="period-btn-secondary"
+                        style={{ padding: '0 14px', height: '38px', fontSize: '14px' }}
+                      >
+                        Bekor qilish
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4 Stats Grid */}
+                <div className="period-stats-grid">
+                  <div className="period-stat-card">
+                    <div className="period-stat-label">Ishchilar</div>
+                    <div className="period-stat-value">{workers.length}</div>
+                  </div>
+
+                  <div className="period-stat-card">
+                    <div className="period-stat-label">Jami hisoblangan</div>
+                    <div className="period-stat-value">
+                      {displayedMoney(payroll.totalUmumiy, currentDisplay.ready, currentDisplay.incomplete)}
+                    </div>
+                  </div>
+
+                  <div className="period-stat-card">
+                    <div className="period-stat-label">Avans</div>
+                    <div className="period-stat-value">{formatMoney(totalAvans)}</div>
+                  </div>
+
+                  <div className="period-stat-card accent">
+                    <div className="period-stat-label">To'lanadigan</div>
+                    <div className="period-stat-value">
+                      {displayedMoney(Math.max(0, payroll.totalSofFoyda), currentDisplay.ready, currentDisplay.incomplete)}
+                    </div>
+                  </div>
+                </div>
+
+                {currentDisplay.label && (
+                  <div role="status" className="period-warning-banner">
+                    {currentDisplay.label}
+                  </div>
+                )}
+              </div>
+
+              {/* Section: Yopilganda nima bo'ladi */}
+              <div className="period-checklist-card">
+                <h3 className="period-checklist-title">Yopilganda nima bo'ladi</h3>
+                <div className="period-checklist-list">
+                  <div className="period-checklist-item">
+                    <span className="period-checklist-icon">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                    <span>
+                      Hisobot <strong>Excel (.xlsx)</strong> fayli sifatida yuklab olinadi
+                    </span>
+                  </div>
+
+                  <div className="period-checklist-item">
+                    <span className="period-checklist-icon">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                    <span>
+                      To'liq ma'lumotlar <strong>Arxivga</strong> saqlanadi, istalgan payt ko'rish mumkin
+                    </span>
+                  </div>
+
+                  <div className="period-checklist-item">
+                    <span className="period-checklist-icon">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                    <span>
+                      Kiritilmagan partiyalar yangi oyga o'tadi. Ishchilar va stavkalar saqlanadi
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Input Fields (2 columns) */}
+              <div className="period-form-grid">
+                <div>
+                  <div className="period-field-label-row">
+                    <label htmlFor="period-close-date" className="period-field-label">
+                      Yopish sanasi
+                    </label>
+                  </div>
+                  <input
+                    id="period-close-date"
+                    type="date"
+                    value={closeDate}
+                    onChange={(e) => handleCloseDateChange(e.target.value)}
+                    required
+                    className="period-modal-input"
+                  />
+                  <span className="period-field-hint">
+                    Yangi oy yopish sanasidan keyingi kuni boshlanadi
+                  </span>
+                </div>
+
+                <div>
+                  <div className="period-field-label-row">
+                    <label htmlFor="period-next-name" className="period-field-label">
+                      Yangi oy nomi
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const auto = getUzbekMonthName(nextPeriodStartDate);
+                        setNextPeriodName(auto);
+                        setIsAutoName(true);
+                      }}
+                      className="period-link-btn"
+                      style={{ padding: '1px 6px', fontSize: '13.5px' }}
+                    >
+                      Avtomatik
+                    </button>
+                  </div>
+                  <input
+                    id="period-next-name"
+                    type="text"
+                    value={nextPeriodName}
+                    onChange={(e) => {
+                      setNextPeriodName(e.target.value);
+                      setIsAutoName(false);
+                    }}
+                    placeholder="Masalan: 2026-Oktabr oyligi"
+                    required
+                    className="period-modal-input"
+                  />
+                  <span className="period-field-hint">
+                    Keyinroq o'zgartirish mumkin
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* Checkbox & Bottom Actions */}
-            <div style={{ borderTop: '1px solid var(--border-subtle, #f1f5f9)', margin: '22px -24px 0', padding: '18px 24px 0' }}>
+            <div className="period-modal-footer">
               <div
                 role="checkbox"
                 aria-checked={confirmed}
@@ -781,38 +692,15 @@ export const PeriodManagerModal: React.FC = () => {
                     setConfirmed(!confirmed);
                   }
                 }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                  marginBottom: '18px'
-                }}
+                className="period-checkbox"
               >
-                <div
-                  style={{
-                    width: '20px',
-                    height: '20px',
-                    borderRadius: '5px',
-                    border: confirmed ? '1.5px solid #047857' : '1.5px solid #cbd5e1',
-                    background: confirmed ? '#047857' : '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#ffffff',
-                    transition: 'all 0.15s ease',
-                    flexShrink: 0
-                  }}
-                >
+                <div className={`period-checkbox-box ${confirmed ? 'checked' : ''}`}>
                   {confirmed && <Check size={14} strokeWidth={3} />}
                 </div>
-                <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
-                  Barcha partiya va avanslar kiritilganini tekshirdim
-                </span>
+                <span>Barcha partiya va avanslar kiritilganini tekshirdim</span>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+              <div className="period-modal-footer-row">
                 <button
                   type="button"
                   onClick={closeModal}
@@ -832,147 +720,103 @@ export const PeriodManagerModal: React.FC = () => {
           </form>
         ) : (
           /* History / Archives Tab */
-          <div>
-            {serverArchives.length > 3 && (
-              <div style={{ marginBottom: '14px', marginTop: '16px' }}>
-                <input
-                  type="text"
-                  value={searchHistory}
-                  onChange={(e) => setSearchHistory(e.target.value)}
-                  placeholder="Arxivlangan oylardan qidirish..."
-                  className="period-modal-input"
-                  style={{ height: '38px', fontSize: '15px' }}
-                />
-              </div>
-            )}
+          <div className="period-modal-form">
+            <div className="period-modal-body">
+              {serverArchives.length > 3 && (
+                <div style={{ marginBottom: '14px' }}>
+                  <input
+                    type="text"
+                    value={searchHistory}
+                    onChange={(e) => setSearchHistory(e.target.value)}
+                    placeholder="Arxivlangan oylardan qidirish..."
+                    className="period-modal-input"
+                    style={{ height: '38px' }}
+                  />
+                </div>
+              )}
 
-            {filteredArchives.length === 0 ? (
-              <div
-                style={{
-                  padding: '40px 20px',
-                  textAlign: 'center',
-                  background: 'var(--bg-surface-subtle, #f8fafc)',
-                  borderRadius: '16px',
-                  border: '1px dashed var(--border-subtle, #e2e8f0)',
-                  marginTop: '18px'
-                }}
-              >
-                <div
-                  style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '50%',
-                    background: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    margin: '0 auto 12px',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.06)'
-                  }}
-                >
-                  <Archive size={24} color="#64748b" />
-                </div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary, #0f172a)', marginBottom: '4px' }}>
-                  Hozircha yopilgan oylar yo'q
-                </div>
-                <div style={{ fontSize: '15px', color: 'var(--text-muted, #64748b)', maxWidth: '380px', margin: '0 auto', lineHeight: 1.5 }}>
-                  Oy yakunida «Joriy oy» bo'limida oyni yopganingizda, barcha arxiv Excel hisobotlari va ma'lumotlari shu yerda saqlanadi.
-                </div>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '18px' }}>
-                {filteredArchives.map((item, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      border: '1px solid var(--border-subtle, #e2e8f0)',
-                      borderRadius: '14px',
-                      padding: '14px 18px',
-                      background: 'var(--bg-surface, #ffffff)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '12px',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.04)'
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: '17px', color: '#047857', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <FileSpreadsheet size={16} />
-                        <span>{item.period.name || 'Arxivlangan Oylik'}</span>
-                        <span
-                          style={{
-                            fontSize: '13.5px',
-                            background: '#dcfce7',
-                            color: '#15803d',
-                            padding: '2px 8px',
-                            borderRadius: '9999px',
-                            fontWeight: 700
-                          }}
-                        >
-                          YOPILGAN
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '15px', color: 'var(--text-secondary, #64748b)', marginTop: '4px' }}>
-                        Davr: <strong>{formatUzbekDate(item.period.startDate)}</strong> — <strong>{formatUzbekDate(item.period.endDate) || '—'}</strong> ({item.workersCount || 0} nafar ishchi)
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleShowArchiveSummary(item)}
-                        disabled={isArchiveReading}
-                        className="period-btn-secondary"
-                        style={{ height: '34px', padding: '0 12px', fontSize: '15px', borderRadius: '8px' }}
-                        title="Yopilgan oyning barcha ma’lumotlarini (hisobot, modellar, pattalar, partiyalar) ko‘rish"
-                      >
-                        <span>{isArchiveReading ? 'O‘qilmoqda…' : 'Hisobni ko‘rish'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          loadArchivedPeriod(item.filename);
-                          setActiveSheet(SYSTEM_SHEETS.PATTA_HISOB);
-                          closeModal();
-                        }}
-                        className="period-btn-secondary"
-                        style={{ height: '34px', padding: '0 12px', fontSize: '15px', borderRadius: '8px' }}
-                        title="Ushbu oyning barcha partiyalari va statistikalarini ko'rish"
-                      >
-                        <span>Patta-hisobda ko'rish</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadArchiveExcel(item)}
-                        className="period-btn-primary"
-                        style={{ height: '34px', padding: '0 14px', fontSize: '15px', borderRadius: '8px' }}
-                        title="Shu oyning to'liq Excel (.xlsx) hisobotini yuklab olish"
-                      >
-                        <Download size={13} />
-                        <span>Excel yuklash</span>
-                      </button>
-                    </div>
+              {filteredArchives.length === 0 ? (
+                <div className="period-archive-empty">
+                  <div className="period-archive-empty-icon">
+                    <Archive size={24} />
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="period-archive-empty-title">
+                    Hozircha yopilgan oylar yo'q
+                  </div>
+                  <div className="period-archive-empty-text">
+                    Oy yakunida «Joriy oy» bo'limida oyni yopganingizda, barcha arxiv Excel hisobotlari va ma'lumotlari shu yerda saqlanadi.
+                  </div>
+                </div>
+              ) : (
+                <div className="period-archive-list">
+                  {filteredArchives.map((item, idx) => (
+                    <div key={idx} className="period-archive-card">
+                      <div className="period-archive-info">
+                        <div className="period-archive-title-row">
+                          <FileSpreadsheet size={16} />
+                          <span>{item.period.name || 'Arxivlangan Oylik'}</span>
+                          <span className="period-archive-badge">YOPILGAN</span>
+                        </div>
+                        <div className="period-archive-meta">
+                          Davr: <strong>{formatUzbekDate(item.period.startDate)}</strong> — <strong>{formatUzbekDate(item.period.endDate) || '—'}</strong> ({item.workersCount || 0} nafar ishchi)
+                        </div>
+                      </div>
 
-            {archiveSummaryError && (
-              <div role="status" style={{ marginTop: '12px', color: '#b91c1c', fontSize: '15px' }}>
-                {archiveSummaryError}
-              </div>
-            )}
+                      <div className="period-archive-actions">
+                        <button
+                          type="button"
+                          onClick={() => handleShowArchiveSummary(item)}
+                          disabled={isArchiveReading}
+                          className="period-btn-secondary"
+                          title="Yopilgan oyning barcha ma’lumotlarini (hisobot, modellar, pattalar, partiyalar) ko‘rish"
+                        >
+                          <span>{isArchiveReading ? 'O‘qilmoqda…' : 'Hisobni ko‘rish'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadArchivedPeriod(item.filename);
+                            setActiveSheet(SYSTEM_SHEETS.PATTA_HISOB);
+                            closeModal();
+                          }}
+                          className="period-btn-secondary"
+                          title="Ushbu oyning barcha partiyalari va statistikalarini ko'rish"
+                        >
+                          <span>Patta-hisobda ko'rish</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadArchiveExcel(item)}
+                          className="period-btn-primary"
+                          title="Shu oyning to'liq Excel (.xlsx) hisobotini yuklab olish"
+                        >
+                          <Download size={13} />
+                          <span>Excel yuklash</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {archiveSummaryError && (
+                <div role="status" style={{ marginTop: '12px', color: 'var(--status-error-text, #991b1b)', fontSize: '14px', fontWeight: 600 }}>
+                  {archiveSummaryError}
+                </div>
+              )}
+            </div>
+
             {/* Close button for archive tab */}
-            <div style={{ borderTop: '1px solid var(--border-subtle, #f1f5f9)', margin: '22px -24px 0', padding: '18px 24px 0', display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="period-btn-secondary"
-              >
-                Yopish
-              </button>
+            <div className="period-modal-footer">
+              <div className="period-modal-footer-row">
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="period-btn-secondary"
+                >
+                  Yopish
+                </button>
+              </div>
             </div>
           </div>
         )}
