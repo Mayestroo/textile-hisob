@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const {
   REQUIRED_FOREIGN_KEYS,
@@ -131,6 +131,8 @@ function createEvidenceClient(overrides: Record<string, any> = {}) {
       'activation_events', 'worker_credentials', 'worker_telegram_bindings', 'worker_binding_limits', 'activation_company_admins', 'worker_telegram_binding_events'
     ].map((table_name) => ({ table_name })),
     businessTables: ['company_batch_settings', 'patta_batch_settings', 'period_archives'].map((table_name) => ({ table_name })),
+    purgeFenceTables: undefined as Array<{ table_name: string }> | undefined,
+    retrospectiveBaselines: [] as Array<Record<string, unknown>>,
     businessColumns: [
       ['models', 'status'], ['models', 'server_revision'], ['models', 'hisob_sheet_name'],
       ['models', 'title'], ['models', 'party'], ['models', 'color'], ['models', 'size'],
