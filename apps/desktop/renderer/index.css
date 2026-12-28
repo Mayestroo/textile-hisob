@@ -4626,13 +4626,21 @@ html, body, #root {
   gap: 18px;
 }
 
-/* 1. Header */
+/* 1. Header (sticky so "Pechat · X ta patta" stays visible while scrolling) */
 .patta-batch-header {
+  position: sticky;
+  top: -26px;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+  margin: -26px -36px 0;
+  padding: 20px 36px 14px;
+  background: var(--bg-app, #f8fafc);
+  border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
 }
 
 .patta-batch-title {

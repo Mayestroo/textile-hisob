@@ -17,6 +17,7 @@ import {
   formatMoney,
   newOpId,
   PRINT_STATUS_LABELS,
+  splitUzPlate,
   waybillCall,
   WaybillError,
   type WaybillRecord
@@ -88,10 +89,12 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
               <span className={`wb-badge wb-badge-${waybill.status}`}>
                 {waybill.status === 'VOIDED' ? 'Bekor qilingan' : 'Chiqib ketgan'}
               </span>
-              <span className={`wb-badge wb-badge-${waybill.printStatus}`}>
-                {PRINT_STATUS_LABELS[waybill.printStatus]}
-                {waybill.printCount > 0 ? ` (${waybill.printCount}x)` : ''}
-              </span>
+              {(waybill.status !== 'VOIDED' || waybill.printCount > 0) && (
+                <span className={`wb-badge wb-badge-${waybill.printStatus}`}>
+                  {PRINT_STATUS_LABELS[waybill.printStatus]}
+                  {waybill.printCount > 0 ? ` (${waybill.printCount}x)` : ''}
+                </span>
+              )}
             </div>
             <div className="wb-subtitle">
               Sana: {formatDateUz(waybill.dispatchDate)} · Yaratilgan: {formatDateTimeUz(waybill.createdAt)}
@@ -113,16 +116,7 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
           )}
 
           {/* Header Snapshot Grid */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-            gap: 10,
-            background: '#f8fafc',
-            border: '1px solid #e2e8f0',
-            borderRadius: 10,
-            padding: 12,
-            fontSize: 13
-          }}>
+          <div className="wb-snapshot-grid">
             <div>
               <div className="wb-muted" style={{ fontSize: 11.5 }}>Kimdan</div>
               <strong>{waybill.senderCompany}</strong>
@@ -141,9 +135,22 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
               <strong>{waybill.receiverPerson}</strong>
             </div>
             <div>
-              <div className="wb-muted" style={{ fontSize: 11.5 }}>Mashina nomeri</div>
-              <strong className="wb-mono">{waybill.vehicleNumber}</strong>
-              {waybill.driverName && <div className="wb-muted">{waybill.driverName}</div>}
+              <div className="wb-muted" style={{ fontSize: 12, marginBottom: 4 }}>Mashina nomeri</div>
+              {(() => {
+                const p = splitUzPlate(waybill.vehicleNumber);
+                return p.isUz ? (
+                  <span className="wb-plate-badge">
+                    <span className="wb-plate-badge-region">{p.region}</span>
+                    <span className="wb-plate-badge-num">{p.number}</span>
+                    <span className="wb-plate-badge-uz">UZ</span>
+                  </span>
+                ) : (
+                  <span className="wb-plate-badge">
+                    <span className="wb-plate-badge-num">{p.number}</span>
+                  </span>
+                );
+              })()}
+              {waybill.driverName && <div className="wb-muted" style={{ marginTop: 4 }}>{waybill.driverName}</div>}
             </div>
             <div>
               <div className="wb-muted" style={{ fontSize: 11.5 }}>Nazorat xeshi (SHA-256)</div>
@@ -155,7 +162,7 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
           </div>
 
           {waybill.note && (
-            <div style={{ fontSize: 13, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 12px' }}>
+            <div className="wb-note-callout">
               <strong>Izoh:</strong> {waybill.note}
             </div>
           )}
@@ -221,11 +228,8 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
 
           {/* Void Form */}
           {showVoidForm && waybill.status === 'ISSUED' && (
-            <form
-              onSubmit={(e) => void handleVoid(e)}
-              style={{ border: '1px solid #fecaca', background: '#fef2f2', borderRadius: 10, padding: 12 }}
-            >
-              <div style={{ fontWeight: 700, color: '#991b1b', marginBottom: 6 }}>
+            <form onSubmit={(e) => void handleVoid(e)} className="wb-void-box">
+              <div style={{ fontWeight: 700, color: 'var(--status-error-text)', marginBottom: 8 }}>
                 Yuk xatini bekor qilish — {formatInt(waybill.totalQty)} dona qoldiqqa qaytariladi
               </div>
               {voidError && <div style={{ color: '#b91c1c', fontSize: 12.5, marginBottom: 6 }}>{voidError}</div>}
@@ -288,14 +292,16 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
               <Download size={14} />
               <span>Excel</span>
             </button>
-            <button
-              type="button"
-              className="wb-btn wb-btn-primary"
-              onClick={() => onPrint(waybill, waybill.printCount > 0)}
-            >
-              <Printer size={14} />
-              <span>{waybill.printCount > 0 ? 'Qayta pechat (2 nusxa)' : 'Pechat qilish (2 nusxa)'}</span>
-            </button>
+            {waybill.status === 'ISSUED' && (
+              <button
+                type="button"
+                className="wb-btn wb-btn-primary"
+                onClick={() => onPrint(waybill, waybill.printCount > 0)}
+              >
+                <Printer size={14} />
+                <span>{waybill.printCount > 0 ? 'Qayta pechat (2 nusxa)' : 'Pechat qilish (2 nusxa)'}</span>
+              </button>
+            )}
             <button type="button" className="wb-btn" onClick={onClose}>
               Yopish
             </button>

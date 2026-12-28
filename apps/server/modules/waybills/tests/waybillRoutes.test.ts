@@ -291,6 +291,15 @@ describe('waybill HTTP routes lifecycle', () => {
       expect(r.statusCode).toBe(200);
       expect(r.json().waybill.status).toBe('VOIDED');
 
+      // 8b. Printing a voided waybill is strictly blocked -> 409
+      r = await app.inject({
+        method: 'POST',
+        url: `/api/waybills/${wb.waybillId}/print-events`,
+        payload: { opId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', eventType: 'REPRINTED', copies: 2 }
+      });
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error.code).toBe('WAYBILL_VOIDED_CANNOT_PRINT');
+
       r = await app.inject({
         method: 'POST',
         url: '/api/waybills/create',

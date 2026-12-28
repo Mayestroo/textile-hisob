@@ -37,23 +37,22 @@ export const OperatorLoginForm: React.FC<{ companyId: string; onSignedIn: () => 
   };
 
   return (
-    <form onSubmit={(e) => void submit(e)} aria-label="Operator sifatida kirish"
-      style={{ margin: '12px 20px', padding: 16, border: '1px solid #93c5fd', borderRadius: 10, background: '#eff6ff', color: '#1e3a8a' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <KeyRound size={18} aria-hidden="true" />
+    <form onSubmit={(e) => void submit(e)} aria-label="Operator sifatida kirish" className="ar-login-card">
+      <div className="ar-login-title">
+        <KeyRound size={20} aria-hidden="true" />
         <strong>Admin / hisobchi sifatida kiring</strong>
       </div>
-      <p style={{ margin: '6px 0 10px', fontSize: 13 }}>
+      <p className="ar-login-desc">
         {reason || 'Boshqa kompyuterlardagi pattalarni ko‘rish va bekor qilish uchun server operatori login va paroli kerak. Sessiya shu kompyuterda 8 soat amal qiladi.'}
       </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div className="ar-login-row">
         <input aria-label="Operator login" placeholder="Login" value={operatorId} autoComplete="username"
-          onChange={(e) => setOperatorId(e.target.value)} disabled={busy} style={{ minWidth: 180 }} />
+          className="ar-input" onChange={(e) => setOperatorId(e.target.value)} disabled={busy} style={{ minWidth: 200 }} />
         <input aria-label="Operator paroli" placeholder="Parol" type="password" value={password} autoComplete="current-password"
-          onChange={(e) => setPassword(e.target.value)} disabled={busy} style={{ minWidth: 180 }} />
-        <button type="submit" disabled={busy || !operatorId.trim() || !password}>{busy ? 'Tekshirilmoqda…' : 'Kirish'}</button>
+          className="ar-input" onChange={(e) => setPassword(e.target.value)} disabled={busy} style={{ minWidth: 200 }} />
+        <button type="submit" className="ar-btn ar-btn-primary" disabled={busy || !operatorId.trim() || !password}>{busy ? 'Tekshirilmoqda…' : 'Kirish'}</button>
       </div>
-      {error && <p role="alert" style={{ color: '#b91c1c', margin: '8px 0 0' }}>{error}</p>}
+      {error && <p role="alert" className="ar-alert ar-alert-error">{error}</p>}
     </form>
   );
 };

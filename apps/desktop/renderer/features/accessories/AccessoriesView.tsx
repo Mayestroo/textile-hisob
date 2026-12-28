@@ -97,7 +97,9 @@ export const AccessoriesView: React.FC = () => {
   return (
     <div className="wh-view">
       <header className="wh-header">
-        <Package size={22} aria-hidden="true" />
+        <div className="wh-header-icon">
+          <Package size={24} aria-hidden="true" />
+        </div>
         <div>
           <h1>Aksesuarlar</h1>
           <div className="wh-subtitle">

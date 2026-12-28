@@ -4,6 +4,7 @@ import {
   Boxes,
   ChevronDown,
   ChevronRight,
+  Eye,
   FileText,
   Plus,
   Printer,
@@ -21,8 +22,10 @@ import {
   formatDateUz,
   formatInt,
   formatMoney,
+  formatUzPlate,
   newOpId,
   PRINT_STATUS_LABELS,
+  splitUzPlate,
   todayIso,
   waybillCall,
   WaybillError,
@@ -140,7 +143,8 @@ export const YukXatiView: React.FC = () => {
 
   // Modals
   const [detailWaybill, setDetailWaybill] = useState<WaybillRecord | null>(null);
-  const [printTarget, setPrintTarget] = useState<{ waybill: WaybillRecord; isReprint: boolean } | null>(null);
+  const [printTarget, setPrintTarget] = useState<{ waybill: WaybillRecord; isReprint: boolean; isDraft?: boolean } | null>(null);
+  const pendingDraftItemsRef = useRef<Array<Record<string, unknown>>>([]);
 
   useEffect(() => {
     if (!senderCompany && companyName) setSenderCompany(companyName);
@@ -284,7 +288,7 @@ export const YukXatiView: React.FC = () => {
       setRecipientName(found.name);
       if (found.phone) setRecipientPhone(found.phone);
       if (found.receiverPerson) setReceiverPerson(found.receiverPerson);
-      if (found.vehicleNumber) setVehicleNumber(found.vehicleNumber);
+      if (found.vehicleNumber) setVehicleNumber(formatUzPlate(found.vehicleNumber));
     }
   };
 
@@ -354,20 +358,41 @@ export const YukXatiView: React.FC = () => {
     });
   }, [balance?.models, modelSearch, modelFilter, selectedLines]);
 
-  const handleSubmitWaybill = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitBusy) return;
-    setSubmitError('');
-
+  const buildValidatedDraft = () => {
     const items: Array<Record<string, unknown>> = [];
+    const previewItems: NonNullable<WaybillRecord['items']> = [];
+    let totalQty = 0;
+    let totalPacks = 0;
+    let hasPacks = false;
+    let totalAmount = 0;
+    let hasAmount = false;
+    let lineNo = 0;
+
     for (const [modelId, lines] of Object.entries(selectedLines)) {
+      const m = modelById.get(modelId);
       for (const l of lines) {
         const q = Number(l.qty.trim());
         if (!Number.isSafeInteger(q) || q <= 0) {
-          const m = modelById.get(modelId);
           setSubmitError(`«${m?.name || modelId}» uchun musbat butun miqdor (dona) kiriting.`);
-          return;
+          return null;
         }
+        lineNo += 1;
+        const packRaw = l.packCount.trim() ? l.packCount.replace(/\s+/g, '').replace(',', '.') : null;
+        const packNum = packRaw !== null ? Number(packRaw) : null;
+        if (packNum !== null && Number.isFinite(packNum) && packNum >= 0) {
+          hasPacks = true;
+          totalPacks += packNum;
+        }
+        const priceRaw = showPrices && l.unitPrice.trim() ? l.unitPrice.replace(/\s+/g, '').replace(',', '.') : null;
+        const priceNum = priceRaw !== null ? Number(priceRaw) : null;
+        const lineTotal = priceNum !== null && Number.isFinite(priceNum) && priceNum >= 0
+          ? Math.round(q * priceNum * 100) / 100
+          : null;
+        if (lineTotal !== null) {
+          hasAmount = true;
+          totalAmount += lineTotal;
+        }
+        totalQty += q;
         items.push({
           modelId,
           partyRecordId: l.partyRecordId || null,
@@ -375,25 +400,102 @@ export const YukXatiView: React.FC = () => {
           color: l.color.trim() || null,
           size: l.size.trim() || null,
           qty: q,
-          packCount: l.packCount.trim() ? l.packCount.replace(/\s+/g, '').replace(',', '.') : null,
-          unitPrice: showPrices && l.unitPrice.trim() ? l.unitPrice.replace(/\s+/g, '').replace(',', '.') : null,
+          packCount: packRaw,
+          unitPrice: priceRaw,
           note: l.note.trim() || null
+        });
+        previewItems.push({
+          itemId: l.lineId,
+          waybillId: 'draft',
+          lineNo,
+          modelId,
+          modelName: m?.name || modelId,
+          partyRecordId: l.partyRecordId || null,
+          partyNumber: l.partyNumber.trim() || null,
+          color: l.color.trim() || null,
+          size: l.size.trim() || null,
+          qty: q,
+          packCount: packNum !== null && Number.isFinite(packNum) ? packNum : null,
+          unitPrice: priceNum !== null && Number.isFinite(priceNum) ? priceNum : null,
+          lineTotal,
+          note: l.note.trim() || null,
+          createdAt: new Date().toISOString()
         });
       }
     }
 
     if (items.length === 0) {
       setSubmitError('Kamida bitta modelni belgilang va miqdor kiriting.');
-      return;
+      return null;
     }
     if (selectionSummary.overStockModels.length > 0) {
       setSubmitError(`Qoldiqdan ko‘p chiqarish bloklangan: ${selectionSummary.overStockModels.join('; ')}`);
-      return;
+      return null;
     }
     if (!senderCompany.trim() || !recipientName.trim() || !senderPerson.trim() || !receiverPerson.trim() || !vehicleNumber.trim()) {
       setSubmitError('Majburiy maydonlarni to‘ldiring: Kimdan, Kimga, Yuboruvchi, Qabul qiluvchi, Mashina nomeri.');
-      return;
+      return null;
     }
+
+    const nowIso = new Date().toISOString();
+    const draftRecord: WaybillRecord = {
+      waybillId: 'draft',
+      opId: 'draft',
+      waybillNo: balance?.nextWaybillNo || 'QORALAMA',
+      seqYear: Number(dispatchDate.slice(0, 4)),
+      seqNumber: 0,
+      dispatchDate,
+      status: 'ISSUED',
+      senderCompany: senderCompany.trim(),
+      recipientId: recipientId || null,
+      recipientName: recipientName.trim(),
+      recipientPhone: recipientPhone.trim() || null,
+      senderPerson: senderPerson.trim(),
+      receiverPerson: receiverPerson.trim(),
+      vehicleNumber: formatUzPlate(vehicleNumber).trim(),
+      driverName: driverName.trim() || null,
+      note: note.trim() || null,
+      showPrices,
+      currency: 'UZS',
+      itemCount: previewItems.length,
+      totalQty,
+      totalPacks: hasPacks ? Math.round(totalPacks * 100) / 100 : null,
+      totalAmount: hasAmount ? Math.round(totalAmount * 100) / 100 : null,
+      payloadSha256: '0'.repeat(64),
+      printStatus: 'PENDING',
+      printCount: 0,
+      firstPrintedAt: null,
+      lastPrintedAt: null,
+      voidReason: null,
+      voidedAt: null,
+      voidedByType: null,
+      voidedById: null,
+      createdByType: 'DEVICE',
+      createdById: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      items: previewItems
+    };
+
+    return { items, draftRecord };
+  };
+
+  // Step 1: Validate locally and open WIDE preview modal — DO NOT save to DB yet!
+  const handleOpenPreview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitBusy) return;
+    setSubmitError('');
+    const built = buildValidatedDraft();
+    if (!built) return;
+    pendingDraftItemsRef.current = built.items;
+    setPrintTarget({ waybill: built.draftRecord, isReprint: false, isDraft: true });
+  };
+
+  // Step 2: Called only when user clicks "Saqlash va pechat (2 nusxa)" inside preview modal!
+  const handleCommitDraft = async (): Promise<WaybillRecord | null> => {
+    if (submitBusy) return null;
+    const items = pendingDraftItemsRef.current;
+    if (!items || items.length === 0) return null;
 
     const payloadCore = {
       dispatchDate,
@@ -403,7 +505,7 @@ export const YukXatiView: React.FC = () => {
       recipientPhone: recipientPhone.trim() || null,
       senderPerson: senderPerson.trim(),
       receiverPerson: receiverPerson.trim(),
-      vehicleNumber: vehicleNumber.trim().toUpperCase(),
+      vehicleNumber: formatUzPlate(vehicleNumber).trim(),
       driverName: driverName.trim() || null,
       note: note.trim() || null,
       showPrices,
@@ -416,12 +518,14 @@ export const YukXatiView: React.FC = () => {
     }
 
     setSubmitBusy(true);
+    setSubmitError('');
     try {
       const res = await waybillCall<{ waybill: WaybillRecord }>(companyId, 'POST', '/api/waybills/create', {
         opId: pendingWaybillOpRef.current.opId,
         ...payloadCore
       });
       pendingWaybillOpRef.current = null;
+      pendingDraftItemsRef.current = [];
 
       savePrefs({ senderCompany: senderCompany.trim(), senderPerson: senderPerson.trim() });
       addNotification(
@@ -436,10 +540,12 @@ export const YukXatiView: React.FC = () => {
       setModelDetailsCache({});
       setNote('');
       await Promise.all([loadBalance(), loadHistory()]);
-      // Immediately open A4 2-copy print preview!
-      setPrintTarget({ waybill: res.waybill, isReprint: false });
+      return res.waybill;
     } catch (err) {
-      setSubmitError(err instanceof WaybillError ? err.message : 'Yuk xatini saqlashda xatolik.');
+      const msg = err instanceof WaybillError ? err.message : 'Yuk xatini saqlashda xatolik.';
+      setSubmitError(msg);
+      addNotification('error', 'Saqlanmadi', msg);
+      return null;
     } finally {
       setSubmitBusy(false);
     }
@@ -467,7 +573,7 @@ export const YukXatiView: React.FC = () => {
         name: recName.trim(),
         phone: recPhone.trim() || null,
         receiverPerson: recPerson.trim() || null,
-        vehicleNumber: recVehicle.trim().toUpperCase() || null,
+        vehicleNumber: formatUzPlate(recVehicle).trim() || null,
         address: recAddress.trim() || null
       });
       setRecName('');
@@ -567,7 +673,7 @@ export const YukXatiView: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={(e) => void handleSubmitWaybill(e)} className="wb-composer-layout">
+            <form onSubmit={handleOpenPreview} className="wb-composer-layout">
               {/* Left: Models selector with HYBRID details */}
               <div className="wb-card">
                 <div className="wb-toolbar">
@@ -752,7 +858,7 @@ export const YukXatiView: React.FC = () => {
                                   <td colSpan={showPrices ? 9 : 8} style={{ padding: 0 }}>
                                     <div className="wb-detail-subtable">
                                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                        <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
                                           «{m.name}» — Partiya / Rang / Razmer kesimi (gibrid)
                                         </span>
                                         <button
@@ -765,7 +871,7 @@ export const YukXatiView: React.FC = () => {
                                         </button>
                                       </div>
 
-                                      <div className={`wb-subline-row ${showPrices ? '' : 'no-price'}`} style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>
+                                      <div className={`wb-subline-row ${showPrices ? '' : 'no-price'}`} style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)' }}>
                                         <span>Partiya</span>
                                         <span>Rang</span>
                                         <span>Razmer</span>
@@ -970,13 +1076,16 @@ export const YukXatiView: React.FC = () => {
                 <div className="wb-meta-grid-2">
                   <div className="wb-field">
                     <label>Mashina nomeri <span className="wb-req">*</span></label>
-                    <input
-                      className="wb-input wb-mono"
-                      value={vehicleNumber}
-                      onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
-                      placeholder="80 A 123 BB"
-                      required
-                    />
+                    <div className="wb-plate-input">
+                      <span className="wb-plate-input-flag">UZ</span>
+                      <input
+                        value={vehicleNumber}
+                        onChange={(e) => setVehicleNumber(formatUzPlate(e.target.value))}
+                        placeholder="80 A 123 BB"
+                        maxLength={16}
+                        required
+                      />
+                    </div>
                   </div>
                   <div className="wb-field">
                     <label>Telefon (ixtiyoriy)</label>
@@ -1036,14 +1145,14 @@ export const YukXatiView: React.FC = () => {
                 <button
                   type="submit"
                   className="wb-btn wb-btn-primary"
-                  style={{ height: 42, justifyContent: 'center', fontSize: 14.5 }}
+                  style={{ height: 44, justifyContent: 'center', fontSize: 15 }}
                   disabled={submitBusy || selectionSummary.modelCount === 0 || selectionSummary.overStockModels.length > 0}
                 >
-                  <Printer size={16} />
-                  <span>{submitBusy ? 'Saqlanmoqda...' : 'Saqlash va pechat (2 nusxa)'}</span>
+                  <Eye size={17} />
+                  <span>Oldindan ko‘rish (2 nusxa)</span>
                 </button>
-                <div className="wb-muted" style={{ fontSize: 11.5, textAlign: 'center' }}>
-                  Hujjat avval serverda o‘zgarmas saqlanadi, so‘ng 2 nusxa A4 pechat oynasi ochiladi.
+                <div className="wb-muted" style={{ fontSize: 12, textAlign: 'center' }}>
+                  Avval 2 nusxa A4 ko‘rinishi ochiladi — faqat «Saqlash va pechat» bosilganda saqlanadi.
                 </div>
               </div>
             </form>
@@ -1054,8 +1163,8 @@ export const YukXatiView: React.FC = () => {
           <>
             <div className="wb-kpi-grid">
               <div className="wb-kpi-card">
-                <div className="wb-kpi-icon" style={{ background: '#eff6ff', color: '#2563eb' }}>
-                  <FileText size={20} />
+                <div className="wb-kpi-icon blue">
+                  <FileText size={22} />
                 </div>
                 <div>
                   <div className="wb-kpi-label">Jami yuk xatlari</div>
@@ -1063,30 +1172,30 @@ export const YukXatiView: React.FC = () => {
                 </div>
               </div>
               <div className="wb-kpi-card">
-                <div className="wb-kpi-icon" style={{ background: '#ecfdf5', color: '#047857' }}>
-                  <Truck size={20} />
+                <div className="wb-kpi-icon emerald">
+                  <Truck size={22} />
                 </div>
                 <div>
                   <div className="wb-kpi-label">Faol (chiqib ketgan)</div>
-                  <div className="wb-kpi-value" style={{ color: '#047857' }}>{historyData?.summary.issuedCount || 0}</div>
+                  <div className="wb-kpi-value" style={{ color: 'var(--status-success-text)' }}>{historyData?.summary.issuedCount || 0}</div>
                 </div>
               </div>
               <div className="wb-kpi-card">
-                <div className="wb-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}>
-                  <Printer size={20} />
+                <div className="wb-kpi-icon amber">
+                  <Printer size={22} />
                 </div>
                 <div>
                   <div className="wb-kpi-label">Pechat kutilmoqda</div>
-                  <div className="wb-kpi-value" style={{ color: '#b45309' }}>{historyData?.summary.pendingPrintCount || 0}</div>
+                  <div className="wb-kpi-value" style={{ color: 'var(--status-warning-text)' }}>{historyData?.summary.pendingPrintCount || 0}</div>
                 </div>
               </div>
               <div className="wb-kpi-card">
-                <div className="wb-kpi-icon" style={{ background: '#f3e8ff', color: '#7c3aed' }}>
-                  <Boxes size={20} />
+                <div className="wb-kpi-icon purple">
+                  <Boxes size={22} />
                 </div>
                 <div>
                   <div className="wb-kpi-label">Jami chiqgan dona</div>
-                  <div className="wb-kpi-value" style={{ color: '#7c3aed' }}>
+                  <div className="wb-kpi-value" style={{ color: 'var(--status-purple-text)' }}>
                     {formatInt(historyData?.summary.totalIssuedQty || 0)}
                   </div>
                 </div>
@@ -1153,7 +1262,22 @@ export const YukXatiView: React.FC = () => {
                             <div><strong>{w.recipientName}</strong></div>
                             <div className="wb-muted" style={{ fontSize: 11.5 }}>{w.receiverPerson}</div>
                           </td>
-                          <td className="wb-mono" style={{ fontSize: 12.5 }}>{w.vehicleNumber}</td>
+                          <td>
+                            {(() => {
+                              const p = splitUzPlate(w.vehicleNumber);
+                              return p.isUz ? (
+                                <span className="wb-plate-badge">
+                                  <span className="wb-plate-badge-region">{p.region}</span>
+                                  <span className="wb-plate-badge-num">{p.number}</span>
+                                  <span className="wb-plate-badge-uz">UZ</span>
+                                </span>
+                              ) : (
+                                <span className="wb-plate-badge">
+                                  <span className="wb-plate-badge-num">{p.number}</span>
+                                </span>
+                              );
+                            })()}
+                          </td>
                           <td style={{ fontSize: 12.5, maxWidth: 260 }}>
                             {(w.modelNames || []).slice(0, 3).join(', ')}
                             {(w.modelNames || []).length > 3 ? ` +${(w.modelNames || []).length - 3}` : ''}
@@ -1167,10 +1291,14 @@ export const YukXatiView: React.FC = () => {
                             )}
                           </td>
                           <td className="wb-center">
-                            <span className={`wb-badge wb-badge-${w.printStatus}`}>
-                              {PRINT_STATUS_LABELS[w.printStatus]}
-                              {w.printCount > 0 ? ` (${w.printCount}x)` : ''}
-                            </span>
+                            {w.status === 'VOIDED' && w.printCount === 0 ? (
+                              <span className="wb-muted">—</span>
+                            ) : (
+                              <span className={`wb-badge wb-badge-${w.printStatus}`}>
+                                {PRINT_STATUS_LABELS[w.printStatus]}
+                                {w.printCount > 0 ? ` (${w.printCount}x)` : ''}
+                              </span>
+                            )}
                           </td>
                           <td className="wb-center">
                             <span className={`wb-badge wb-badge-${w.status}`}>
@@ -1213,7 +1341,22 @@ export const YukXatiView: React.FC = () => {
                           <td><strong>{r.name}</strong></td>
                           <td>{r.phone || '—'}</td>
                           <td>{r.receiverPerson || '—'}</td>
-                          <td className="wb-mono">{r.vehicleNumber || '—'}</td>
+                          <td>
+                            {r.vehicleNumber ? (() => {
+                              const p = splitUzPlate(r.vehicleNumber);
+                              return p.isUz ? (
+                                <span className="wb-plate-badge">
+                                  <span className="wb-plate-badge-region">{p.region}</span>
+                                  <span className="wb-plate-badge-num">{p.number}</span>
+                                  <span className="wb-plate-badge-uz">UZ</span>
+                                </span>
+                              ) : (
+                                <span className="wb-plate-badge">
+                                  <span className="wb-plate-badge-num">{p.number}</span>
+                                </span>
+                              );
+                            })() : '—'}
+                          </td>
                           <td className="wb-muted">{r.address || '—'}</td>
                         </tr>
                       ))
@@ -1239,7 +1382,15 @@ export const YukXatiView: React.FC = () => {
               </div>
               <div className="wb-field">
                 <label>Mashina nomeri</label>
-                <input className="wb-input wb-mono" value={recVehicle} onChange={(e) => setRecVehicle(e.target.value.toUpperCase())} />
+                <div className="wb-plate-input">
+                  <span className="wb-plate-input-flag">UZ</span>
+                  <input
+                    value={recVehicle}
+                    onChange={(e) => setRecVehicle(formatUzPlate(e.target.value))}
+                    placeholder="80 A 123 BB"
+                    maxLength={16}
+                  />
+                </div>
               </div>
               <div className="wb-field">
                 <label>Manzil</label>
@@ -1270,11 +1421,13 @@ export const YukXatiView: React.FC = () => {
         />
       )}
 
-      {/* A4 2-Copy Print Modal */}
+      {/* A4 2-Copy Preview / Print Modal */}
       {printTarget && (
         <WaybillPrintModal
           waybill={printTarget.waybill}
+          isDraft={Boolean(printTarget.isDraft)}
           isReprint={printTarget.isReprint}
+          onCommit={printTarget.isDraft ? handleCommitDraft : undefined}
           onUpdated={(updated) => {
             if (detailWaybill?.waybillId === updated.waybillId) setDetailWaybill(updated);
             void loadHistory();

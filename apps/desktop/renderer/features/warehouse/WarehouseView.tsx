@@ -57,7 +57,9 @@ export const WarehouseView: React.FC = () => {
   return (
     <div className="wh-view">
       <header className="wh-header">
-        <Warehouse size={22} aria-hidden="true" />
+        <div className="wh-header-icon">
+          <Warehouse size={24} aria-hidden="true" />
+        </div>
         <div>
           <h1>Ombor</h1>
           <div className="wh-subtitle">Mato rulonlari: tortish, QR stiker, qoldiq va bichuvga berilishi</div>

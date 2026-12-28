@@ -344,13 +344,13 @@ export const IshSonlariView: React.FC = () => {
         {/* KPI Cards */}
         <div className="wb-kpi-grid">
           <div className="wb-kpi-card">
-            <div className="wb-kpi-icon" style={{ background: '#eff6ff', color: '#2563eb' }}>
+            <div className="wb-kpi-icon blue">
               <Layers size={22} />
             </div>
             <div>
               <div className="wb-kpi-label">Jami tikilgan (butun davr)</div>
               <div className="wb-kpi-value" style={{ color: '#2563eb' }}>
-                {formatInt(summary?.totalProducedQty)} <span style={{ fontSize: 13, fontWeight: 600 }}>dona</span>
+                {formatInt(summary?.totalProducedQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
               </div>
               <div className="wb-kpi-sub">
                 Bichilgan (info): {formatInt(summary?.totalCutQty)} dona
@@ -359,27 +359,27 @@ export const IshSonlariView: React.FC = () => {
           </div>
 
           <div className="wb-kpi-card">
-            <div className="wb-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}>
+            <div className="wb-kpi-icon amber">
               <Truck size={22} />
             </div>
             <div>
               <div className="wb-kpi-label">Chiqib ketgan yuklar</div>
-              <div className="wb-kpi-value" style={{ color: '#b45309' }}>
-                {formatInt(summary?.totalDispatchedQty)} <span style={{ fontSize: 13, fontWeight: 600 }}>dona</span>
+              <div className="wb-kpi-value" style={{ color: 'var(--status-warning-text)' }}>
+                {formatInt(summary?.totalDispatchedQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
               </div>
               <div className="wb-kpi-sub">Faol yuk xatlari bo‘yicha</div>
             </div>
           </div>
 
           <div className="wb-kpi-card">
-            <div className="wb-kpi-icon" style={{ background: '#f3e8ff', color: '#7c3aed' }}>
+            <div className="wb-kpi-icon purple">
               <SlidersHorizontal size={22} />
             </div>
             <div>
               <div className="wb-kpi-label">Boshlang‘ich / Tuzatish</div>
-              <div className="wb-kpi-value" style={{ color: '#7c3aed' }}>
+              <div className="wb-kpi-value" style={{ color: 'var(--status-purple-text)' }}>
                 {(summary?.totalAdjustmentNetQty || 0) > 0 ? '+' : ''}
-                {formatInt(summary?.totalAdjustmentNetQty)} <span style={{ fontSize: 13, fontWeight: 600 }}>dona</span>
+                {formatInt(summary?.totalAdjustmentNetQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
               </div>
               <div className="wb-kpi-sub">
                 Qaytgan: +{formatInt(summary?.totalReturnQty)} · Brak: −{formatInt(summary?.totalDefectQty)}
@@ -388,13 +388,13 @@ export const IshSonlariView: React.FC = () => {
           </div>
 
           <div className="wb-kpi-card">
-            <div className="wb-kpi-icon" style={{ background: '#ecfdf5', color: '#047857' }}>
+            <div className="wb-kpi-icon emerald">
               <Boxes size={22} />
             </div>
             <div>
               <div className="wb-kpi-label">Joriy qoldiq (tayyor yuk)</div>
-              <div className="wb-kpi-value" style={{ color: (summary?.totalRemainingQty || 0) < 0 ? '#dc2626' : '#047857' }}>
-                {formatInt(summary?.totalRemainingQty)} <span style={{ fontSize: 13, fontWeight: 600 }}>dona</span>
+              <div className="wb-kpi-value" style={{ color: (summary?.totalRemainingQty || 0) < 0 ? 'var(--status-error)' : 'var(--status-success-text)' }}>
+                {formatInt(summary?.totalRemainingQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
               </div>
               <div className="wb-kpi-sub">
                 {summary?.inStockModelCount || 0} / {summary?.modelCount || 0} ta modelda qoldiq bor

@@ -2,6 +2,7 @@ import XLSX from 'xlsx-js-style';
 import {
   formatDateUz,
   formatDateTimeUz,
+  formatUzPlate,
   type BalanceModelRow,
   type WaybillRecord
 } from './waybillApi';
@@ -31,7 +32,7 @@ export function exportWaybillToExcel(waybill: WaybillRecord): void {
   rows.push([`Sana: ${formatDateUz(waybill.dispatchDate)}`, '', `Yaratilgan: ${formatDateTimeUz(waybill.createdAt)}`]);
   rows.push([`Kimdan: ${waybill.senderCompany}`, '', `Kimga: ${waybill.recipientName}${waybill.recipientPhone ? ` (${waybill.recipientPhone})` : ''}`]);
   rows.push([`Yuboruvchi: ${waybill.senderPerson}`, '', `Qabul qiluvchi: ${waybill.receiverPerson}`]);
-  rows.push([`Mashina nomeri: ${waybill.vehicleNumber}`, '', waybill.driverName ? `Haydovchi: ${waybill.driverName}` : '']);
+  rows.push([`Mashina nomeri: ${formatUzPlate(waybill.vehicleNumber)}`, '', waybill.driverName ? `Haydovchi: ${waybill.driverName}` : '']);
   if (waybill.note) rows.push([`Izoh: ${waybill.note}`]);
   if (waybill.status === 'VOIDED') rows.push([`HOLAT: BEKOR QILINGAN (${waybill.voidReason || ''})`]);
   rows.push([]);

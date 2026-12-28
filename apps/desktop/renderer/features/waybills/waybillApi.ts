@@ -290,6 +290,7 @@ const MESSAGES: Record<string, string> = {
   INVALID_STATUS: 'Yuk xati holati filtri noto‘g‘ri.',
   INVALID_PRINT_STATUS: 'Pechat holati filtri noto‘g‘ri.',
   WAYBILL_ACTOR_REQUIRED: 'Qurilma avtorizatsiyasi topilmadi.',
+  WAYBILL_VOIDED_CANNOT_PRINT: 'Bekor qilingan yuk xatini pechat qilish mumkin emas.',
   INSUFFICIENT_FINISHED_GOODS: 'Omborda yetarli qoldiq yo‘q! Qoldiqdan ko‘p chiqarish qat’iy bloklangan.'
 };
 
@@ -418,4 +419,41 @@ export function escapeHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * Formats Uzbekistan license plates while typing or displaying:
+ * - Individual: "80A123BB" -> "80 A 123 BB"
+ * - Legal/truck: "80123AAA" -> "80 123 AAA"
+ * Non-standard/foreign plates stay uppercased with clean single spaces.
+ */
+export function formatUzPlate(raw: string | null | undefined): string {
+  const input = String(raw ?? '').toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
+  const compact = input.replace(/[\s-]+/g, '');
+  if (!compact) return '';
+
+  // Individual plate: 2 digits + 1 letter + up to 3 digits + up to 2 letters
+  const ind = /^(\d{2})([A-Z])(\d{0,3})([A-Z]{0,2})$/.exec(compact);
+  if (ind) {
+    return [ind[1], ind[2], ind[3], ind[4]].filter(Boolean).join(' ');
+  }
+
+  // Legal/company/truck plate: 2 digits + 1..3 digits + up to 3 letters
+  const legal = /^(\d{2})(\d{1,3})([A-Z]{0,3})$/.exec(compact);
+  if (legal) {
+    return [legal[1], legal[2], legal[3]].filter(Boolean).join(' ');
+  }
+
+  // Keep foreign/trailer/special text readable without losing characters
+  return input.replace(/\s+/g, ' ').trimStart().slice(0, 20);
+}
+
+/** Splits a formatted UZ plate into [region, mainNumber] for plate badge rendering. */
+export function splitUzPlate(raw: string | null | undefined): { region: string; number: string; isUz: boolean } {
+  const formatted = formatUzPlate(raw);
+  const uzMatch = /^(\d{2})\s+(.+)$/.exec(formatted);
+  if (uzMatch) {
+    return { region: uzMatch[1], number: uzMatch[2], isUz: true };
+  }
+  return { region: '', number: formatted || '—', isUz: false };
 }

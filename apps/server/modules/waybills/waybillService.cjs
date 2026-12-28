@@ -1178,6 +1178,9 @@ function createWaybillService(pool) {
       );
       const wb = wbRes.rows[0];
       if (!wb) throw waybillError('WAYBILL_NOT_FOUND', 404);
+      if (wb.status === 'VOIDED' && eventType !== 'EXPORTED') {
+        throw waybillError('WAYBILL_VOIDED_CANNOT_PRINT', 409);
+      }
 
       let copyNumber = null;
       if (eventType === 'PRINT_COMPLETED') {

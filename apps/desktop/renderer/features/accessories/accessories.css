@@ -1,12 +1,89 @@
-.acc-badge-IN { background: var(--status-success-bg); color: var(--status-success-text); }
-.acc-badge-OUT { background: var(--status-warning-bg); color: var(--status-warning-text); }
-.acc-badge-ADJUST { background: var(--status-info-bg); color: var(--status-info-text); }
-.acc-badge-VOID { background: var(--status-error-bg); color: var(--status-error-text); }
-.acc-badge-low { background: var(--status-error-bg); color: var(--status-error-text); }
-.acc-badge-ok { background: var(--status-success-bg); color: var(--status-success-text); }
-.acc-row-voided td { opacity: 0.55; text-decoration: line-through; }
-.acc-kind-group { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-.acc-unit-pills { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.acc-unit-pill { background: var(--bg-surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 14px; min-width: 170px; }
-.acc-unit-pill strong { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: 4px; text-transform: uppercase; }
-.acc-unit-pill div { font-size: 13px; color: var(--text-primary); }
+/* ============================================================================
+   Aksesuarlar — Flagship Novda Hisob-Kitob extensions (pairs with warehouse.css)
+   ============================================================================ */
+
+.acc-badge-IN {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.acc-badge-OUT {
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.acc-badge-ADJUST {
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+}
+
+.acc-badge-VOID {
+  background: var(--status-error-bg);
+  color: var(--status-error-text);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.acc-badge-low {
+  background: var(--status-error-bg);
+  color: var(--status-error-text);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+
+.acc-badge-ok {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.acc-row-voided td {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.acc-kind-group {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.acc-unit-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.acc-unit-pill {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.acc-unit-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.acc-unit-pill strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+}
+
+.acc-unit-pill div {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
