@@ -188,6 +188,119 @@ def format_number(amount):
         return "—"
 
 
+ADJUSTMENT_LABELS = {
+    "AVANS": ("💵", "Avans"),
+    "JARIMA": ("⚠️", "Jarima"),
+    "MAGAZIN": ("🛒", "Magazin"),
+    "OKLAD": ("💰", "Oklad"),
+    "STAJ": ("📌", "Staj"),
+}
+
+
+def format_notification_text(item):
+    event_type = str(item.get("eventType") or "")
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+    if event_type == "TICKET_SUBMITTED":
+        model_name = escape(payload.get("modelName") or payload.get("modelId") or "—")
+        patta_number = escape(payload.get("pattaNumber") if payload.get("pattaNumber") is not None else "—")
+        party_number = escape(payload.get("partyNumber") or "-")
+        size = escape(payload.get("size") or "-")
+        color = escape(payload.get("color") or "-")
+        ops = payload.get("operations") if isinstance(payload.get("operations"), list) else []
+        lines = [
+            "🎫 <b>Yangi patta kiritildi!</b>",
+            f"👗 <b>{model_name}</b> · Patta #{patta_number}",
+            f"Partiya: {party_number} · Razmer: {size} · Rang: {color}",
+        ]
+        if ops:
+            lines.append("")
+            for op in ops[:8]:
+                op_name = escape(op.get("opName") or "—")
+                op_qty = format_number(op.get("qty"))
+                op_amount = op.get("amount")
+                if op_amount is None:
+                    lines.append(f"• {op_name}: {op_qty} dona (narx noma’lum)")
+                else:
+                    lines.append(f"• {op_name}: {op_qty} dona · <b>+{format_money(op_amount)}</b>")
+            if len(ops) > 8:
+                lines.append(f"• ... yana {len(ops) - 8} ta operatsiya")
+        lines.append("")
+        lines.append(f"✅ Bajargan ish: <b>+{format_number(payload.get('qty'))} dona</b>")
+        if payload.get("hasUnknownRate"):
+            lines.append(f"💵 Aniqlangan summa: <b>{format_money(payload.get('knownAmount'))}</b> (ba’zi narx noma’lum)")
+        else:
+            lines.append(f"💵 Summa: <b>+{format_money(payload.get('knownAmount'))}</b>")
+        return "\n".join(lines)
+    if event_type == "ADJUSTMENT_POSTED":
+        adj_type = str(payload.get("type") or "").upper()
+        icon, label = ADJUSTMENT_LABELS.get(adj_type, ("📝", adj_type or "Yozuv"))
+        amount = payload.get("amount")
+        return (
+            f"{icon} <b>Yangi yozuv: {escape(label)}</b>\n"
+            f"💵 Summa: <b>{format_money(amount)}</b>"
+        )
+    if event_type == "PAYOUT_PAID":
+        period_name = escape(payload.get("periodName") or payload.get("periodId") or "—")
+        amount = payload.get("amount")
+        return (
+            "✅ <b>Oylik to‘landi!</b>\n"
+            f"📅 Davr: <b>{period_name}</b>\n"
+            f"💵 To‘langan summa: <b>{format_money(amount)}</b>"
+        )
+    return ""
+
+
+def dispatch_pending_notifications():
+    result = api_request("GET", "/api/worker/notifications/pending", query={"limit": 25})
+    items = result.get("notifications") if isinstance(result, dict) else None
+    if not isinstance(items, list) or not items:
+        return {"delivered": 0, "failed": 0}
+    delivered_ids = []
+    failed = []
+    for item in items:
+        nid = item.get("notificationId")
+        telegram_id = str(item.get("telegramId") or "")
+        company_id = str(item.get("companyId") or "")
+        worker_id = item.get("workerId")
+        if not nid or not re.fullmatch(r"[1-9][0-9]{0,23}", telegram_id):
+            continue
+        text = format_notification_text(item)
+        if not text:
+            delivered_ids.append(nid)
+            continue
+        reply_markup = None
+        if WORKER_WEBAPP_URL and company_id and worker_id:
+            try:
+                url = get_webapp_full_url(company_id, worker_id, telegram_id)
+                if url:
+                    reply_markup = {"inline_keyboard": [[{"text": "📱 Mening hisobimni ochish", "web_app": {"url": url}}]]}
+            except Exception:
+                reply_markup = None
+        try:
+            send_message(int(telegram_id), text, reply_markup)
+            delivered_ids.append(nid)
+        except Exception as send_err:
+            failed.append({"id": nid, "error": safe_error_summary(send_err)})
+    if delivered_ids or failed:
+        try:
+            api_request("POST", "/api/worker/notifications/ack", {
+                "deliveredIds": delivered_ids,
+                "failed": failed,
+            })
+        except Exception as ack_err:
+            print(f"WORKER_NOTIFY_ACK_FAILED code={escape(safe_error_summary(ack_err))}", flush=True)
+    return {"delivered": len(delivered_ids), "failed": len(failed)}
+
+
+def run_notifications_loop():
+    while True:
+        try:
+            dispatch_pending_notifications()
+        except Exception as error:
+            print(f"WORKER_NOTIFY_POLL_ERROR code={escape(safe_error_summary(error))}", flush=True)
+        time.sleep(8)
+
+
 def telegram_api(method, payload):
     if not BOT_TOKEN:
         raise RuntimeError("WORKER_BOT_TOKEN_BLOCKED")
@@ -641,6 +754,7 @@ def main():
     if not CONFIGURATION_READY:
         while True:
             time.sleep(60)
+    threading.Thread(target=run_notifications_loop, daemon=True).start()
     run_polling()
 
 

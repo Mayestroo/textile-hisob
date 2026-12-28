@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { readSecret, constantTimeEquals, serviceTokenGuard } = require('../activation/activationRoutes.cjs');
 const workerService = require('./workerService.cjs');
+const workerNotifications = require('./workerNotifications.cjs');
 
 function sendWorkerError(reply, error) {
   const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
@@ -186,6 +187,20 @@ function registerWorkerRoutes(app, options = {}) {
         return reply.code(201).send({ success: true });
       } catch (error) { return sendWorkerError(reply, error); }
     });
+
+    workerApi.get('/api/worker/notifications/pending', async (request, reply) => {
+      try {
+        const notifications = await workerNotifications.listPendingWorkerNotifications(pool, request.query?.limit);
+        return reply.header('Cache-Control', 'no-store').send({ success: true, notifications });
+      } catch (error) { return sendWorkerError(reply, error); }
+    });
+
+    workerApi.post('/api/worker/notifications/ack', async (request, reply) => {
+      try {
+        const result = await workerNotifications.ackWorkerNotifications(pool, request.body);
+        return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+      } catch (error) { return sendWorkerError(reply, error); }
+    });
   });
 
   app.post('/api/worker/onboarding-bind', async (request, reply) => {
@@ -330,6 +345,28 @@ function registerWorkerRoutes(app, options = {}) {
       const result = await workerService.getWorkerStatistics(pool, {
         ...input,
         periodId: request.query?.periodId
+      });
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
+  app.get('/api/worker/attendance', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const result = await workerService.getWorkerAttendance(pool, {
+        ...input,
+        month: request.query?.month
+      });
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
+  app.get('/api/worker/daily-summary', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const result = await workerService.getWorkerDailySummary(pool, {
+        ...input,
+        days: request.query?.days
       });
       return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
     } catch (error) { return sendWorkerError(reply, error); }

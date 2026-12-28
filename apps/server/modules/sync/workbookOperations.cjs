@@ -1,6 +1,7 @@
 'use strict';
 
 const { canonicalStringify, computePayloadHash } = require('./canonicalPayload.cjs');
+const { enqueueWorkerNotification } = require('../workers/workerNotifications.cjs');
 
 function workbookError(code, message) {
   const error = new Error(message);
@@ -151,6 +152,18 @@ async function executeUpsertWorker(client, companyId, operationId, payload, cano
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     `, [adjustment.adjustmentId, companyId, workerId, adjustment.type, adjustment.amountDelta, adjustment.adjustmentId,
       adjustmentProvenance, now, adjustment.periodId || null]);
+    await enqueueWorkerNotification(client, {
+      companyId,
+      workerId,
+      eventType: 'ADJUSTMENT_POSTED',
+      dedupKey: `adjustment:${adjustment.adjustmentId}`,
+      payload: {
+        type: adjustment.type,
+        amount: adjustment.amountDelta,
+        periodId: adjustment.periodId || null,
+        createdAt: now
+      }
+    });
   }
 
   const changePayload = options.adminTelegramId

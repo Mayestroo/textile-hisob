@@ -109,7 +109,10 @@
 
       <!-- Hero Net Pay Card -->
       <section class="hero-kpi-card" id="heroCard">
-        <div class="hero-label">Sof foyda</div>
+        <div class="hero-top-line">
+          <div class="hero-label">Sof foyda</div>
+          <span class="hero-payout-badge" id="heroPayoutBadge" hidden>Kutilmoqda</span>
+        </div>
         <div class="hero-amount-line">
           <span class="hero-amount" id="netPayAmount"></span>
         </div>
@@ -170,6 +173,27 @@
           </div>
         </div>
       </div>
+
+      <!-- Daily Summary Card (Bugun / Kecha / Bu hafta) -->
+      <section class="daily-summary-card" id="dailySummaryCard" hidden>
+        <div class="daily-summary-head">
+          <span class="daily-summary-title">KUNLIK NATIJA</span>
+          <button type="button" class="ops-section-link" id="dailyToStatsBtn">Grafik</button>
+        </div>
+        <div class="daily-summary-grid" id="dailySummaryGrid"></div>
+      </section>
+
+      <!-- Attendance Shortcut Card (shown only when desktop enables Davomat) -->
+      <button type="button" class="davomat-shortcut-card" id="davomatShortcutCard" hidden>
+        <div class="davomat-shortcut-left">
+          <span class="davomat-shortcut-icon" aria-hidden="true">📅</span>
+          <div>
+            <div class="davomat-shortcut-title">Davomat</div>
+            <div class="davomat-shortcut-sub" id="davomatShortcutSub">Oylik keldi-ketdi kalendari</div>
+          </div>
+        </div>
+        <span class="op-item-chevron" aria-hidden="true">›</span>
+      </button>
 
     <!-- Operations Section (OXIRGI ISHLAR) -->
     <div class="ops-section-block">
@@ -319,6 +343,27 @@
       </div>
     </section>
 
+    <!-- Tab 4: Attendance (Davomat — visible only when enabled in desktop app) -->
+    <section id="tabContentAttendance" style="display: none;">
+      <div class="tab-top-row">
+        <div class="tab-heading-block">
+          <h2 class="tab-heading">Davomat</h2>
+          <span class="tab-subheading" id="attendanceTabSubtitle">Kunlik keldi-ketdi va soatlar</span>
+        </div>
+        <div class="att-month-nav">
+          <button type="button" class="att-nav-btn" id="attPrevMonthBtn" aria-label="Oldingi oy">‹</button>
+          <span class="att-month-label" id="attMonthLabel">—</span>
+          <button type="button" class="att-nav-btn" id="attNextMonthBtn" aria-label="Keyingi oy">›</button>
+        </div>
+      </div>
+      <div id="attendanceContent">
+        <div class="loading-wrap">
+          <div class="spinner"></div>
+          <div style="font-size: 12px; color: var(--text-secondary);">Davomat yuklanmoqda...</div>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab 3: About & Privacy -->
     <section id="tabContentAbout" style="display: none;">
       <div class="model-card">
@@ -400,6 +445,17 @@
         </svg>
       </div>
       <span class="nav-label">Statistika</span>
+    </a>
+    <a class="nav-item" id="botNavAttendance" onclick="switchTab('attendance')" hidden>
+      <div class="nav-item-icon-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+          <line x1="16" y1="2" x2="16" y2="6"/>
+          <line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
+      </div>
+      <span class="nav-label">Davomat</span>
     </a>
     <a class="nav-item" id="botNavAbout" onclick="switchTab('about')">
       <div class="nav-item-icon-wrap">

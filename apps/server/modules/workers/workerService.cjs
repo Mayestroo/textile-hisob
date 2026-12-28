@@ -262,6 +262,10 @@ async function getWorkerProfile(pool, input) {
     const worker = await resolveBoundWorker(client, params);
     const payroll = await loadPayroll(client, params.companyId, input?.periodId, worker);
     const row = payroll.workers[0];
+    let payout = { paid: false, amount: null, paidAt: null };
+    if (payroll.period?.periodId) {
+      payout = await loadWorkerPayoutStatus(client, params.companyId, worker.worker_id, payroll.period.periodId);
+    }
     return {
       worker_id: worker.worker_id,
       worker_name: worker.worker_name,
@@ -269,6 +273,7 @@ async function getWorkerProfile(pool, input) {
       period_name: payroll.period ? `${payroll.period.name}${payroll.period.isClosed ? ' · qayta hisoblangan (arxiv o‘zgarmagan)' : ''}` : 'Davr mavjud emas',
       period: payroll.period,
       periodId: payroll.period?.periodId || null,
+      payout,
       pieceworkGross: row.pieceworkGross, oklad: row.oklad, gross: row.gross,
       magazin: row.magazin, avans: row.avans, jarima: row.jarima, staj: row.staj, foiz: row.foiz, net: row.net,
       accountingStatus: row.accountingStatus, accountingReasons: row.accountingReasons,
@@ -336,6 +341,47 @@ function formatDateOnly(value) {
   return String(value).slice(0, 10);
 }
 
+function normalizePayoutRow(row) {
+  if (!row) return { paid: false, amount: null, paidAt: null };
+  return {
+    paid: true,
+    amount: row.amount == null ? null : Number(row.amount),
+    paidAt: row.paid_at instanceof Date ? row.paid_at.toISOString() : (row.paid_at || null)
+  };
+}
+
+async function loadWorkerPayoutStatus(client, companyId, workerId, periodId) {
+  if (!periodId) return { paid: false, amount: null, paidAt: null };
+  try {
+    const res = await client.query(
+      `SELECT period_id, amount, paid_at FROM worker_payouts
+       WHERE company_id = $1 AND worker_id = $2 AND period_id = $3 LIMIT 1`,
+      [companyId, workerId, periodId]
+    );
+    return normalizePayoutRow(res.rows[0]);
+  } catch {
+    return { paid: false, amount: null, paidAt: null };
+  }
+}
+
+async function loadWorkerPayoutMap(client, companyId, workerId, periodIds) {
+  const map = new Map();
+  if (!Array.isArray(periodIds) || !periodIds.length) return map;
+  try {
+    const res = await client.query(
+      `SELECT period_id, amount, paid_at FROM worker_payouts
+       WHERE company_id = $1 AND worker_id = $2 AND period_id = ANY($3::VARCHAR[])`,
+      [companyId, workerId, periodIds]
+    );
+    for (const row of res.rows) {
+      if (row && row.period_id) map.set(row.period_id, normalizePayoutRow(row));
+    }
+  } catch {
+    // Graceful fallback if payouts table is unavailable
+  }
+  return map;
+}
+
 async function getWorkerPeriods(pool, input) {
   const params = normalizeWorkerParams(input);
   const client = await pool.connect();
@@ -349,6 +395,8 @@ async function getWorkerPeriods(pool, input) {
        LIMIT 60`,
       [params.companyId]
     );
+    const periodIds = result.rows.map((r) => r.id);
+    const payoutMap = await loadWorkerPayoutMap(client, params.companyId, worker.worker_id, periodIds);
     let currentAssigned = false;
     const periods = result.rows.map((row) => {
       const isClosed = Boolean(row.is_closed);
@@ -360,7 +408,8 @@ async function getWorkerPeriods(pool, input) {
         startDate: formatDateOnly(row.start_date),
         endDate: formatDateOnly(row.end_date),
         isClosed,
-        isCurrent
+        isCurrent,
+        payout: payoutMap.get(row.id) || { paid: false, amount: null, paidAt: null }
       };
     });
     return { workerId: worker.worker_id, periods };
@@ -683,6 +732,7 @@ async function getWorkerStatistics(pool, input = {}) {
     let totalGross = 0;
     let totalNet = 0;
     let totalTickets = 0;
+    const payoutMap = await loadWorkerPayoutMap(client, params.companyId, worker.worker_id, periodIds);
 
     for (const pRow of periodRows) {
       const payroll = await loadPayroll(client, params.companyId, pRow.id, worker);
@@ -716,6 +766,7 @@ async function getWorkerStatistics(pool, input = {}) {
         startDate: formatDateOnly(pRow.start_date),
         endDate: formatDateOnly(pRow.end_date),
         isClosed: Boolean(pRow.is_closed),
+        payout: payoutMap.get(pRow.id) || { paid: false, amount: null, paidAt: null },
         accountingStatus: row.accountingStatus,
         pieceworkGross: Number(row.pieceworkGross) || 0,
         oklad: Number(row.oklad) || 0,
@@ -846,6 +897,303 @@ async function getWorkerOperationDetails(pool, input) {
   }
 }
 
+function tashkentIsoDate(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tashkent',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
+}
+
+function addDaysIso(isoDate, deltaDays) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function monthRange(monthStr) {
+  const [y, m] = monthStr.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    month: monthStr,
+    startDate: `${monthStr}-01`,
+    endDate: `${monthStr}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+async function getWorkerAttendance(pool, input = {}) {
+  const params = normalizeWorkerParams(input);
+  const rawMonth = input?.month == null ? '' : String(input.month).trim();
+  const targetMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : tashkentIsoDate().slice(0, 7);
+  const { month, startDate, endDate } = monthRange(targetMonth);
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    let settings = { standardDayHours: 8, unexcusedPenalty: 0, nightShiftBonus: 0, davomatEnabled: false };
+    try {
+      const sRes = await client.query(
+        `SELECT standard_day_hours, unexcused_penalty, night_shift_bonus, davomat_enabled
+         FROM worker_attendance_settings WHERE company_id = $1 LIMIT 1`,
+        [params.companyId]
+      );
+      const sRow = sRes.rows[0];
+      if (sRow) {
+        const hrs = Number(sRow.standard_day_hours);
+        settings = {
+          standardDayHours: Number.isFinite(hrs) && hrs > 0 && hrs <= 24 ? Math.round(hrs * 100) / 100 : 8,
+          unexcusedPenalty: Math.max(0, Number(sRow.unexcused_penalty) || 0),
+          nightShiftBonus: Math.max(0, Number(sRow.night_shift_bonus) || 0),
+          davomatEnabled: sRow.davomat_enabled === true
+        };
+      }
+    } catch {
+      return { workerId: worker.worker_id, enabled: false, month, startDate, endDate, summary: null, days: [] };
+    }
+    if (!settings.davomatEnabled) {
+      return {
+        workerId: worker.worker_id,
+        enabled: false,
+        month,
+        startDate,
+        endDate,
+        summary: null,
+        days: []
+      };
+    }
+
+    const [confirmedRes, marksRes] = await Promise.all([
+      client.query(
+        `SELECT attendance_date::text AS attendance_date
+         FROM worker_attendance_days
+         WHERE company_id = $1 AND attendance_date >= $2::date AND attendance_date <= $3::date
+         ORDER BY attendance_date ASC`,
+        [params.companyId, startDate, endDate]
+      ),
+      client.query(
+        `SELECT attendance_date::text AS attendance_date, present, hours_worked, absence_reason, night_shift, note
+         FROM worker_attendance
+         WHERE company_id = $1 AND worker_id = $2
+           AND attendance_date >= $3::date AND attendance_date <= $4::date
+         ORDER BY attendance_date ASC`,
+        [params.companyId, worker.worker_id, startDate, endDate]
+      )
+    ]);
+
+    const confirmedDates = confirmedRes.rows.map((r) => formatDateOnly(r.attendance_date)).filter(Boolean);
+    const marksByDate = new Map();
+    for (const r of marksRes.rows) {
+      const dateStr = formatDateOnly(r.attendance_date);
+      if (dateStr) marksByDate.set(dateStr, r);
+    }
+
+    const allDates = [...new Set([...confirmedDates, ...marksByDate.keys()])].sort();
+    const confirmedSet = new Set(confirmedDates);
+    let presentDays = 0;
+    let partialDays = 0;
+    let excusedAbsentDays = 0;
+    let unexcusedAbsentDays = 0;
+    let nightShiftDays = 0;
+    let totalHoursWorked = 0;
+
+    const days = allDates.map((date) => {
+      const mark = marksByDate.get(date);
+      const isConfirmed = confirmedSet.has(date);
+      if (!mark) {
+        presentDays += 1;
+        totalHoursWorked += settings.standardDayHours;
+        return {
+          date,
+          confirmed: isConfirmed,
+          status: 'PRESENT',
+          present: true,
+          hoursWorked: settings.standardDayHours,
+          absenceReason: null,
+          nightShift: false,
+          note: null
+        };
+      }
+      const isPresent = Boolean(mark.present);
+      const hrs = mark.hours_worked == null ? null : Number(mark.hours_worked);
+      const reason = mark.absence_reason || null;
+      const nightShift = isPresent && Boolean(mark.night_shift);
+      if (isPresent) {
+        presentDays += 1;
+        if (nightShift) nightShiftDays += 1;
+        if (hrs != null && hrs > 0 && hrs < settings.standardDayHours) {
+          partialDays += 1;
+          totalHoursWorked += hrs;
+        } else if (hrs != null && hrs > 0) {
+          totalHoursWorked += hrs;
+        } else {
+          totalHoursWorked += settings.standardDayHours;
+        }
+      } else if (reason === 'EXCUSED') {
+        excusedAbsentDays += 1;
+      } else {
+        unexcusedAbsentDays += 1;
+      }
+      return {
+        date,
+        confirmed: isConfirmed,
+        status: isPresent
+          ? (hrs != null && hrs > 0 && hrs < settings.standardDayHours ? 'PARTIAL' : 'PRESENT')
+          : (reason === 'EXCUSED' ? 'EXCUSED' : 'UNEXCUSED'),
+        present: isPresent,
+        hoursWorked: isPresent ? (hrs != null ? hrs : settings.standardDayHours) : 0,
+        absenceReason: reason,
+        nightShift,
+        note: mark.note || null
+      };
+    });
+
+    const expectedPenalty = unexcusedAbsentDays * settings.unexcusedPenalty;
+    const expectedNightBonus = nightShiftDays * settings.nightShiftBonus;
+    return {
+      workerId: worker.worker_id,
+      enabled: true,
+      month,
+      startDate,
+      endDate,
+      standardDayHours: settings.standardDayHours,
+      unexcusedPenalty: settings.unexcusedPenalty,
+      nightShiftBonus: settings.nightShiftBonus,
+      summary: {
+        confirmedDays: confirmedDates.length,
+        presentDays,
+        partialDays,
+        excusedAbsentDays,
+        unexcusedAbsentDays,
+        nightShiftDays,
+        totalHoursWorked: Math.round(totalHoursWorked * 100) / 100,
+        expectedPenalty,
+        expectedNightBonus
+      },
+      days
+    };
+  } finally {
+    client.release();
+  }
+}
+
+async function getWorkerDailySummary(pool, input = {}) {
+  const params = normalizeWorkerParams(input);
+  const daysLimit = Math.max(7, Math.min(31, Number.parseInt(String(input?.days ?? 14), 10) || 14));
+  const today = tashkentIsoDate();
+  const yesterday = addDaysIso(today, -1);
+  const startDate = addDaysIso(today, -(daysLimit - 1));
+  const [ty, tm, td] = today.split('-').map(Number);
+  const dow = new Date(Date.UTC(ty, tm - 1, td)).getUTCDay(); // 0=Sun..6=Sat
+  const daysSinceMonday = (dow + 6) % 7;
+  const weekStart = addDaysIso(today, -daysSinceMonday);
+  const queryFrom = startDate < weekStart ? startDate : weekStart;
+
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    const periodsRes = await client.query(
+      `SELECT id, is_closed FROM periods WHERE company_id = $1 ORDER BY start_date DESC NULLS LAST, id DESC LIMIT 24`,
+      [params.companyId]
+    );
+    const openIds = periodsRes.rows.filter((p) => !Boolean(p.is_closed)).map((p) => p.id);
+    const closedIds = periodsRes.rows.filter((p) => Boolean(p.is_closed)).map((p) => p.id);
+    const { rateMapsByPeriod, openRates } = await loadPeriodRateMaps(client, params.companyId, openIds, closedIds);
+
+    const rowsRes = await client.query(
+      `SELECT (t.submitted_at AT TIME ZONE 'Asia/Tashkent')::date::text AS work_date,
+              t.period_id,
+              t.id AS ticket_id,
+              COALESCE(alias_m.canonical_model_id, t.model_id) AS model_id,
+              e.op_name,
+              e.qty::TEXT AS qty
+       FROM ticket_entries e
+       JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
+       LEFT JOIN model_id_aliases alias_m ON alias_m.company_id = t.company_id AND alias_m.legacy_model_id = t.model_id
+       WHERE e.company_id = $1
+         AND e.worker_id = $2
+         AND t.status = 'CONFIRMED'
+         AND (t.submitted_at AT TIME ZONE 'Asia/Tashkent')::date >= $3::date
+         AND (t.submitted_at AT TIME ZONE 'Asia/Tashkent')::date <= $4::date`,
+      [params.companyId, worker.worker_id, queryFrom, today]
+    );
+
+    const dayBuckets = new Map();
+    const ensureBucket = (dateStr) => {
+      if (!dayBuckets.has(dateStr)) {
+        dayBuckets.set(dateStr, { date: dateStr, pieces: 0, knownAmount: 0, unknownCount: 0, tickets: new Set() });
+      }
+      return dayBuckets.get(dateStr);
+    };
+
+    for (const row of rowsRes.rows) {
+      const workDate = formatDateOnly(row.work_date);
+      if (!workDate) continue;
+      const b = ensureBucket(workDate);
+      const qty = Number(row.qty) || 0;
+      b.pieces += qty;
+      if (row.ticket_id) b.tickets.add(row.ticket_id);
+      const rateMap = row.period_id ? rateMapsByPeriod.get(row.period_id) : openRates;
+      const rateKey = JSON.stringify([String(row.model_id), String(row.op_name)]);
+      const rate = row.period_id == null
+        ? (openRates && openRates.has(rateKey) ? openRates.get(rateKey) : null)
+        : (rateMap && rateMap.has(rateKey) ? rateMap.get(rateKey) : null);
+      if (rate == null) {
+        b.unknownCount += 1;
+      } else {
+        b.knownAmount += qty * rate;
+      }
+    }
+
+    const toPublicDay = (dateStr) => {
+      const b = dayBuckets.get(dateStr);
+      return {
+        date: dateStr,
+        label: `${dateStr.slice(8, 10)}.${dateStr.slice(5, 7)}`,
+        pieces: b ? b.pieces : 0,
+        ticketCount: b ? b.tickets.size : 0,
+        knownAmount: b ? b.knownAmount : 0,
+        unknownCount: b ? b.unknownCount : 0
+      };
+    };
+
+    const weekTickets = new Set();
+    let weekPieces = 0;
+    let weekKnownAmount = 0;
+    let weekUnknownCount = 0;
+    for (const [dateStr, b] of dayBuckets.entries()) {
+      if (dateStr >= weekStart && dateStr <= today) {
+        weekPieces += b.pieces;
+        weekKnownAmount += b.knownAmount;
+        weekUnknownCount += b.unknownCount;
+        for (const tid of b.tickets) weekTickets.add(tid);
+      }
+    }
+
+    const days = [];
+    for (let i = 0; i < daysLimit; i++) {
+      days.push(toPublicDay(addDaysIso(startDate, i)));
+    }
+
+    return {
+      workerId: worker.worker_id,
+      timezone: 'Asia/Tashkent',
+      today: toPublicDay(today),
+      yesterday: toPublicDay(yesterday),
+      thisWeek: {
+        startDate: weekStart,
+        endDate: today,
+        pieces: weekPieces,
+        ticketCount: weekTickets.size,
+        knownAmount: weekKnownAmount,
+        unknownCount: weekUnknownCount
+      },
+      days
+    };
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   PIN_ATTEMPT_LIMIT,
   PIN_WINDOW_MS,
@@ -862,6 +1210,8 @@ module.exports = {
   getWorkerPeriods,
   getWorkerPattalar,
   getWorkerStatistics,
+  getWorkerAttendance,
+  getWorkerDailySummary,
   getWorkerOperationDetails,
   getWorkerTickets
 };

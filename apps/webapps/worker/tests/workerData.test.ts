@@ -346,4 +346,70 @@ describe('worker server data rendering', () => {
     expect(document.getElementById('pattaSumQty')!.textContent).toContain('18');
     expect(document.getElementById('ticketsList')!.textContent).toContain('18 dona');
   });
+
+  it('renders payout badge, daily summary card, and toggles Davomat only when enabled', async () => {
+    let attendanceEnabled = false;
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/worker/profile') {
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true,
+            profile: { ...profile(), payout: { paid: true, amount: 750, paidAt: '2026-12-05T10:00:00Z' } }
+          })
+        };
+      }
+      if (url.pathname === '/api/worker/daily-summary') {
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true, workerId: 27, timezone: 'Asia/Tashkent',
+            today: { date: '2026-12-28', label: '28.12', pieces: 14, ticketCount: 2, knownAmount: 28000, unknownCount: 0 },
+            yesterday: { date: '2026-12-27', label: '27.12', pieces: 10, ticketCount: 1, knownAmount: 20000, unknownCount: 0 },
+            thisWeek: { startDate: '2026-12-22', endDate: '2026-12-28', pieces: 60, ticketCount: 8, knownAmount: 120000, unknownCount: 0 },
+            days: [{ date: '2026-12-28', label: '28.12', pieces: 14, ticketCount: 2, knownAmount: 28000, unknownCount: 0 }]
+          })
+        };
+      }
+      if (url.pathname === '/api/worker/attendance') {
+        return {
+          ok: true, status: 200, json: async () => attendanceEnabled
+            ? {
+              success: true, workerId: 27, enabled: true, month: '2026-12',
+              summary: { confirmedDays: 2, presentDays: 2, partialDays: 0, excusedAbsentDays: 0, unexcusedAbsentDays: 0, nightShiftDays: 1, totalHoursWorked: 16 },
+              days: [{ date: '2026-12-28', confirmed: true, status: 'PRESENT', present: true, hoursWorked: 8, absenceReason: null, nightShift: true, note: null }]
+            }
+            : { success: true, workerId: 27, enabled: false, month: '2026-12', summary: null, days: [] }
+        };
+      }
+      if (url.pathname === '/api/worker/periods') return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, periods: [] }) };
+      if (url.pathname === '/api/worker/pattalar') return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, total: 0, pattalar: [] }) };
+      return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, months: [], totals: {} }) };
+    });
+
+    const context: any = {
+      document, localStorage, URL, URLSearchParams, fetch, console: { warn: vi.fn() },
+      setInterval: vi.fn(), clearInterval: vi.fn(),
+      window: {
+        location: { origin: 'https://worker.invalid', search: `?companyId=tenant-a&workerId=27&telegramId=123&expiresAt=9999999999&authToken=${'a'.repeat(64)}` },
+        sessionStorage, addEventListener: vi.fn(), scrollTo: vi.fn()
+      }
+    };
+    vm.runInNewContext(`${script}\nthis.app = { loadWorkerData, state, switchTab: window.switchTab };`, context);
+    await vi.waitFor(() => expect(context.app.state.isLoading).toBe(false));
+
+    expect(document.getElementById('heroPayoutBadge')!.textContent).toContain('To‘langan');
+    expect(document.getElementById('dailySummaryCard')!.hidden).toBe(false);
+    expect(document.getElementById('dailySummaryGrid')!.textContent).toContain('14');
+    expect(document.getElementById('botNavAttendance')!.hidden).toBe(true);
+    expect(document.getElementById('davomatShortcutCard')!.hidden).toBe(true);
+
+    // Enable Davomat -> tab and shortcut appear automatically
+    attendanceEnabled = true;
+    await context.app.loadWorkerData();
+    expect(document.getElementById('botNavAttendance')!.hidden).toBe(false);
+    expect(document.getElementById('davomatShortcutCard')!.hidden).toBe(false);
+    context.app.switchTab('attendance');
+    expect(document.getElementById('attendanceContent')!.textContent).toContain('Kelgan kunlar');
+    expect(document.getElementById('attendanceContent')!.textContent).toContain('Kechki smena');
+  });
 });

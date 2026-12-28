@@ -61,7 +61,7 @@ it('authenticates the bound worker and validates explicit closed period on the p
     return { rows: [] };
   }, release() {} };
   const app = Fastify();
-  registerWorkerRoutes(app, { pool: { connect: async () => client }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
+  registerWorkerRoutes(app, { pool: { connect: async () => client, query: client.query }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
   try {
     const url = '/api/worker/profile?companyId=tenant&workerId=7&telegramId=123&periodId=P';
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
@@ -122,7 +122,7 @@ it('authenticates and returns party/patta/size/color details for a clicked opera
     release() {}
   };
   const app = Fastify();
-  registerWorkerRoutes(app, { pool: { connect: async () => client }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
+  registerWorkerRoutes(app, { pool: { connect: async () => client, query: client.query }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
   try {
     const base = '/api/worker/operation-details?companyId=tenant&workerId=7&telegramId=123&modelId=lasina&opName=Rashma&periodId=P';
     expect((await app.inject({ method: 'GET', url: base })).statusCode).toBe(401);
@@ -228,7 +228,7 @@ it('authenticates and serves worker periods, pattalar and statistics routes', as
     release() {}
   };
   const app = Fastify();
-  registerWorkerRoutes(app, { pool: { connect: async () => client }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
+  registerWorkerRoutes(app, { pool: { connect: async () => client, query: client.query }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
   const headers = { 'x-novda-worker-token': 'fixture-token' };
   const qs = 'companyId=tenant&workerId=7&telegramId=123';
   try {
@@ -251,6 +251,23 @@ it('authenticates and serves worker periods, pattalar and statistics routes', as
       workerId: 7,
       totals: { monthCount: 1, totalPieces: 20, totalPiecework: 20000, totalTickets: 2 }
     });
+
+    const attRes = await app.inject({ method: 'GET', url: `/api/worker/attendance?${qs}&month=2026-12`, headers });
+    expect(attRes.statusCode).toBe(200);
+    expect(attRes.json()).toMatchObject({ success: true, workerId: 7, enabled: false });
+
+    const dailyRes = await app.inject({ method: 'GET', url: `/api/worker/daily-summary?${qs}`, headers });
+    expect(dailyRes.statusCode).toBe(200);
+    expect(dailyRes.json()).toMatchObject({ success: true, workerId: 7, timezone: 'Asia/Tashkent' });
+
+    expect((await app.inject({ method: 'GET', url: '/api/worker/notifications/pending' })).statusCode).toBe(401);
+    const pendingRes = await app.inject({ method: 'GET', url: '/api/worker/notifications/pending', headers });
+    expect(pendingRes.statusCode).toBe(200);
+    expect(pendingRes.json()).toMatchObject({ success: true, notifications: [] });
+
+    const ackRes = await app.inject({ method: 'POST', url: '/api/worker/notifications/ack', headers, payload: { deliveredIds: [], failed: [] } });
+    expect(ackRes.statusCode).toBe(200);
+    expect(ackRes.json()).toMatchObject({ success: true, deliveredCount: 0, failedCount: 0 });
   } finally {
     await app.close();
   }

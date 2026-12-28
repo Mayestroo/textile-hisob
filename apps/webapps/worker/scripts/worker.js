@@ -123,6 +123,13 @@
       statsLoading: false,
       statsMode: 'month',
       statsMetric: 'amount',
+      dailySummary: null,
+      dailyMetric: 'amount',
+      payout: { paid: false, amount: null, paidAt: null },
+      attendanceEnabled: false,
+      attendanceMonth: '',
+      attendanceData: null,
+      attendanceLoading: false,
       activeTab: 'home',
       ticketQuery: readWorkerTicketSearch(),
       calculations: {
@@ -224,6 +231,7 @@
         ops: document.getElementById('tabContentOps'),
         tickets: document.getElementById('tabContentTickets'),
         stats: document.getElementById('tabContentStats'),
+        attendance: document.getElementById('tabContentAttendance'),
         about: document.getElementById('tabContentAbout')
       };
       const navs = {
@@ -231,10 +239,13 @@
         ops: document.getElementById('botNavOps'),
         tickets: document.getElementById('botNavTickets'),
         stats: document.getElementById('botNavStats'),
+        attendance: document.getElementById('botNavAttendance'),
         about: document.getElementById('botNavAbout')
       };
 
-      const target = sections[tabName] ? tabName : 'home';
+      const target = (tabName === 'attendance' && !state.attendanceEnabled)
+        ? 'home'
+        : (sections[tabName] ? tabName : 'home');
       if (navs[target]) navs[target].classList.add('active');
       for (const [key, el] of Object.entries(sections)) {
         if (el) el.style.display = key === target ? 'block' : 'none';
@@ -244,6 +255,9 @@
       }
       if (target === 'tickets' && !state.pattalarLoading && state.workerId && !state.submittedTickets.length) {
         fetchWorkerTickets();
+      }
+      if (target === 'attendance' && state.attendanceEnabled && state.workerId && !state.attendanceLoading) {
+        fetchWorkerAttendance();
       }
       try {
         if (typeof window.scrollTo === 'function') window.scrollTo({ top: 0, behavior: 'auto' });
@@ -317,6 +331,13 @@
           name: profile.period_name,
           isClosed: Boolean(profile.period.isClosed)
         } : { name: profile.period_name, isClosed: false };
+        state.payout = profile.payout && typeof profile.payout === 'object'
+          ? {
+            paid: Boolean(profile.payout.paid),
+            amount: profile.payout.amount == null ? null : Number(profile.payout.amount),
+            paidAt: profile.payout.paidAt || null
+          }
+          : { paid: false, amount: null, paidAt: null };
         state.calculations = {
           gross: Number(profile.gross),
           pieceworkGross: Number(profile.pieceworkGross),
@@ -342,11 +363,13 @@
         const status = document.getElementById('workerDataStatus');
         if (status) status.textContent = `Serverdan yangilandi: ${new Date().toLocaleTimeString('uz-UZ')}`;
 
-        // Fetch periods, pattalar and statistics in parallel
+        // Fetch periods, pattalar, statistics, daily summary, and attendance in parallel
         await Promise.all([
           fetchWorkerPeriods(),
           fetchWorkerTickets({ silent: isSilent }),
-          fetchWorkerStatistics({ silent: isSilent })
+          fetchWorkerStatistics({ silent: isSilent }),
+          fetchWorkerDailySummary(),
+          fetchWorkerAttendance({ silent: isSilent })
         ]);
 
       } catch (err) {
@@ -446,6 +469,21 @@
           if (element) element.textContent = '—';
         }
       }
+      const payoutBadge = document.getElementById('heroPayoutBadge');
+      if (payoutBadge) {
+        if (unavailable || !state.currentPeriod?.id) {
+          payoutBadge.hidden = true;
+        } else if (state.payout?.paid) {
+          const dStr = state.payout.paidAt ? formatShortDate(state.payout.paidAt) : '';
+          payoutBadge.textContent = dStr ? `To‘langan · ${dStr}` : 'To‘langan';
+          payoutBadge.className = 'hero-payout-badge hero-payout-badge--paid';
+          payoutBadge.hidden = false;
+        } else {
+          payoutBadge.textContent = 'Kutilmoqda';
+          payoutBadge.className = 'hero-payout-badge hero-payout-badge--pending';
+          payoutBadge.hidden = false;
+        }
+      }
     }
 
     function renderOperations() {
@@ -542,6 +580,9 @@
           const badge = p.isClosed
             ? '<span class="period-item-badge period-item-badge--closed">Yopilgan</span>'
             : '<span class="period-item-badge period-item-badge--open">Joriy</span>';
+          const payoutBadge = p.payout?.paid
+            ? '<span class="period-item-badge period-item-badge--paid">To‘langan</span>'
+            : '';
           return `
             <button type="button" class="period-item-btn${isActive ? ' active' : ''}" data-period-id="${escapeHtml(p.periodId)}">
               <div class="period-item-main">
@@ -549,6 +590,7 @@
                 ${range ? `<div class="period-item-sub">${escapeHtml(range)}</div>` : ''}
               </div>
               <div class="period-item-right">
+                ${payoutBadge}
                 ${badge}
                 ${isActive ? '<span class="period-item-check" aria-hidden="true">✓</span>' : ''}
               </div>
@@ -1095,6 +1137,7 @@
               </div>
             </div>
             ${incompleteNote}
+            ${renderDailyTrendChart(state.dailySummary, state.dailyMetric)}
             ${renderMonthlyTrendChart(data.months, activeMonth.periodId, metric)}
             ${renderStatsShareBar(activeMonth.models, metric)}
             <div class="ops-date-header" style="margin-top: 4px;">MODEL VA OPERATSIYALAR (${escapeHtml(shortPeriodLabel(activeMonth.name).toUpperCase())})</div>
@@ -1128,11 +1171,14 @@
             const badge = month.isClosed
               ? '<span class="period-item-badge period-item-badge--closed">Yopilgan</span>'
               : '<span class="period-item-badge period-item-badge--open">Joriy</span>';
+            const payoutTag = month.payout?.paid
+              ? `<span class="period-item-badge period-item-badge--paid">To‘langan${month.payout.paidAt ? ` · ${escapeHtml(formatShortDate(month.payout.paidAt))}` : ''}</span>`
+              : '<span class="period-item-badge period-item-badge--pending">Kutilmoqda</span>';
             html += `
               <section class="stats-month-block">
                 <div class="stats-month-head">
                   <div>
-                    <div class="stats-month-title">${escapeHtml(month.name)} ${badge}</div>
+                    <div class="stats-month-title">${escapeHtml(month.name)} ${badge} ${payoutTag}</div>
                     <div class="stats-month-sub">${formatNumber(month.pieces)} dona · ${formatNumber(month.modelCount)} model · ${formatNumber(month.operationCount)} operatsiya · ${formatNumber(month.ticketCount)} patta</div>
                   </div>
                   <div class="stats-month-sum">${formatNumber(month.pieceworkGross)} so'm</div>
@@ -1145,6 +1191,265 @@
           }
         }
         container.innerHTML = html;
+      }
+
+      function formatShortDate(value) {
+        if (!value) return '';
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+        return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+      }
+
+      function currentTashkentMonth() {
+        try {
+          return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+        } catch {
+          const d = new Date();
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        }
+      }
+
+      function shiftMonth(monthStr, delta) {
+        const base = /^\d{4}-(0[1-9]|1[0-2])$/.test(monthStr || '') ? monthStr : currentTashkentMonth();
+        const [y, m] = base.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+        return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      }
+
+      function formatMonthTitleUz(monthStr) {
+        const months = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
+        const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthStr || '');
+        if (!m) return monthStr || '—';
+        return `${months[Number(m[2]) - 1]} ${m[1]}`;
+      }
+
+      async function fetchWorkerDailySummary() {
+        try {
+          const res = await fetchWorkerApi('/api/worker/daily-summary?days=14');
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data?.success || !data.today || !data.yesterday || !data.thisWeek) return;
+          if (data.workerId != null && Number(data.workerId) !== state.workerId) return;
+          state.dailySummary = data;
+          renderDailySummaryCard();
+          if (state.statsData) renderWorkerStatistics();
+        } catch {
+          console.warn('Daily summary fetch skipped.');
+        }
+      }
+
+      function renderDailySummaryCard() {
+        const card = document.getElementById('dailySummaryCard');
+        const grid = document.getElementById('dailySummaryGrid');
+        if (!card || !grid) return;
+        const d = state.dailySummary;
+        if (!d) {
+          card.hidden = true;
+          return;
+        }
+        const cells = [
+          { label: 'Bugun', item: d.today, accent: true },
+          { label: 'Kecha', item: d.yesterday, accent: false },
+          { label: 'Bu hafta', item: d.thisWeek, accent: false }
+        ];
+        grid.innerHTML = cells.map(({ label, item, accent }) => {
+          const qty = Number(item?.pieces) || 0;
+          const amt = Number(item?.knownAmount) || 0;
+          const unknown = Number(item?.unknownCount) || 0;
+          const tCount = Number(item?.ticketCount) || 0;
+          const amtText = unknown > 0
+            ? (amt > 0 ? `${compactNumber(amt)} so'm+` : 'Narx noma’lum')
+            : (amt > 0 ? `${compactNumber(amt)} so'm` : "0 so'm");
+          return `
+            <div class="daily-summary-cell${accent ? ' is-today' : ''}">
+              <span class="daily-cell-label">${escapeHtml(label)}</span>
+              <strong class="daily-cell-qty">${formatNumber(qty)} <small>dona</small></strong>
+              <span class="daily-cell-amt${unknown > 0 ? ' is-warn' : ''}">${escapeHtml(amtText)}</span>
+              <span class="daily-cell-sub">${formatNumber(tCount)} ta patta</span>
+            </div>
+          `;
+        }).join('');
+        card.hidden = false;
+      }
+
+      function renderDailyTrendChart(dailyData, metric) {
+        if (!dailyData || !Array.isArray(dailyData.days) || !dailyData.days.length) return '';
+        const items = dailyData.days;
+        const maxVal = Math.max(1, ...items.map((d) => metric === 'qty' ? (Number(d.pieces) || 0) : (Number(d.knownAmount) || 0)));
+        const bars = items.map((d, idx) => {
+          const val = metric === 'qty' ? (Number(d.pieces) || 0) : (Number(d.knownAmount) || 0);
+          const heightPct = val > 0 ? Math.max(10, Math.round((val / maxVal) * 100)) : 4;
+          const isToday = idx === items.length - 1;
+          return `
+            <div class="stats-bar-col daily-bar-col${isToday ? ' active' : ''}" title="${escapeHtml(d.date)}: ${formatNumber(d.pieces)} dona · ${formatMoney(d.knownAmount)}">
+              <span class="stats-bar-val">${val > 0 ? compactNumber(val) : '·'}</span>
+              <div class="stats-bar-track">
+                <div class="stats-bar-fill" style="height: ${heightPct}%;"></div>
+              </div>
+              <span class="stats-bar-label">${escapeHtml(d.label || '')}</span>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="stats-card">
+            <div class="stats-card-header">
+              <div class="stats-card-title">Kunlik natija (14 kun)</div>
+              <div class="stats-metric-toggle">
+                <button type="button" class="stats-metric-btn${metric === 'amount' ? ' active' : ''}" data-daily-metric="amount">Summa</button>
+                <button type="button" class="stats-metric-btn${metric === 'qty' ? ' active' : ''}" data-daily-metric="qty">Dona</button>
+              </div>
+            </div>
+            <div class="stats-chart-scroll">
+              <div class="stats-bars-grid daily-bars-grid">${bars}</div>
+            </div>
+          </div>
+        `;
+      }
+
+      function syncAttendanceVisibility(enabled) {
+        state.attendanceEnabled = Boolean(enabled);
+        const navBtn = document.getElementById('botNavAttendance');
+        const shortcut = document.getElementById('davomatShortcutCard');
+        const bottomNav = document.querySelector('.bottom-nav');
+        if (navBtn) navBtn.hidden = !state.attendanceEnabled;
+        if (shortcut) shortcut.hidden = !state.attendanceEnabled;
+        if (bottomNav) bottomNav.classList.toggle('has-6-tabs', state.attendanceEnabled);
+        if (!state.attendanceEnabled && state.activeTab === 'attendance') {
+          window.switchTab('home');
+        }
+      }
+
+      async function fetchWorkerAttendance(options = {}) {
+        const silent = options.silent === true;
+        if (state.attendanceLoading) return;
+        state.attendanceLoading = true;
+        const container = document.getElementById('attendanceContent');
+        if (!silent && state.attendanceEnabled && !state.attendanceData && container) {
+          container.innerHTML = '<div class="loading-wrap"><div class="spinner"></div><div style="font-size:12px;color:var(--text-secondary);">Davomat yuklanmoqda...</div></div>';
+        }
+        try {
+          const month = state.attendanceMonth || currentTashkentMonth();
+          state.attendanceMonth = month;
+          const res = await fetchWorkerApi(`/api/worker/attendance?month=${encodeURIComponent(month)}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data?.success) return;
+          if (data.workerId != null && Number(data.workerId) !== state.workerId) return;
+          syncAttendanceVisibility(Boolean(data.enabled));
+          if (!data.enabled) {
+            state.attendanceData = null;
+            return;
+          }
+          state.attendanceData = data;
+          renderWorkerAttendance();
+        } catch {
+          console.warn('Attendance fetch skipped.');
+        } finally {
+          state.attendanceLoading = false;
+        }
+      }
+
+      function renderWorkerAttendance() {
+        const container = document.getElementById('attendanceContent');
+        const label = document.getElementById('attMonthLabel');
+        const shortcutSub = document.getElementById('davomatShortcutSub');
+        const data = state.attendanceData;
+        const month = data?.month || state.attendanceMonth || currentTashkentMonth();
+        if (label) label.textContent = formatMonthTitleUz(month);
+        if (!container || !data || !data.enabled) return;
+
+        const s = data.summary || {};
+        if (shortcutSub) {
+          shortcutSub.textContent = `Kelgan: ${s.presentDays || 0} kun · Sababsiz: ${s.unexcusedAbsentDays || 0}`;
+        }
+
+        const [y, m] = month.split('-').map(Number);
+        const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+        const offset = (firstDow + 6) % 7; // Mon=0..Sun=6
+        const byDate = new Map((data.days || []).map((d) => [d.date, d]));
+        const weekdays = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'];
+        let calHtml = weekdays.map((wd) => `<div class="att-cal-wd">${wd}</div>`).join('');
+        for (let i = 0; i < offset; i++) calHtml += '<div class="att-cal-empty"></div>';
+        for (let day = 1; day <= daysInMonth; day++) {
+          const iso = `${month}-${String(day).padStart(2, '0')}`;
+          const rec = byDate.get(iso);
+          let cls = 'att-cal-day';
+          let sub = '';
+          if (rec) {
+            if (rec.status === 'PRESENT') { cls += ' is-present'; sub = rec.nightShift ? '🌙' : '✓'; }
+            else if (rec.status === 'PARTIAL') { cls += ' is-partial'; sub = `${rec.hoursWorked}s`; }
+            else if (rec.status === 'EXCUSED') { cls += ' is-excused'; sub = 'S'; }
+            else { cls += ' is-unexcused'; sub = '×'; }
+          }
+          calHtml += `<div class="${cls}"><span>${day}</span>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</div>`;
+        }
+
+        const dayRows = (data.days || []).slice().reverse().map((rec) => {
+          const badgeMap = {
+            PRESENT: ['Kelgan', 'att-pill--present'],
+            PARTIAL: [`Qisman (${rec.hoursWorked} soat)`, 'att-pill--partial'],
+            EXCUSED: ['Sababli', 'att-pill--excused'],
+            UNEXCUSED: ['Sababsiz', 'att-pill--unexcused']
+          };
+          const [txt, bCls] = badgeMap[rec.status] || ['—', ''];
+          return `
+            <div class="att-day-row">
+              <div class="att-day-main">
+                <strong>${escapeHtml(formatShortDate(rec.date))}</strong>
+                <span class="att-day-note">${escapeHtml(rec.note || (rec.nightShift ? 'Kechki smena' : (rec.present ? `${rec.hoursWorked} soat` : 'Kelmadi')))}</span>
+              </div>
+              <div class="att-day-badges">
+                ${rec.nightShift ? '<span class="att-pill att-pill--night">Kechki</span>' : ''}
+                <span class="att-pill ${bCls}">${escapeHtml(txt)}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        container.innerHTML = `
+          <div class="stats-kpi-grid">
+            <div class="stats-kpi-card stats-kpi-card--emerald">
+              <span class="stats-kpi-label">Kelgan kunlar</span>
+              <strong class="stats-kpi-val">${formatNumber(s.presentDays || 0)} <small>kun</small></strong>
+            </div>
+            <div class="stats-kpi-card">
+              <span class="stats-kpi-label">Jami soat</span>
+              <strong class="stats-kpi-val">${formatNumber(s.totalHoursWorked || 0)} <small>soat</small></strong>
+            </div>
+            <div class="stats-kpi-card">
+              <span class="stats-kpi-label">Sababli / Sababsiz</span>
+              <strong class="stats-kpi-val">${formatNumber(s.excusedAbsentDays || 0)} <small>/</small> ${formatNumber(s.unexcusedAbsentDays || 0)}</strong>
+            </div>
+            <div class="stats-kpi-card">
+              <span class="stats-kpi-label">Kechki smena</span>
+              <strong class="stats-kpi-val">${formatNumber(s.nightShiftDays || 0)} <small>marta</small></strong>
+            </div>
+          </div>
+          ${(s.expectedPenalty > 0 || s.expectedNightBonus > 0) ? `
+            <div class="att-finance-notes">
+              ${s.expectedNightBonus > 0 ? `<span class="att-pill att-pill--night">Kechki ustama: +${formatMoney(s.expectedNightBonus)}</span>` : ''}
+              ${s.expectedPenalty > 0 ? `<span class="att-pill att-pill--unexcused">Kutilayotgan jarima: -${formatMoney(s.expectedPenalty)}</span>` : ''}
+            </div>
+          ` : ''}
+          <div class="stats-card">
+            <div class="stats-card-header">
+              <div class="stats-card-title">Oylik kalendar</div>
+              <span class="stats-card-hint">${escapeHtml(formatMonthTitleUz(month))}</span>
+            </div>
+            <div class="att-cal-grid">${calHtml}</div>
+            <div class="att-legend">
+              <span><i class="att-dot is-present"></i>Kelgan</span>
+              <span><i class="att-dot is-partial"></i>Qisman</span>
+              <span><i class="att-dot is-excused"></i>Sababli</span>
+              <span><i class="att-dot is-unexcused"></i>Sababsiz</span>
+            </div>
+          </div>
+          <div class="ops-date-header">KUNLAR RO‘YXATI</div>
+          <div class="ops-card-block att-day-list">
+            ${dayRows || '<div class="empty-state" style="padding:18px;">Ushbu oyda tasdiqlangan davomat ma’lumoti yo‘q.</div>'}
+          </div>
+        `;
       }
 
       function renderError(msg) {
@@ -1161,6 +1466,13 @@
         state.pattalarHasMore = false;
         state.pattalarPeriodKey = '';
         state.statsData = null;
+        state.dailySummary = null;
+        state.attendanceData = null;
+        state.payout = { paid: false, amount: null, paidAt: null };
+        const dCard = document.getElementById('dailySummaryCard');
+        if (dCard) dCard.hidden = true;
+        const pBadge = document.getElementById('heroPayoutBadge');
+        if (pBadge) pBadge.hidden = true;
         state.calculations = { modelsBreakdown: {} };
         syncPeriodPills();
         for (const id of ['workerNameHeader', 'periodNameText', 'aboutWorkerId', 'aboutWorkerName', 'aboutCompanyId',
@@ -1428,6 +1740,12 @@
         renderWorkerStatistics();
         return;
       }
+      const dailyMetricBtn = event.target?.closest?.('[data-daily-metric]');
+      if (dailyMetricBtn) {
+        state.dailyMetric = dailyMetricBtn.getAttribute('data-daily-metric') === 'qty' ? 'qty' : 'amount';
+        renderWorkerStatistics();
+        return;
+      }
       const periodBtn = event.target?.closest?.('[data-stats-period]');
       if (periodBtn) {
         const pid = periodBtn.getAttribute('data-stats-period');
@@ -1448,6 +1766,22 @@
         closeOperationDetails();
         closePeriodPicker();
       }
+    });
+    document.getElementById('dailyToStatsBtn')?.addEventListener('click', () => {
+      window.switchTab('stats');
+    });
+    document.getElementById('davomatShortcutCard')?.addEventListener('click', () => {
+      window.switchTab('attendance');
+    });
+    document.getElementById('attPrevMonthBtn')?.addEventListener('click', () => {
+      state.attendanceMonth = shiftMonth(state.attendanceMonth, -1);
+      state.attendanceData = null;
+      fetchWorkerAttendance();
+    });
+    document.getElementById('attNextMonthBtn')?.addEventListener('click', () => {
+      state.attendanceMonth = shiftMonth(state.attendanceMonth, 1);
+      state.attendanceData = null;
+      fetchWorkerAttendance();
     });
     document.getElementById('refreshBtn')?.addEventListener('click', () => {
       triggerHaptic('medium');

@@ -226,6 +226,69 @@ class WorkerPollingResilienceTests(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN_ABC", msg)
         self.assertIn("<redacted>", msg)
 
+    def test_dispatch_pending_notifications_formats_and_acks(self):
+        pending = [
+            {
+                "notificationId": "11111111-1111-4111-8111-111111111111",
+                "companyId": "company-a",
+                "workerId": 27,
+                "telegramId": "123456789",
+                "eventType": "TICKET_SUBMITTED",
+                "payload": {
+                    "modelName": "Polo Classic",
+                    "pattaNumber": 12,
+                    "partyNumber": "44",
+                    "size": "L",
+                    "color": "Qora",
+                    "qty": 15,
+                    "knownAmount": 30000,
+                    "hasUnknownRate": False,
+                    "operations": [{"opName": "Rashma", "qty": 15, "rate": 2000, "amount": 30000}],
+                },
+            },
+            {
+                "notificationId": "22222222-2222-4222-8222-222222222222",
+                "companyId": "company-a",
+                "workerId": 27,
+                "telegramId": "123456789",
+                "eventType": "ADJUSTMENT_POSTED",
+                "payload": {"type": "AVANS", "amount": 100000},
+            },
+            {
+                "notificationId": "33333333-3333-4333-8333-333333333333",
+                "companyId": "company-a",
+                "workerId": 27,
+                "telegramId": "123456789",
+                "eventType": "PAYOUT_PAID",
+                "payload": {"periodName": "2026 — Dekabr", "amount": 1250000},
+            },
+        ]
+        calls = []
+
+        def fake_api(method, route, payload=None, query=None):
+            calls.append((method, route, payload))
+            if route == "/api/worker/notifications/pending":
+                return {"success": True, "notifications": pending}
+            if route == "/api/worker/notifications/ack":
+                return {"success": True, "deliveredCount": 3, "failedCount": 0}
+            raise AssertionError(f"Unexpected {method} {route}")
+
+        with patch.object(bot, "WORKER_WEBAPP_URL", "https://example.invalid/worker-app"), \
+             patch.object(bot, "WORKER_AUTH_HMAC_SECRET", "fixture-only-hmac"), \
+             patch.object(bot, "api_request", side_effect=fake_api), \
+             patch.object(bot, "send_message") as send_msg:
+            result = bot.dispatch_pending_notifications()
+
+        self.assertEqual(result, {"delivered": 3, "failed": 0})
+        self.assertEqual(send_msg.call_count, 3)
+        self.assertIn("Polo Classic", send_msg.call_args_list[0].args[1])
+        self.assertIn("30 000", send_msg.call_args_list[0].args[1])
+        self.assertIn("Avans", send_msg.call_args_list[1].args[1])
+        self.assertIn("Oylik to‘landi", send_msg.call_args_list[2].args[1])
+        ack_call = next(c for c in calls if c[1] == "/api/worker/notifications/ack")
+        self.assertEqual(len(ack_call[2]["deliveredIds"]), 3)
+        self.assertEqual(ack_call[2]["failed"], [])
+
 
 def consume_binding_contract():
     """Consume actual Fastify POST responses supplied by the JS regression test."""

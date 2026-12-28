@@ -1,4 +1,5 @@
 import { getElectronApi } from '../../store/runtimeMode';
+import { DAVOMAT_ENABLED } from '../../constants/sheetConstants';
 
 export type AbsenceReason = 'EXCUSED' | 'UNEXCUSED' | null;
 
@@ -16,6 +17,7 @@ export interface AttendanceSettings {
   standardDayHours: number;
   unexcusedPenalty: number;
   nightShiftBonus: number;
+  davomatEnabled?: boolean;
 }
 
 export interface AttendanceDayResponse {
@@ -141,10 +143,15 @@ export async function getAttendanceSettings(companyId: string): Promise<Attendan
   const numHours = Number(data?.standardDayHours);
   const numPenalty = Number(data?.unexcusedPenalty);
   const numNight = Number(data?.nightShiftBonus);
+  const remoteEnabled = data?.davomatEnabled === true;
+  if (remoteEnabled !== DAVOMAT_ENABLED) {
+    void setAttendanceSettings(companyId, { davomatEnabled: DAVOMAT_ENABLED }).catch(() => undefined);
+  }
   return {
     standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : 8,
     unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : 0,
-    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : 0
+    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : 0,
+    davomatEnabled: DAVOMAT_ENABLED
   };
 }
 
@@ -164,7 +171,8 @@ export async function setAttendanceSettings(
   return {
     standardDayHours: Number.isFinite(numHours) && numHours > 0 && numHours <= 24 ? numHours : (patch.standardDayHours ?? 8),
     unexcusedPenalty: Number.isSafeInteger(numPenalty) && numPenalty >= 0 ? numPenalty : (patch.unexcusedPenalty ?? 0),
-    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : (patch.nightShiftBonus ?? 0)
+    nightShiftBonus: Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : (patch.nightShiftBonus ?? 0),
+    davomatEnabled: data?.davomatEnabled === true
   };
 }
 

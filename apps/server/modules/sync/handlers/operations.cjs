@@ -2,6 +2,7 @@
 const { ticketEntryId, legacyLocalTicketEntryId } = require('../../../../../packages/contracts/ticketEntryIdentity.cjs');
 
 const { canonicalStringify, computePayloadHash } = require('../canonicalPayload.cjs');
+const { enqueueWorkerNotification } = require('../../workers/workerNotifications.cjs');
 const { validateCompanyScope } = require('../../../auth/auth.cjs');
 const { businessDate } = require('../../../../../packages/domain/periodWriteGuard.cjs');
 const {
@@ -856,8 +857,9 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
     ]
   );
 
-  // 4. Insert Ticket Entries
+  // 4. Insert Ticket Entries & Queue Worker Notifications
   if (Array.isArray(entries)) {
+    const notifyByWorker = new Map();
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
       const entryId = ticketEntryId(ticketId, i);
@@ -881,6 +883,52 @@ async function executeSubmitTicket(client, companyId, operationId, payload, cano
           e.qty
         ]
       );
+      const wid = Number(e.workerId);
+      if (Number.isSafeInteger(wid) && wid > 0) {
+        if (!notifyByWorker.has(wid)) notifyByWorker.set(wid, { qty: 0, knownAmount: 0, hasUnknownRate: false, operations: [] });
+        const bucket = notifyByWorker.get(wid);
+        const eqty = Number(e.qty) || 0;
+        const hasNumericRate = (typeof e.rateSnapshot === 'number'
+          || (typeof e.rateSnapshot === 'string' && e.rateSnapshot.trim() !== ''))
+          && Number.isFinite(Number(e.rateSnapshot));
+        const rateVal = hasNumericRate ? Number(e.rateSnapshot) : null;
+        bucket.qty += eqty;
+        if (rateVal == null) bucket.hasUnknownRate = true;
+        else bucket.knownAmount += eqty * rateVal;
+        bucket.operations.push({ opName: e.opName, qty: eqty, rate: rateVal, amount: rateVal == null ? null : eqty * rateVal });
+      }
+    }
+    if (notifyByWorker.size > 0) {
+      let modelName = modelId;
+      try {
+        await client.query('SAVEPOINT novda_notify_model');
+        const mRes = await client.query('SELECT name FROM models WHERE company_id = $1 AND id = $2 LIMIT 1', [companyId, modelId]);
+        if (mRes.rows[0]?.name) modelName = mRes.rows[0].name;
+        await client.query('RELEASE SAVEPOINT novda_notify_model');
+      } catch {
+        try { await client.query('ROLLBACK TO SAVEPOINT novda_notify_model'); } catch {}
+      }
+      for (const [wid, info] of notifyByWorker.entries()) {
+        await enqueueWorkerNotification(client, {
+          companyId,
+          workerId: wid,
+          eventType: 'TICKET_SUBMITTED',
+          dedupKey: `ticket:${ticketId}:worker:${wid}`,
+          payload: {
+            ticketId,
+            modelId,
+            modelName,
+            partyNumber,
+            pattaNumber,
+            size: size || null,
+            color: color || null,
+            qty: info.qty,
+            knownAmount: info.knownAmount,
+            hasUnknownRate: info.hasUnknownRate,
+            operations: info.operations
+          }
+        });
+      }
     }
   }
 

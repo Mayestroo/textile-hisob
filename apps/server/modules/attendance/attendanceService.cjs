@@ -205,10 +205,17 @@ function parseSettingsRequest(body) {
   if (input.nightShiftBonus !== undefined) {
     result.nightShiftBonus = requireNightShiftBonus(input.nightShiftBonus);
   }
+  if (input.davomatEnabled !== undefined) {
+    if (typeof input.davomatEnabled !== 'boolean') {
+      throw attendanceError('INVALID_ATTENDANCE_SETTINGS', 400);
+    }
+    result.davomatEnabled = input.davomatEnabled;
+  }
   if (
     result.standardDayHours === undefined
     && result.unexcusedPenalty === undefined
     && result.nightShiftBonus === undefined
+    && result.davomatEnabled === undefined
   ) {
     throw attendanceError('INVALID_ATTENDANCE_SETTINGS', 400);
   }
@@ -248,7 +255,7 @@ const rateView = (row) => ({
 
 async function readSettings(client, companyId) {
   const res = await client.query(`
-    SELECT standard_day_hours, unexcused_penalty, night_shift_bonus
+    SELECT standard_day_hours, unexcused_penalty, night_shift_bonus, davomat_enabled
     FROM worker_attendance_settings
     WHERE company_id = $1
   `, [companyId]);
@@ -264,7 +271,8 @@ async function readSettings(client, companyId) {
   const rawNight = row?.night_shift_bonus;
   const numNight = rawNight === null || rawNight === undefined ? 0 : Number(rawNight);
   const nightShiftBonus = Number.isSafeInteger(numNight) && numNight >= 0 ? numNight : 0;
-  return { standardDayHours, unexcusedPenalty, nightShiftBonus };
+  const davomatEnabled = row?.davomat_enabled === true;
+  return { standardDayHours, unexcusedPenalty, nightShiftBonus, davomatEnabled };
 }
 
 async function confirmDayRow(client, companyId, date, deviceId) {
@@ -290,26 +298,29 @@ function createAttendanceService(pool) {
     const standardDayHours = patch.standardDayHours !== undefined ? patch.standardDayHours : current.standardDayHours;
     const unexcusedPenalty = patch.unexcusedPenalty !== undefined ? patch.unexcusedPenalty : current.unexcusedPenalty;
     const nightShiftBonus = patch.nightShiftBonus !== undefined ? patch.nightShiftBonus : current.nightShiftBonus;
+    const davomatEnabled = patch.davomatEnabled !== undefined ? patch.davomatEnabled : current.davomatEnabled;
 
     const res = await pool.query(`
       INSERT INTO worker_attendance_settings (
-        company_id, standard_day_hours, unexcused_penalty, night_shift_bonus, updated_by_device
+        company_id, standard_day_hours, unexcused_penalty, night_shift_bonus, davomat_enabled, updated_by_device
       )
-      VALUES ($1, $2, $3, $4, $5)
+      VALUES ($1, $2, $3, $4, $5, $6)
       ON CONFLICT (company_id)
       DO UPDATE SET
         standard_day_hours = EXCLUDED.standard_day_hours,
         unexcused_penalty = EXCLUDED.unexcused_penalty,
         night_shift_bonus = EXCLUDED.night_shift_bonus,
+        davomat_enabled = EXCLUDED.davomat_enabled,
         updated_at = NOW(),
         updated_by_device = EXCLUDED.updated_by_device
-      RETURNING standard_day_hours, unexcused_penalty, night_shift_bonus, updated_at
-    `, [deviceAuth.companyId, standardDayHours, unexcusedPenalty, nightShiftBonus, deviceAuth.deviceId]);
+      RETURNING standard_day_hours, unexcused_penalty, night_shift_bonus, davomat_enabled, updated_at
+    `, [deviceAuth.companyId, standardDayHours, unexcusedPenalty, nightShiftBonus, davomatEnabled, deviceAuth.deviceId]);
     const row = res.rows[0];
     return {
       standardDayHours: round2(row?.standard_day_hours ?? standardDayHours),
       unexcusedPenalty: Number(row?.unexcused_penalty ?? unexcusedPenalty),
-      nightShiftBonus: Number(row?.night_shift_bonus ?? nightShiftBonus)
+      nightShiftBonus: Number(row?.night_shift_bonus ?? nightShiftBonus),
+      davomatEnabled: row?.davomat_enabled === true
     };
   }
 

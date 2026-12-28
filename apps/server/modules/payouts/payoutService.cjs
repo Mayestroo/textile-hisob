@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { enqueueWorkerNotification } = require('../workers/workerNotifications.cjs');
 
 // Salary payouts ("Oylik berildi"): which workers have collected a period's salary.
 // Server-owned; licensed desktops read and mark them through the device-authenticated API.
@@ -88,11 +89,40 @@ function createPayoutService(pool) {
         await client.query('DELETE FROM worker_payouts WHERE company_id = $1 AND period_id = $2 AND worker_id = $3',
           [deviceAuth.companyId, request.periodId, request.workerId]);
       }
+      const eventId = crypto.randomUUID();
       await client.query(`
         INSERT INTO worker_payout_events (company_id, event_id, period_id, worker_id, paid, amount, device_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
-      `, [deviceAuth.companyId, crypto.randomUUID(), request.periodId, request.workerId,
+      `, [deviceAuth.companyId, eventId, request.periodId, request.workerId,
         request.paid, request.amount, deviceAuth.deviceId]);
+      if (request.paid && payout) {
+        let periodName = request.periodId;
+        let usedSavepoint = false;
+        try {
+          await client.query('SAVEPOINT novda_notify_period');
+          usedSavepoint = true;
+          const pNameRes = await client.query('SELECT name FROM periods WHERE company_id = $1 AND id = $2 LIMIT 1',
+            [deviceAuth.companyId, request.periodId]);
+          if (pNameRes.rows[0]?.name) periodName = pNameRes.rows[0].name;
+          await client.query('RELEASE SAVEPOINT novda_notify_period');
+        } catch {
+          if (usedSavepoint) {
+            try { await client.query('ROLLBACK TO SAVEPOINT novda_notify_period'); } catch {}
+          }
+        }
+        await enqueueWorkerNotification(client, {
+          companyId: deviceAuth.companyId,
+          workerId: request.workerId,
+          eventType: 'PAYOUT_PAID',
+          dedupKey: `payout:${request.periodId}:${request.workerId}:${eventId}`,
+          payload: {
+            periodId: request.periodId,
+            periodName,
+            amount: payout.amount,
+            paidAt: payout.paidAt
+          }
+        });
+      }
       await client.query('COMMIT');
       return { periodId: request.periodId, workerId: request.workerId, paid: request.paid, payout };
     } catch (error) {

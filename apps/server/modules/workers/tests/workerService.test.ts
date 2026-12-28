@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { claimWorkerBinding, getWorkerForEnrollment, getWorkerOperationDetails, getWorkerPattalar, getWorkerPeriods, getWorkerProfile, getWorkerStatistics, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
+const { claimWorkerBinding, getWorkerAttendance, getWorkerDailySummary, getWorkerForEnrollment, getWorkerOperationDetails, getWorkerPattalar, getWorkerPeriods, getWorkerProfile, getWorkerStatistics, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
 
 describe('worker binding credential enforcement', () => {
   it('scopes ticket history to the bound worker and accounting period, not its original print date', async () => {
@@ -324,8 +324,8 @@ describe('worker binding credential enforcement', () => {
     expect(result).toEqual({
       workerId: 27,
       periods: [
-        { periodId: 'dec', name: '2026 — Dekabr', startDate: '2026-12-01', endDate: null, isClosed: false, isCurrent: true },
-        { periodId: 'nov', name: '2026 — Noyabr', startDate: '2026-11-01', endDate: '2026-11-30', isClosed: true, isCurrent: false }
+        { periodId: 'dec', name: '2026 — Dekabr', startDate: '2026-12-01', endDate: null, isClosed: false, isCurrent: true, payout: { paid: false, amount: null, paidAt: null } },
+        { periodId: 'nov', name: '2026 — Noyabr', startDate: '2026-11-01', endDate: '2026-11-30', isClosed: true, isCurrent: false, payout: { paid: false, amount: null, paidAt: null } }
       ]
     });
     expect(client.release).toHaveBeenCalledOnce();
@@ -448,6 +448,69 @@ describe('worker binding credential enforcement', () => {
         operations: [{ name: 'Rashma', qty: 15, rate: 2000, amount: 30000, ticketCount: 3 }]
       }]
     });
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('keeps attendance disabled until davomat_enabled is true in settings', async () => {
+    let enabled = false;
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        if (sql.includes('FROM worker_attendance_settings')) {
+          return { rows: [{ standard_day_hours: 8, unexcused_penalty: 50000, night_shift_bonus: 25000, davomat_enabled: enabled }] };
+        }
+        if (sql.includes('FROM worker_attendance_days')) {
+          return { rows: [{ attendance_date: '2026-12-01' }, { attendance_date: '2026-12-02' }] };
+        }
+        if (sql.includes('FROM worker_attendance')) {
+          return { rows: [{ attendance_date: '2026-12-02', present: false, hours_worked: null, absence_reason: 'UNEXCUSED', night_shift: false, note: 'Kelmadi' }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn()
+    };
+
+    const off = await getWorkerAttendance({ connect: async () => client }, { companyId: 'tenant-a', workerId: 27, telegramId: '123', month: '2026-12' });
+    expect(off).toMatchObject({ enabled: false, summary: null, days: [] });
+
+    enabled = true;
+    const on = await getWorkerAttendance({ connect: async () => client }, { companyId: 'tenant-a', workerId: 27, telegramId: '123', month: '2026-12' });
+    expect(on).toMatchObject({
+      enabled: true,
+      month: '2026-12',
+      summary: { confirmedDays: 2, presentDays: 1, unexcusedAbsentDays: 1, expectedPenalty: 50000 }
+    });
+    expect(on.days).toHaveLength(2);
+    expect(client.release).toHaveBeenCalledTimes(2);
+  });
+
+  it('computes daily summary grouped in Asia/Tashkent time', async () => {
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        if (sql.includes('FROM periods')) {
+          return { rows: [{ id: 'dec', is_closed: 0 }] };
+        }
+        if (sql.includes('FROM models')) {
+          return { rows: [{ id: 'm1', operations: [{ name: 'Rashma', rate: 1000 }] }] };
+        }
+        if (sql.includes('FROM ticket_entries e')) {
+          return { rows: [{ work_date: todayStr, period_id: 'dec', ticket_id: 't1', model_id: 'm1', op_name: 'Rashma', qty: '10' }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn()
+    };
+
+    const res = await getWorkerDailySummary({ connect: async () => client }, { companyId: 'tenant-a', workerId: 27, telegramId: '123', days: 7 });
+    expect(res.timezone).toBe('Asia/Tashkent');
+    expect(res.today).toMatchObject({ date: todayStr, pieces: 10, ticketCount: 1, knownAmount: 10000 });
+    expect(res.days).toHaveLength(7);
     expect(client.release).toHaveBeenCalledOnce();
   });
 });
