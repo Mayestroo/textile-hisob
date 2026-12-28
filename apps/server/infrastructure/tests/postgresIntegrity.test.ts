@@ -53,7 +53,8 @@ const exactMigrations = [
   'deploy_attendance_hours_migration.sql',
   'deploy_attendance_penalty_migration.sql',
   'deploy_attendance_night_shift_migration.sql',
-  'deploy_worker_features_migration.sql'
+  'deploy_worker_features_migration.sql',
+  'deploy_waybills_migration.sql'
 ].map((name, index) => ({ version: index + 1, name }));
 
 const exactForeignKeys = [
