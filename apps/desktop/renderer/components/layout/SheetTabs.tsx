@@ -1,4 +1,5 @@
 import {
+  Boxes,
   CalendarCheck,
   ClipboardCheck,
   ChevronsLeft,
@@ -19,6 +20,7 @@ import {
   Table,
   Tag,
   Trash2,
+  Truck,
   Warehouse,
   X
 } from 'lucide-react';
@@ -559,6 +561,30 @@ export const SheetTabs: React.FC = () => {
             >
               <Package size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
               <span className="excel-sidebar-nav-label">Aksesuarlar</span>
+            </button>
+
+            {/* 3d-1. Yuk xati — shakllantirish, 2 nusxa pechat va arxiv */}
+            <button
+              type="button"
+              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.YUK_XATI ? 'active' : ''}`}
+              onClick={() => handleSheetClick(SYSTEM_SHEETS.YUK_XATI)}
+              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.YUK_XATI)}
+              title="Modellarni belgilab yuk xati shakllantirish, 2 nusxa pechat va arxiv"
+            >
+              <Truck size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+              <span className="excel-sidebar-nav-label">Yuk xati</span>
+            </button>
+
+            {/* 3d-2. Jami ish sonlari — butun davr balansi va oylik/yillik statistika */}
+            <button
+              type="button"
+              className={`excel-sidebar-nav-item ${activeSheet === SYSTEM_SHEETS.ISH_SONLARI ? 'active' : ''}`}
+              onClick={() => handleSheetClick(SYSTEM_SHEETS.ISH_SONLARI)}
+              onContextMenu={(e) => handleTabContextMenu(e, SYSTEM_SHEETS.ISH_SONLARI)}
+              title="Butun davr tikilgan ish sonlari, chiqib ketgan yuklar va qoldiq balansi"
+            >
+              <Boxes size={17} strokeWidth={2} className="excel-sidebar-nav-icon" />
+              <span className="excel-sidebar-nav-label">Jami ish sonlari</span>
             </button>
 
             {/* 3e. Davomat — kunlik ishchilar davomati (oy yopilgandan keyin yoqiladi) */}

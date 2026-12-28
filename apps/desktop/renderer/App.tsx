@@ -15,6 +15,8 @@ const AmallarJurnaliView = React.lazy(() => import('./features/journal/AmallarJu
 const AllocationReviewView = React.lazy(() => import('./features/review/AllocationReviewView').then(m => ({ default: m.AllocationReviewView })));
 const WarehouseView = React.lazy(() => import('./features/warehouse/WarehouseView').then(m => ({ default: m.WarehouseView })));
 const AccessoriesView = React.lazy(() => import('./features/accessories/AccessoriesView').then(m => ({ default: m.AccessoriesView })));
+const YukXatiView = React.lazy(() => import('./features/waybills/YukXatiView').then(m => ({ default: m.YukXatiView })));
+const IshSonlariView = React.lazy(() => import('./features/production-balance/IshSonlariView').then(m => ({ default: m.IshSonlariView })));
 const AttendanceView = React.lazy(() => import('./features/attendance/AttendanceView').then(m => ({ default: m.AttendanceView })));
 const ModelSizesView = React.lazy(() => import('./features/models/ModelSizesView').then(m => ({ default: m.ModelSizesView })));
 
@@ -291,6 +293,38 @@ export const App: React.FC = () => {
           }
         >
           <AccessoriesView />
+        </PermissionGuard>
+      );
+    }
+
+    if (activeSheet === SYSTEM_SHEETS.YUK_XATI) {
+      return (
+        <PermissionGuard
+          permission="view:yuk-xati"
+          fallback={
+            <AccessDenied
+              requiredPermission="view:yuk-xati"
+              message="Yuk xati bo'limi faqat Administrator va Ma'lumot kirituvchi uchun ochiq."
+            />
+          }
+        >
+          <YukXatiView />
+        </PermissionGuard>
+      );
+    }
+
+    if (activeSheet === SYSTEM_SHEETS.ISH_SONLARI) {
+      return (
+        <PermissionGuard
+          permission="view:ish-sonlari"
+          fallback={
+            <AccessDenied
+              requiredPermission="view:ish-sonlari"
+              message="Jami ish sonlari bo'limi faqat Administrator va Ma'lumot kirituvchi uchun ochiq."
+            />
+          }
+        >
+          <IshSonlariView />
         </PermissionGuard>
       );
     }

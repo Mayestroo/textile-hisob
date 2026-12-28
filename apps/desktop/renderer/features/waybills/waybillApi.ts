@@ -1,0 +1,421 @@
+import { getElectronApi } from '../../store/runtimeMode';
+
+export type WaybillStatus = 'ISSUED' | 'VOIDED';
+export type WaybillPrintStatus = 'PENDING' | 'PRINTED' | 'CANCELLED';
+export type WaybillEventType =
+  | 'ISSUED'
+  | 'PRINT_REQUESTED'
+  | 'PRINT_COMPLETED'
+  | 'PRINT_CANCELLED'
+  | 'REPRINTED'
+  | 'VOIDED'
+  | 'EXPORTED';
+export type AdjustmentKind = 'OPENING_BALANCE' | 'RETURN' | 'DEFECT_WRITEOFF' | 'ADJUST';
+
+export interface BalanceModelRow {
+  modelId: string;
+  name: string;
+  defaultColor: string | null;
+  cutQty: number;
+  partyCount: number;
+  producedQty: number;
+  ticketCount: number;
+  lastProducedDate: string | null;
+  openingQty: number;
+  returnQty: number;
+  defectQty: number;
+  manualAdjustQty: number;
+  adjustmentNetQty: number;
+  dispatchedQty: number;
+  waybillCount: number;
+  lastDispatchDate: string | null;
+  remainingQty: number;
+  periodProducedQty: number;
+  periodDispatchedQty: number;
+  periodAdjustQty: number;
+}
+
+export interface BalanceSummary {
+  modelCount: number;
+  inStockModelCount: number;
+  negativeModelCount: number;
+  totalCutQty: number;
+  totalProducedQty: number;
+  totalOpeningQty: number;
+  totalReturnQty: number;
+  totalDefectQty: number;
+  totalAdjustmentNetQty: number;
+  totalDispatchedQty: number;
+  totalRemainingQty: number;
+  periodProducedQty: number;
+  periodDispatchedQty: number;
+  periodAdjustQty: number;
+}
+
+export interface MonthlyStatRow {
+  month: string;
+  year: number;
+  monthNum: number;
+  producedQty: number;
+  dispatchedQty: number;
+  adjustNetQty: number;
+  waybillCount: number;
+  netChange: number;
+  closingBalance: number;
+}
+
+export interface YearlyStatRow {
+  year: number;
+  producedQty: number;
+  dispatchedQty: number;
+  adjustNetQty: number;
+  waybillCount: number;
+  netChange: number;
+  closingBalance: number;
+}
+
+export interface BalanceResponse {
+  today: string;
+  nextWaybillNo: string;
+  periodRange: { fromDate: string; toDate: string };
+  selectedYear: number | null;
+  availableYears: number[];
+  summary: BalanceSummary;
+  models: BalanceModelRow[];
+  monthlyStats: MonthlyStatRow[];
+  yearlyStats: YearlyStatRow[];
+}
+
+export interface ModelPartyOption {
+  partyRecordId: string;
+  partyNumber: string | null;
+  color: string | null;
+  cutQty: number;
+  producedQty: number;
+  dispatchedQty: number;
+  printedAt: string | null;
+}
+
+export interface ModelDetailsResponse {
+  model: {
+    modelId: string;
+    name: string;
+    producedQty: number;
+    adjustmentNetQty: number;
+    dispatchedQty: number;
+    remainingQty: number;
+  };
+  parties: ModelPartyOption[];
+  sizes: Array<{ size: string; producedQty: number }>;
+}
+
+export interface LedgerEntry {
+  entryId: string;
+  date: string;
+  timestamp: string;
+  source: 'PRODUCTION' | 'ADJUSTMENT' | 'WAYBILL';
+  kind: string;
+  qtyDelta: number;
+  originalQty?: number;
+  reference: string;
+  detail: string;
+  waybillId: string | null;
+  isVoided: boolean;
+  balanceAfter: number;
+}
+
+export interface FinishedGoodsAdjustment {
+  adjustmentId: string;
+  opId: string;
+  modelId: string;
+  modelName: string;
+  kind: AdjustmentKind;
+  qtyDelta: number;
+  effectiveDate: string;
+  partyNumber: string | null;
+  color: string | null;
+  size: string | null;
+  reason: string;
+  actorType: string;
+  actorId: string;
+  createdAt: string;
+}
+
+export interface ModelLedgerResponse {
+  model: {
+    modelId: string;
+    name: string;
+    producedQty: number;
+    adjustmentNetQty: number;
+    dispatchedQty: number;
+    remainingQty: number;
+  };
+  ledger: LedgerEntry[];
+  adjustments: FinishedGoodsAdjustment[];
+}
+
+export interface WaybillItem {
+  itemId: string;
+  waybillId: string;
+  lineNo: number;
+  modelId: string;
+  modelName: string;
+  partyRecordId: string | null;
+  partyNumber: string | null;
+  color: string | null;
+  size: string | null;
+  qty: number;
+  packCount: number | null;
+  unitPrice: number | null;
+  lineTotal: number | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface WaybillEvent {
+  eventId: string;
+  waybillId: string;
+  eventType: WaybillEventType;
+  copyNumber: number | null;
+  note: string | null;
+  meta: Record<string, unknown>;
+  actorType: string;
+  actorId: string;
+  createdAt: string;
+}
+
+export interface WaybillRecord {
+  waybillId: string;
+  opId: string;
+  waybillNo: string;
+  seqYear: number;
+  seqNumber: number;
+  dispatchDate: string;
+  status: WaybillStatus;
+  senderCompany: string;
+  recipientId: string | null;
+  recipientName: string;
+  recipientPhone: string | null;
+  senderPerson: string;
+  receiverPerson: string;
+  vehicleNumber: string;
+  driverName: string | null;
+  note: string | null;
+  showPrices: boolean;
+  currency: string;
+  itemCount: number;
+  totalQty: number;
+  totalPacks: number | null;
+  totalAmount: number | null;
+  payloadSha256: string;
+  printStatus: WaybillPrintStatus;
+  printCount: number;
+  firstPrintedAt: string | null;
+  lastPrintedAt: string | null;
+  voidReason: string | null;
+  voidedAt: string | null;
+  voidedByType: string | null;
+  voidedById: string | null;
+  createdByType: string;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+  modelNames?: string[];
+  items?: WaybillItem[];
+  events?: WaybillEvent[];
+}
+
+export interface WaybillListResponse {
+  waybills: WaybillRecord[];
+  summary: {
+    totalCount: number;
+    issuedCount: number;
+    voidedCount: number;
+    pendingPrintCount: number;
+    totalIssuedQty: number;
+    totalIssuedAmount: number;
+  };
+}
+
+export interface WaybillRecipient {
+  recipientId: string;
+  name: string;
+  phone: string | null;
+  receiverPerson: string | null;
+  vehicleNumber: string | null;
+  address: string | null;
+  note: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export class WaybillError extends Error {
+  code: string;
+  details: any;
+  transient: boolean;
+  constructor(code: string, message: string, details: any = null, transient = false) {
+    super(message);
+    this.code = code;
+    this.details = details;
+    this.transient = transient;
+  }
+}
+
+const MESSAGES: Record<string, string> = {
+  WAYBILLS_REQUIRES_SERVER: 'Yuk xati va Jami ish sonlari faqat server bilan ishlaydigan rejimda ochiladi.',
+  NETWORK_ERROR: 'Serverga ulanib bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring — hech narsa saqlanmadi.',
+  WAYBILLS_UNAVAILABLE: 'Server vaqtincha javob bermadi. Qayta urinib ko‘ring.',
+  BUSINESS_MUTATIONS_DISABLED: 'Server vaqtincha yozishni to‘xtatgan.',
+  DEVICE_AUTH_REQUIRED: 'Bu kompyuter serverga ulanmagan (litsenziya).',
+  MODEL_NOT_FOUND: 'Model serverda topilmadi.',
+  WAYBILL_NOT_FOUND: 'Yuk xati topilmadi.',
+  SENDER_COMPANY_REQUIRED: '«Kimdan» (tashkilot/sex nomi) maydonini to‘ldiring.',
+  RECIPIENT_NAME_REQUIRED: '«Kimga» (qabul qiluvchi tashkilot/mijoz) maydonini to‘ldiring.',
+  SENDER_PERSON_REQUIRED: '«Yuboruvchi» (F.I.Sh.) maydonini to‘ldiring.',
+  RECEIVER_PERSON_REQUIRED: '«Qabul qiluvchi» (F.I.Sh.) maydonini to‘ldiring.',
+  VEHICLE_NUMBER_REQUIRED: '«Mashina nomeri» maydonini to‘ldiring.',
+  ITEMS_REQUIRED: 'Kamida bitta model belgilang va miqdorini kiriting.',
+  INVALID_QTY: 'Miqdorni to‘g‘ri butun son sifatida kiriting (0 dan katta).',
+  INVALID_PACK_COUNT: 'Qop/pachka soni noto‘g‘ri kiritilgan.',
+  INVALID_PRICE: 'Narx noto‘g‘ri kiritilgan (musbat son, ko‘pi bilan 2 kasr).',
+  INVALID_DATE: 'Sana noto‘g‘ri formatda.',
+  INVALID_DATE_RANGE: 'Sana oralig‘i noto‘g‘ri.',
+  REASON_REQUIRED: 'Sababni yozish majburiy.',
+  RECIPIENT_NAME_TAKEN: 'Bu nomdagi qabul qiluvchi allaqachon mavjud.',
+  OP_ID_CONFLICT: 'So‘rov takrorlandi. Sahifani yangilang.',
+  TOO_MANY_ITEMS: 'Bitta yuk xatiga ko‘pi bilan 200 ta qator kiritish mumkin.',
+  INVALID_ADJUSTMENT_KIND: 'Tuzatish turi noto‘g‘ri tanlangan.',
+  INVALID_EVENT_TYPE: 'Hujjat hodisasi turi noto‘g‘ri.',
+  INVALID_STATUS: 'Yuk xati holati filtri noto‘g‘ri.',
+  INVALID_PRINT_STATUS: 'Pechat holati filtri noto‘g‘ri.',
+  WAYBILL_ACTOR_REQUIRED: 'Qurilma avtorizatsiyasi topilmadi.',
+  INSUFFICIENT_FINISHED_GOODS: 'Omborda yetarli qoldiq yo‘q! Qoldiqdan ko‘p chiqarish qat’iy bloklangan.'
+};
+
+export function waybillErrorMessage(code: string, fallback?: string, details?: any): string {
+  if (code === 'INSUFFICIENT_FINISHED_GOODS') {
+    if (Array.isArray(details?.shortages) && details.shortages.length > 0) {
+      const list = details.shortages
+        .map((s: any) => `${s.modelName}: mavjud ${formatInt(s.availableQty)}, so‘raldi ${formatInt(s.requestedQty)}`)
+        .join('; ');
+      return `Yetarli qoldiq yo‘q — ${list}`;
+    }
+    if (details?.modelName !== undefined && details?.availableQty !== undefined) {
+      return `${details.modelName}: mavjud qoldiq ${formatInt(details.availableQty)} dona. Minusga ketish bloklangan.`;
+    }
+  }
+  return MESSAGES[code] || fallback || `Xatolik: ${code}`;
+}
+
+export function newOpId(): string {
+  return crypto.randomUUID();
+}
+
+export async function waybillCall<T = any>(
+  companyId: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown
+): Promise<T> {
+  const api = getElectronApi() as any;
+  if (!api?.WaybillRequest) {
+    throw new WaybillError('WAYBILLS_REQUIRES_SERVER', waybillErrorMessage('WAYBILLS_REQUIRES_SERVER'));
+  }
+  const result = await api.WaybillRequest({ companyId, method, path, body });
+  if (!result?.success) {
+    const code = String(result?.code || 'WAYBILL_REQUEST_FAILED');
+    throw new WaybillError(
+      code,
+      waybillErrorMessage(code, result?.error, result?.details),
+      result?.details ?? null,
+      Boolean(result?.transient) || code === 'NETWORK_ERROR'
+    );
+  }
+  return result.data as T;
+}
+
+export const ADJUSTMENT_KIND_LABELS: Record<AdjustmentKind, string> = {
+  OPENING_BALANCE: 'Boshlang‘ich qoldiq',
+  RETURN: 'Qaytgan yuk (+)',
+  DEFECT_WRITEOFF: 'Brak / yaroqsiz (−)',
+  ADJUST: 'Qo‘lda tuzatish (±)'
+};
+
+export const PRINT_STATUS_LABELS: Record<WaybillPrintStatus, string> = {
+  PENDING: 'Pechat kutilmoqda',
+  PRINTED: 'Pechat qilingan',
+  CANCELLED: 'Pechat bekor qilingan'
+};
+
+export const EVENT_LABELS: Record<WaybillEventType, string> = {
+  ISSUED: 'Yuk xati yaratildi (qoldiqdan ayrildi)',
+  PRINT_REQUESTED: 'Pechatga yuborildi',
+  PRINT_COMPLETED: 'Pechat muvaffaqiyatli yakunlandi',
+  PRINT_CANCELLED: 'Pechat oynasi bekor qilindi',
+  REPRINTED: 'Qayta pechat qilindi (nusxa)',
+  VOIDED: 'Bekor qilindi (qoldiq qaytarildi)',
+  EXPORTED: 'Excelga eksport qilindi'
+};
+
+export const MONTH_NAMES_UZ = [
+  'Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun',
+  'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'
+];
+
+export function formatMonthLabel(ym: string): string {
+  if (!ym || ym.length < 7) return ym;
+  const year = ym.slice(0, 4);
+  const monthIdx = Number(ym.slice(5, 7)) - 1;
+  return `${MONTH_NAMES_UZ[monthIdx] || ym.slice(5, 7)} ${year}`;
+}
+
+export function formatInt(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '0';
+  return Math.round(Number(value)).toLocaleString('ru-RU');
+}
+
+export function formatMoney(value: number | null | undefined, currency = 'UZS'): string {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  const num = Number(value);
+  const text = num.toLocaleString('ru-RU', {
+    minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+    maximumFractionDigits: 2
+  });
+  return currency === 'UZS' ? `${text} so‘m` : `${text} ${currency}`;
+}
+
+export function formatDateTimeUz(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return String(value);
+  return date.toLocaleString('uz-UZ', {
+    timeZone: 'Asia/Tashkent',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function formatDateUz(value: string | null | undefined): string {
+  if (!value) return '—';
+  const text = String(value).slice(0, 10);
+  const parts = text.split('-');
+  if (parts.length !== 3) return text;
+  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+export function todayIso(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
+}
+
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}

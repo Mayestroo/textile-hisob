@@ -97,6 +97,12 @@ async function resetServerDatabase(options = {}) {
       { code: 'DISPOSABLE_POSTGRES_REQUIRED' });
   }
   await p.query(`
+    DROP TABLE IF EXISTS waybill_events CASCADE;
+    DROP TABLE IF EXISTS waybill_items CASCADE;
+    DROP TABLE IF EXISTS waybills CASCADE;
+    DROP TABLE IF EXISTS waybill_recipients CASCADE;
+    DROP TABLE IF EXISTS company_waybill_sequences CASCADE;
+    DROP TABLE IF EXISTS finished_goods_adjustments CASCADE;
     DROP TABLE IF EXISTS accessory_movements CASCADE;
     DROP TABLE IF EXISTS accessory_items CASCADE;
     DROP TABLE IF EXISTS accessory_access_users CASCADE;

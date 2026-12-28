@@ -43,6 +43,16 @@ function isAccessoriesPath(path) {
     && /^\/api\/accessories\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.=&%-]*)?$/.test(path);
 }
 
+// A waybills ("Yuk xati") API path; allows URL-encoded model IDs and "+" spaces in query strings, forbids "..", hosts, control chars.
+function isWaybillsPath(path) {
+  return typeof path === 'string'
+    && path.length <= 512
+    && !path.includes('..')
+    && !/%2e%2e/i.test(path)
+    && !/%2f/i.test(path)
+    && /^\/api\/waybills\/[A-Za-z0-9_.%-]+(\/[A-Za-z0-9_.%-]+)*(\?[A-Za-z0-9_.=&%+-]*)?$/.test(path);
+}
+
 // A salary payout API path with an optional simple query string; no host, no "..".
 function isPayoutPath(path) {
   return typeof path === 'string'
@@ -464,6 +474,29 @@ class SyncClient {
     return data;
   }
 
+  /**
+   * Waybills ("Yuk xati") and Finished Goods Balance ("Jami ish sonlari") call.
+   * Only /api/waybills/* paths are allowed.
+   */
+  async waybillRequest(method, path, body) {
+    if (!['GET', 'POST'].includes(method) || !isWaybillsPath(path)) {
+      throw new SyncError('Invalid waybill request', 'INVALID_WAYBILL_REQUEST', 0);
+    }
+    const res = await this.fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      const error = new SyncError(data.error?.message || 'Waybill request failed',
+        data.error?.code || `HTTP_${res.status}`, res.status, data.error?.details || null);
+      if (res.status >= 500) error.isTransient = true;
+      throw error;
+    }
+    return data;
+  }
+
   async payoutRequest(method, path, body) {
     if (!['GET', 'POST'].includes(method) || !isPayoutPath(path)) {
       throw new SyncError('Invalid payout request', 'INVALID_PAYOUT_REQUEST', 0);
@@ -640,6 +673,7 @@ class SyncClient {
 module.exports = {
   isWarehousePath,
   isAccessoriesPath,
+  isWaybillsPath,
   isPayoutPath,
   isAttendancePath,
   SyncClient,

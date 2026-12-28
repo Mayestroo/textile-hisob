@@ -27,7 +27,12 @@ export type Permission =
   | 'view:periods'
   | 'edit:periods'
   | 'manage:license'
-  | 'view:audit-log';
+  | 'view:audit-log'
+  | 'view:yuk-xati'
+  | 'create:yuk-xati'
+  | 'void:yuk-xati'
+  | 'view:ish-sonlari'
+  | 'adjust:ish-sonlari';
 
 export const DEFAULT_PERMISSIONS: Record<Role, Permission[]> = {
   admin: [
@@ -37,7 +42,9 @@ export const DEFAULT_PERMISSIONS: Record<Role, Permission[]> = {
     'view:workers', 'edit:workers', 'edit:avans',
     'view:backup', 'restore:backup', 'export:excel',
     'view:periods', 'edit:periods',
-    'manage:license', 'view:audit-log'
+    'manage:license', 'view:audit-log',
+    'view:yuk-xati', 'create:yuk-xati', 'void:yuk-xati',
+    'view:ish-sonlari', 'adjust:ish-sonlari'
   ],
   type: [
     'view:models', 'edit:models',
@@ -45,7 +52,9 @@ export const DEFAULT_PERMISSIONS: Record<Role, Permission[]> = {
     'edit:hisob', 'view:umumiy',
     'view:workers', 'edit:workers', 'edit:avans',
     'view:backup', 'export:excel',
-    'view:periods'
+    'view:periods',
+    'view:yuk-xati', 'create:yuk-xati',
+    'view:ish-sonlari'
   ],
   print: [
     'view:models',

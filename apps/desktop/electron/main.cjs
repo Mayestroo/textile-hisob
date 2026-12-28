@@ -1064,6 +1064,19 @@ if (isSyncEnabled) {
     }
   });
 
+  // Waybills ("Yuk xati") and Finished Goods Balance ("Jami ish sonlari") live only on the server.
+  ipcMain.handle('waybill-request', async (_event, args) => {
+    try {
+      const ready = assertRuntimeReady(args?.companyId);
+      const method = args?.method === 'POST' ? 'POST' : 'GET';
+      const result = await createSyncClient(ready.companyId).waybillRequest(method, args?.path, args?.body);
+      return { success: true, data: result };
+    } catch (err) {
+      const response = ErrorResponse(err, 'WAYBILL_REQUEST_FAILED');
+      return { ...response, transient: Boolean(err?.isTransient) };
+    }
+  });
+
   // Daily worker attendance ("Davomat") lives only on the server.
   ipcMain.handle('attendance-request', async (_event, args) => {
     try {
@@ -1087,6 +1100,11 @@ if (isSyncEnabled) {
     success: false,
     code: 'ACCESSORIES_REQUIRES_SERVER',
     error: 'Aksesuarlar faqat server bilan ishlaydigan rejimda ochiladi'
+  }));
+  ipcMain.handle('waybill-request', () => ({
+    success: false,
+    code: 'WAYBILLS_REQUIRES_SERVER',
+    error: 'Yuk xati va Jami ish sonlari faqat server bilan ishlaydigan rejimda ochiladi'
   }));
   ipcMain.handle('payout-request', () => ({
     success: false,

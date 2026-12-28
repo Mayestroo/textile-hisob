@@ -10,6 +10,8 @@ export const SYSTEM_SHEETS = {
   KORIB_CHIQISH: 'Korib-chiqish',
   OMBOR: 'Ombor',
   AKSESUARLAR: 'Aksesuarlar',
+  YUK_XATI: 'Yuk-xati',
+  ISH_SONLARI: 'Ish-sonlari',
   DAVOMAT: 'Davomat',
 } as const;
 
@@ -25,6 +27,8 @@ export const SYSTEM_SHEET_NAMES = [
   SYSTEM_SHEETS.KORIB_CHIQISH,
   SYSTEM_SHEETS.OMBOR,
   SYSTEM_SHEETS.AKSESUARLAR,
+  SYSTEM_SHEETS.YUK_XATI,
+  SYSTEM_SHEETS.ISH_SONLARI,
   SYSTEM_SHEETS.DAVOMAT,
 ] as const;
 

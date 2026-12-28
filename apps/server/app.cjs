@@ -15,6 +15,7 @@ const { registerWorkerRoutes } = require('./modules/workers/workerRoutes.cjs');
 const { registerAdminDashboardRoutes } = require('./modules/admin/adminDashboardRoutes.cjs');
 const { registerWarehouseDeviceRoutes, registerCuttingRoutes } = require('./modules/warehouse/warehouseRoutes.cjs');
 const { registerAccessoriesDeviceRoutes } = require('./modules/accessories/accessoriesRoutes.cjs');
+const { registerWaybillDeviceRoutes } = require('./modules/waybills/waybillRoutes.cjs');
 const { registerAttendanceDeviceRoutes } = require('./modules/attendance/attendanceRoutes.cjs');
 const { getPeriodArchive } = require('./modules/sync/workbookOperations.cjs');
 const { createAllocationResolutionHandler, createAllocationReviewListHandler, readAudit } = require('./modules/sync/allocationResolution.cjs');
@@ -192,6 +193,9 @@ function buildFastifyServer(options = {}) {
 
     // Accessories ("Aksesuarlar") for licensed desktops.
     registerAccessoriesDeviceRoutes(apiScope, { pool, businessMutationFence });
+
+    // Waybills ("Yuk xati") and Finished Goods Balance ("Jami ish sonlari") for licensed desktops.
+    registerWaybillDeviceRoutes(apiScope, { pool, businessMutationFence });
 
     // Salary payouts ("Oylik berildi") on the Umumiy hisobot sheet.
     registerPayoutDeviceRoutes(apiScope, { pool, businessMutationFence });
