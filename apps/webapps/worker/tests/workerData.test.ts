@@ -273,4 +273,77 @@ describe('worker server data rendering', () => {
     expect(document.getElementById('statsContent')!.textContent).toContain('2026 — Dekabr');
     expect(document.getElementById('statsContent')!.textContent).toContain('2026 — Noyabr');
   });
+
+  it('keeps loaded Pattalar visible when a refresh fails transiently and updates when it recovers', async () => {
+    let pattalarStatus = 200;
+    let pattaQty = 12;
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/worker/profile') {
+        return { ok: true, status: 200, json: async () => ({ success: true, profile: profile() }) };
+      }
+      if (url.pathname === '/api/worker/periods') {
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true, workerId: 27,
+            periods: [{ periodId: 'P', name: 'Current', startDate: '2026-12-01', endDate: null, isClosed: false, isCurrent: true }]
+          })
+        };
+      }
+      if (url.pathname === '/api/worker/pattalar') {
+        if (pattalarStatus !== 200) {
+          return { ok: false, status: pattalarStatus, json: async () => ({ success: false, error: { code: 'TEMP_UNAVAILABLE' } }) };
+        }
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true, workerId: 27, periodId: 'P', periodName: 'Current',
+            isAllPeriods: false, total: 1, offset: 0, limit: 200, hasMore: false,
+            summary: { ticketCount: 1, totalMyQty: pattaQty, knownAmount: pattaQty * 1000, unknownRateCount: 0 },
+            pattalar: [{
+              ticketId: 't-keep', modelId: 'm1', modelName: 'Keep Model', periodId: 'P', periodName: 'Current',
+              periodClosed: false, partyNumber: '88', pattaNumber: 3, size: 'L', color: 'Qora', konveyer: '',
+              ticketQty: 20, status: 'CONFIRMED', isClosed: false, submittedAt: '2026-12-10T10:00:00Z',
+              myQty: pattaQty, knownAmount: pattaQty * 1000, unknownRateCount: 0, myAmount: pattaQty * 1000,
+              operations: [{ opName: 'Chok', qty: pattaQty, rate: 1000, amount: pattaQty * 1000, brak: null }]
+            }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, months: [], totals: {} }) };
+    });
+
+    const context: any = {
+      document, localStorage, URL, URLSearchParams, fetch, console: { warn: vi.fn() },
+      setInterval: vi.fn(), clearInterval: vi.fn(),
+      window: {
+        location: { origin: 'https://worker.invalid', search: `?companyId=tenant-a&workerId=27&telegramId=123&expiresAt=9999999999&authToken=${'a'.repeat(64)}` },
+        sessionStorage, addEventListener: vi.fn(), scrollTo: vi.fn()
+      }
+    };
+    vm.runInNewContext(`${script}\nthis.app = { loadWorkerData, state, switchTab: window.switchTab };`, context);
+    await vi.waitFor(() => expect(context.app.state.isLoading).toBe(false));
+    context.app.switchTab('tickets');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Keep Model');
+    expect(document.getElementById('pattaSumQty')!.textContent).toContain('12');
+
+    // Transient 503 during silent auto-refresh must NOT clear loaded pattalar
+    pattalarStatus = 503;
+    await context.app.loadWorkerData({ silent: true });
+    expect(context.app.state.pattalar).toHaveLength(1);
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Keep Model');
+    expect(document.getElementById('pattaSumQty')!.textContent).toContain('12');
+
+    // Manual refresh failure (502) also preserves existing data
+    pattalarStatus = 502;
+    await context.app.loadWorkerData();
+    expect(context.app.state.pattalar).toHaveLength(1);
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Keep Model');
+
+    // Recovery updates data cleanly
+    pattalarStatus = 200;
+    pattaQty = 18;
+    await context.app.loadWorkerData();
+    expect(document.getElementById('pattaSumQty')!.textContent).toContain('18');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('18 dona');
+  });
 });

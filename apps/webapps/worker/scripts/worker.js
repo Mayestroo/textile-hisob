@@ -112,6 +112,9 @@
       pattalarOffset: 0,
       pattalarSummary: { ticketCount: 0, totalMyQty: 0, knownAmount: 0, unknownRateCount: 0 },
       pattalarLoading: false,
+      pattalarPeriodKey: '',
+      pattalarRequestSeq: 0,
+      pendingReload: false,
       pattaScope: 'period',
       pattaModelFilter: '',
       opsFilter: 'all',
@@ -342,7 +345,7 @@
         // Fetch periods, pattalar and statistics in parallel
         await Promise.all([
           fetchWorkerPeriods(),
-          fetchWorkerTickets(),
+          fetchWorkerTickets({ silent: isSilent }),
           fetchWorkerStatistics({ silent: isSilent })
         ]);
 
@@ -352,6 +355,10 @@
       } finally {
         state.isLoading = false;
         if (refreshBtn) refreshBtn.classList.remove('spinning');
+        if (state.pendingReload && !state.authExpired) {
+          state.pendingReload = false;
+          loadWorkerData();
+        }
       }
     }
 
@@ -577,6 +584,10 @@
         state.selectedPeriodId = nextId;
         state.pattaModelFilter = '';
         state.opsModelFilter = '';
+        if (state.isLoading) {
+          state.pendingReload = true;
+          return;
+        }
         await loadWorkerData();
       }
 
@@ -615,23 +626,38 @@
 
       async function fetchWorkerTickets(options = {}) {
         const append = options.append === true;
+        const silent = options.silent === true;
         const ticketsListEl = document.getElementById('ticketsList');
         const loadMoreWrap = document.getElementById('pattalarLoadMoreWrap');
-        if (state.pattalarLoading) return;
+        const periodParam = getActivePattaPeriodParam();
+        const isSamePeriodKey = periodParam === state.pattalarPeriodKey;
+        const hasExistingData = isSamePeriodKey && state.pattalar.length > 0;
+        if (append && state.pattalarLoading) return;
+        const requestSeq = ++state.pattalarRequestSeq;
         state.pattalarLoading = true;
+        let lastStatus = 0;
         try {
           const offset = append ? state.pattalarOffset : 0;
-          const periodParam = getActivePattaPeriodParam();
-          const qs = new URLSearchParams({ limit: '200', offset: String(offset) });
+          const refreshLimit = (!append && hasExistingData)
+            ? Math.min(500, Math.max(200, state.pattalar.length))
+            : 200;
+          const qs = new URLSearchParams({ limit: String(refreshLimit), offset: String(offset) });
           if (periodParam) qs.set('periodId', periodParam);
           const res = await fetchWorkerApi(`/api/worker/pattalar?${qs.toString()}`);
+          lastStatus = res.status;
           const response = await res.json();
-          if (!res.ok || !response?.success) throw new Error('WORKER_PATTALAR_UNAVAILABLE');
+          if (requestSeq !== state.pattalarRequestSeq) return;
+          if (!res.ok || !response?.success) {
+            const err = new Error('WORKER_PATTALAR_UNAVAILABLE');
+            err.status = res.status;
+            throw err;
+          }
           if (response.workerId != null && Number(response.workerId) !== state.workerId) {
             throw new Error('WORKER_PATTALAR_INVALID');
           }
           if (Array.isArray(response.pattalar)) {
             const incoming = response.pattalar;
+            state.pattalarPeriodKey = periodParam;
             state.pattalar = append ? state.pattalar.concat(incoming) : incoming;
             state.submittedTickets = state.pattalar;
             state.pattalarTotal = Number(response.total) || state.pattalar.length;
@@ -649,6 +675,7 @@
           }
           // Fallback shape for legacy endpoints/tests returning { tickets: [...] }
           if (Array.isArray(response.tickets)) {
+            state.pattalarPeriodKey = periodParam;
             state.pattalar = response.tickets.map(normalizeLegacyTicket);
             state.submittedTickets = state.pattalar;
             state.pattalarTotal = state.pattalar.length;
@@ -666,13 +693,19 @@
           }
           throw new Error('WORKER_PATTALAR_INVALID');
         } catch (e) {
-          if (!append) {
-            // Try legacy /api/worker/tickets endpoint once if /pattalar is not available on an older backend
+          if (requestSeq !== state.pattalarRequestSeq) return;
+          const errorStatus = e?.status || lastStatus || 0;
+          const isAuthFailure = errorStatus === 401 || errorStatus === 403;
+          // Only fall back to legacy /api/worker/tickets when /pattalar is missing (404)
+          // and we are viewing the current open period (never overwrite all/closed periods).
+          if (!append && errorStatus === 404 && state.pattaScope !== 'all' && !state.currentPeriod?.isClosed) {
             try {
               const resLegacy = await fetchWorkerApi('/api/worker/tickets?limit=50');
               const legacy = await resLegacy.json();
+              if (requestSeq !== state.pattalarRequestSeq) return;
               if (resLegacy.ok && legacy?.success && Array.isArray(legacy.tickets)
                 && (legacy.workerId == null || Number(legacy.workerId) === state.workerId)) {
+                state.pattalarPeriodKey = periodParam;
                 state.pattalar = legacy.tickets.map(normalizeLegacyTicket);
                 state.submittedTickets = state.pattalar;
                 state.pattalarTotal = state.pattalar.length;
@@ -689,11 +722,20 @@
               }
             } catch {}
           }
+          // Preserve already-loaded pattalar on transient refresh failures (network/5xx)
+          if (hasExistingData && !isAuthFailure) {
+            console.warn('Tickets refresh skipped; keeping loaded pattalar.');
+            return;
+          }
+          if (silent && hasExistingData) {
+            return;
+          }
           console.warn('Tickets error:', e);
           state.pattalar = [];
           state.submittedTickets = [];
           state.pattalarTotal = 0;
           state.pattalarHasMore = false;
+          state.pattalarPeriodKey = '';
           if (loadMoreWrap) loadMoreWrap.hidden = true;
           const badge = document.getElementById('ticketsCountBadge');
           if (badge) badge.textContent = '—';
@@ -707,7 +749,9 @@
           if (sumAmt) sumAmt.textContent = '—';
           if (ticketsListEl) ticketsListEl.innerHTML = '<div class="empty-state">Pattalarni yuklashda xatolik yuz berdi.</div>';
         } finally {
-          state.pattalarLoading = false;
+          if (requestSeq === state.pattalarRequestSeq) {
+            state.pattalarLoading = false;
+          }
         }
       }
 
@@ -1115,6 +1159,7 @@
         state.pattalar = [];
         state.pattalarTotal = 0;
         state.pattalarHasMore = false;
+        state.pattalarPeriodKey = '';
         state.statsData = null;
         state.calculations = { modelsBreakdown: {} };
         syncPeriodPills();

@@ -2521,3 +2521,775 @@
       text-align: center;
       margin-bottom: 12px;
     }
+
+    /* ============================================================
+       UI/UX Polish: Compact "Sof foyda" Card & Zero Text Overflow
+       ============================================================ */
+    /* Clean top sync status bar + pill refresh button */
+    .worker-sync-bar {
+      max-width: 460px;
+      margin: 0 auto;
+      padding: 10px 16px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+    .worker-sync-status {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #ffffff;
+      border: 1px solid #e4eaf2;
+      border-radius: 999px;
+      padding: 6px 11px;
+      box-shadow: 0 1px 3px rgba(11, 27, 43, 0.03);
+    }
+    .worker-sync-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+    }
+    #workerDataStatus {
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: #475569;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+    }
+    #dashboardContainer > .container {
+      padding-top: 12px;
+    }
+    .worker-refresh-btn {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 31px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid #b8e8d0;
+      background: #e3f8ee;
+      color: #047857;
+      font-family: var(--font-main);
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 1px 2px rgba(4, 120, 87, 0.08);
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .worker-refresh-btn:hover {
+      background: #d1f4e3;
+      border-color: #86efac;
+    }
+    .worker-refresh-btn:active {
+      transform: scale(0.96);
+    }
+    .worker-refresh-btn svg {
+      flex-shrink: 0;
+    }
+    .worker-refresh-btn.spinning svg {
+      animation: spin 0.8s linear infinite;
+    }
+    @media (max-width: 360px) {
+      .worker-sync-bar {
+        padding: 8px 16px 0;
+        gap: 8px;
+      }
+      .worker-sync-status {
+        padding: 5px 9px;
+      }
+      .worker-refresh-btn {
+        height: 29px;
+        padding: 0 10px;
+        font-size: 11.5px;
+      }
+    }
+
+    /* Greeting & Month Pill overflow safety */
+    .worker-greeting-row {
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .worker-greeting-meta {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: none;
+    }
+    .worker-greeting-subtitle {
+      font-size: 12.5px;
+      margin-bottom: 2px;
+    }
+    .worker-greeting-name {
+      font-size: clamp(19px, 5.4vw, 22px);
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
+    .worker-month-pill {
+      max-width: 48%;
+      min-width: 0;
+      height: 32px;
+      padding: 0 10px;
+      font-size: 12.5px;
+      gap: 4px;
+      margin-bottom: 0;
+      flex: 0 1 auto;
+    }
+    .worker-month-pill > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .worker-month-pill svg {
+      flex-shrink: 0;
+    }
+    .tab-top-row {
+      align-items: center;
+      min-width: 0;
+    }
+    .tab-heading-block {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .tab-heading {
+      font-size: clamp(19px, 5.4vw, 22px);
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
+    }
+    .tab-subheading {
+      overflow-wrap: break-word;
+    }
+
+    /* Compact, luxurious "Sof foyda" hero card (all 7 fields preserved) */
+    .hero-kpi-card {
+      background: linear-gradient(145deg, #059669 0%, #047857 52%, #065f46 100%) !important;
+      border-radius: 20px !important;
+      padding: 15px 16px 14px !important;
+      margin-bottom: 12px !important;
+      overflow: hidden !important;
+      position: relative;
+      box-shadow: 0 10px 24px -8px rgba(4, 120, 87, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+    }
+    .hero-kpi-card::before {
+      content: "";
+      position: absolute;
+      top: -42px;
+      right: -36px;
+      width: 140px;
+      height: 140px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(167, 243, 208, 0.24) 0%, rgba(167, 243, 208, 0) 72%);
+      pointer-events: none;
+    }
+    .hero-kpi-card .hero-label {
+      position: relative;
+      z-index: 1;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: rgba(236, 253, 245, 0.86);
+      margin-bottom: 2px;
+    }
+    .hero-amount-line {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 6px;
+      margin-bottom: 2px;
+    }
+    .hero-kpi-card .hero-amount {
+      font-size: clamp(24px, 7.2vw, 31px);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+      margin-bottom: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .hero-kpi-card .hero-curr {
+      font-size: 13px;
+      font-weight: 600;
+      color: rgba(236, 253, 245, 0.82);
+    }
+    .hero-kpi-card .hero-subtitle {
+      position: relative;
+      z-index: 1;
+      font-size: 11px;
+      line-height: 1.3;
+      color: rgba(236, 253, 245, 0.78);
+      margin-bottom: 10px;
+      overflow-wrap: break-word;
+    }
+    /* Symmetrical 6-col compact glass grid: 2 + 3 + 2 (zero empty slots, zero clipping) */
+    .hero-subgrid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 6px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.16);
+      align-items: stretch;
+    }
+    .hero-subgrid-col {
+      min-width: 0;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 11px;
+      padding: 6px 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 1px;
+    }
+    /* Row 1: Hisoblangan & Oklad (brighter income pills) */
+    .hero-subgrid-col:nth-child(1),
+    .hero-subgrid-col:nth-child(2) {
+      grid-column: span 3;
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.18);
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 10px;
+    }
+    /* Row 2: Avans, Jarima, 1% */
+    .hero-subgrid-col:nth-child(3),
+    .hero-subgrid-col:nth-child(4),
+    .hero-subgrid-col:nth-child(5) {
+      grid-column: span 2;
+      padding: 6px 8px;
+    }
+    /* Row 3: Magazin & Staj */
+    .hero-subgrid-col:nth-child(6),
+    .hero-subgrid-col:nth-child(7) {
+      grid-column: span 3;
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 10px;
+    }
+    .hero-subgrid-label {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: rgba(236, 253, 245, 0.78);
+      line-height: 1.2;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .hero-subgrid-val {
+      font-size: clamp(11.5px, 3.35vw, 13.5px);
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.015em;
+      color: #ffffff;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+    .hero-subgrid-col:nth-child(1) .hero-subgrid-val,
+    .hero-subgrid-col:nth-child(2) .hero-subgrid-val,
+    .hero-subgrid-col:nth-child(6) .hero-subgrid-val,
+    .hero-subgrid-col:nth-child(7) .hero-subgrid-val {
+      text-align: right;
+    }
+    @media (max-width: 360px) {
+      .hero-subgrid-col:nth-child(1),
+      .hero-subgrid-col:nth-child(2),
+      .hero-subgrid-col:nth-child(6),
+      .hero-subgrid-col:nth-child(7) {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 1px;
+        padding: 6px 9px;
+      }
+      .hero-subgrid-col:nth-child(1) .hero-subgrid-val,
+      .hero-subgrid-col:nth-child(2) .hero-subgrid-val,
+      .hero-subgrid-col:nth-child(6) .hero-subgrid-val,
+      .hero-subgrid-col:nth-child(7) .hero-subgrid-val {
+        text-align: left;
+      }
+    }
+
+    /* Home Stat Cards */
+    .work-summary {
+      margin-bottom: 14px !important;
+      gap: 8px !important;
+    }
+    .work-stat-card {
+      padding: 12px 14px;
+      overflow: hidden;
+      min-width: 0;
+    }
+    .work-stat-val {
+      flex-wrap: wrap;
+      font-size: clamp(19px, 5.2vw, 23px);
+      overflow-wrap: anywhere;
+    }
+
+    /* Ishlarim Summary Card (fixes fixed height + nowrap overflow) */
+    .ops-summary-card {
+      height: auto;
+      min-height: 70px;
+      padding: 12px 14px;
+      gap: 10px;
+      overflow: hidden;
+      align-items: stretch;
+    }
+    .ops-sum-left,
+    .ops-sum-right {
+      min-width: 0;
+      justify-content: center;
+    }
+    .ops-sum-label,
+    .ops-sum-sub {
+      font-size: 12px;
+      overflow-wrap: break-word;
+    }
+    .ops-sum-val-green {
+      font-size: clamp(15px, 4.4vw, 19px);
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.2;
+    }
+    .ops-sum-val-dark {
+      font-size: clamp(15px, 4.4vw, 18px);
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.2;
+    }
+
+    /* Operations list rows (prevent long model/op names pushing right side out) */
+    .ops-list-card,
+    .ops-card-block,
+    .model-card,
+    .patta-card,
+    .patta-summary-card,
+    .stats-card,
+    .stats-model-card,
+    .stats-kpi-card,
+    .stats-month-head,
+    .ticket-item {
+      overflow: hidden;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .op-item-row {
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      min-width: 0;
+    }
+    .op-item-info {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .op-item-title,
+    .op-item-sub {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .op-item-right {
+      max-width: 48%;
+      min-width: 0;
+      gap: 6px;
+    }
+    .op-item-meta {
+      min-width: 0;
+      flex: 0 1 auto;
+    }
+    .op-item-amount,
+    .op-item-qty {
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .op-item-amount {
+      font-size: clamp(13px, 3.8vw, 15px);
+    }
+
+    /* Pattalar cards & summary overflow protection */
+    .patta-summary-card--wide {
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      padding: 11px 14px;
+    }
+    .patta-summary-label {
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    .patta-summary-val {
+      font-size: clamp(16px, 4.6vw, 19px);
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .ticket-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .patta-title-wrap {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .ticket-badge-id {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 1.3;
+    }
+    .patta-top-right {
+      max-width: 46%;
+      min-width: 0;
+      flex: 0 1 auto;
+      text-align: right;
+    }
+    .patta-amount-badge {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+      line-height: 1.25;
+    }
+    .ticket-time {
+      overflow-wrap: break-word;
+      text-align: right;
+      max-width: 100%;
+    }
+    .ticket-tag {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .patta-op-row {
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      min-width: 0;
+    }
+    .patta-op-name {
+      flex: 1 1 120px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .patta-op-nums {
+      max-width: 100%;
+      margin-left: auto;
+      min-width: 0;
+    }
+    .patta-op-meta,
+    .patta-op-amt {
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .ticket-my-op {
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      overflow-wrap: anywhere;
+    }
+
+    /* Statistics cards overflow protection */
+    .stats-kpi-val {
+      font-size: clamp(14.5px, 4.2vw, 18px);
+      overflow-wrap: anywhere;
+    }
+    .stats-card-header {
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .stats-model-header {
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .stats-model-title-wrap {
+      flex: 1 1 140px;
+      min-width: 0;
+    }
+    .stats-model-name {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .stats-model-right {
+      max-width: 100%;
+      margin-left: auto;
+      min-width: 0;
+    }
+    .stats-model-earnings {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .stats-op-top {
+      min-width: 0;
+      align-items: flex-start;
+    }
+    .stats-op-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .stats-op-amount {
+      max-width: 48%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+      line-height: 1.25;
+      flex-shrink: 0;
+    }
+    .stats-op-meta {
+      flex-wrap: wrap;
+      gap: 2px 8px;
+      overflow-wrap: anywhere;
+    }
+    .stats-month-head {
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .stats-month-head > div:first-child {
+      flex: 1 1 160px;
+      min-width: 0;
+    }
+    .stats-month-title,
+    .stats-month-sub {
+      overflow-wrap: anywhere;
+    }
+    .stats-month-sum {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+      max-width: 100%;
+    }
+    .stats-legend-item {
+      min-width: 0;
+    }
+    .stats-legend-val {
+      flex-shrink: 0;
+    }
+
+    /* Profile / About card rows */
+    .about-info-list {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      font-size: 12.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .about-info-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 2px 12px;
+      min-width: 0;
+    }
+    .about-info-row--stack {
+      flex-direction: column;
+      gap: 3px;
+    }
+    .about-info-label {
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .about-info-val {
+      font-weight: 700;
+      color: var(--text-primary);
+      text-align: right;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .about-info-row--stack .about-info-val {
+      text-align: left;
+      background: #ecfdf5;
+      border: 1px solid #b8e8d0;
+      border-radius: 10px;
+      padding: 6px 9px;
+      width: 100%;
+      line-height: 1.35;
+    }
+    .about-info-val--accent {
+      color: var(--accent);
+    }
+
+    /* Period picker & op detail sheet overflow safety */
+    .period-item-title,
+    .period-item-sub,
+    .op-detail-title,
+    .op-detail-subtitle,
+    .op-detail-party,
+    .op-detail-tag {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .op-detail-item-top {
+      flex-wrap: wrap;
+      gap: 4px 8px;
+    }
+
+    /* ============================================================
+       Deep UI/UX Audit Fixes (Mobile & Desktop Polish)
+       ============================================================ */
+
+    /* Allow text selection/editing in inputs & prevent iOS auto-zoom */
+    input,
+    textarea {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .ops-search-input,
+    .op-detail-filter-input,
+    .ticket-filter input {
+      font-size: 16px;
+    }
+
+    /* Accessible crisp focus ring on interactive controls */
+    button:focus-visible,
+    .nav-item:focus-visible,
+    .ops-filter-chip:focus-visible,
+    .stats-seg-btn:focus-visible,
+    .stats-bar-col:focus-visible,
+    .stats-op-row:focus-visible,
+    .period-item-btn:focus-visible,
+    .inline-model-chip:focus-visible,
+    .op-item-row.op-item-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.28);
+    }
+
+    /* Fix negative balance color specificity on Sof foyda hero card */
+    .hero-kpi-card .hero-amount.negative {
+      color: #fecaca;
+    }
+
+    /* Crisp compact bottom navigation with proper safe-area handling */
+    html,
+    body {
+      padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    }
+    .bottom-nav {
+      height: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+      border-top: 1px solid #e4eaf2 !important;
+      box-shadow: 0 -4px 18px rgba(11, 27, 43, 0.05) !important;
+    }
+    .bottom-nav .nav-item {
+      gap: 3px;
+      padding: 2px;
+      border-radius: 12px;
+    }
+    .bottom-nav .nav-item-icon-wrap {
+      width: 44px;
+      height: 28px;
+      border-radius: 10px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+    .bottom-nav .nav-item.active .nav-item-icon-wrap {
+      background: #e3f8ee;
+    }
+    .bottom-nav .nav-item-icon-wrap svg {
+      width: 20px;
+      height: 20px;
+    }
+    .bottom-nav .nav-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.1;
+    }
+    .bottom-nav .nav-item.active .nav-label {
+      font-weight: 700;
+    }
+    @media (min-width: 760px) {
+      .bottom-nav {
+        width: min(460px, calc(100% - 32px));
+        bottom: 10px;
+        border: 1px solid #e4eaf2 !important;
+        border-radius: 18px !important;
+        height: 64px !important;
+        padding: 6px !important;
+        box-shadow: 0 10px 30px rgba(11, 27, 43, 0.1) !important;
+      }
+      html,
+      body {
+        padding-bottom: 92px;
+      }
+    }
+
+    /* Cleaner bottom sheets & scroll isolation */
+    .op-detail-body,
+    .period-picker-list {
+      overscroll-behavior: contain;
+    }
+    .op-detail-sheet {
+      max-width: 460px;
+    }
+    @media (min-width: 760px) {
+      .op-detail-backdrop {
+        align-items: center;
+        padding: 20px;
+      }
+      .op-detail-sheet {
+        border-radius: 22px;
+        max-height: 82vh;
+      }
+    }
+
+    /* Evenly spaced monthly bars when 1-4 months exist */
+    .stats-bars-grid {
+      justify-content: space-evenly;
+    }
+
+    /* Subtle tactile polish on cards & rows */
+    .closed-period-banner {
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+    .closed-period-banner-text {
+      flex: 1 1 170px;
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    .ops-summary-card {
+      border: 1px solid #e6edf5;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+    .op-item-row.op-item-btn:active {
+      background: #ecfdf5;
+    }
+    .inline-model-picker {
+      margin: -6px 0 12px;
+    }
+    .privacy-banner {
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    .privacy-banner > div {
+      min-width: 0;
+    }
+    .container {
+      padding-bottom: 24px;
+    }
+    .worker-sync-bar {
+      padding-bottom: 2px;
+    }
