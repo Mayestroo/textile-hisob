@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { claimWorkerBinding, getWorkerForEnrollment, getWorkerOperationDetails, getWorkerProfile, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
+const { claimWorkerBinding, getWorkerForEnrollment, getWorkerOperationDetails, getWorkerPattalar, getWorkerPeriods, getWorkerProfile, getWorkerStatistics, getWorkerTickets, unbindWorkerTelegramBinding } = require('../workerService.cjs');
 
 describe('worker binding credential enforcement', () => {
   it('scopes ticket history to the bound worker and accounting period, not its original print date', async () => {
@@ -298,6 +298,156 @@ describe('worker binding credential enforcement', () => {
       companyId: 'comp_novda', workerId: 180, telegramId: '8363499557', adminTelegramId: '274466315'
     })).rejects.toMatchObject({ code: 'WORKER_BINDING_MISMATCH', statusCode: 409 });
     expect(client.query).not.toHaveBeenCalledWith(expect.stringContaining('DELETE FROM worker_telegram_bindings'), expect.anything());
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('lists open and closed periods ordered for the bound worker', async () => {
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        expect(sql).toContain('FROM periods');
+        return {
+          rows: [
+            { id: 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 },
+            { id: 'nov', name: '2026 — Noyabr', start_date: '2026-11-01', end_date: '2026-11-30', is_closed: 1 }
+          ]
+        };
+      }),
+      release: vi.fn()
+    };
+
+    const result = await getWorkerPeriods({ connect: async () => client }, {
+      companyId: 'tenant-a', workerId: 27, telegramId: '123'
+    });
+    expect(result).toEqual({
+      workerId: 27,
+      periods: [
+        { periodId: 'dec', name: '2026 — Dekabr', startDate: '2026-12-01', endDate: null, isClosed: false, isCurrent: true },
+        { periodId: 'nov', name: '2026 — Noyabr', startDate: '2026-11-01', endDate: '2026-11-30', isClosed: true, isCurrent: false }
+      ]
+    });
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('returns grouped pattalar with full operation breakdown, rates, amounts and summary', async () => {
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        if (sql.includes('FROM periods')) {
+          return { rows: [{ id: 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+        }
+        if (sql.includes('FROM models WHERE company_id')) {
+          return { rows: [{ id: 'm1', operations: [{ name: 'Rashma', rate: 1000 }, { name: 'Overlok', rate: 500 }] }] };
+        }
+        if (sql.includes('FROM ticket_entries e')) {
+          expect(sql).toContain('e.worker_id = $2');
+          return {
+            rows: [
+              {
+                ticket_id: 't1', model_id: 'm1', model_name: 'Model 1', period_id: 'dec', period_name: '2026 — Dekabr',
+                period_is_closed: 0, party_number: '52', patta_number: 14, size: 'XL', color: 'Qora', konveyer: '2',
+                ticket_qty: '30', status: 'CONFIRMED', is_closed: 0, submitted_at: '2026-12-10T09:00:00Z',
+                op_name: 'Rashma', entry_qty: '10', brak: ''
+              },
+              {
+                ticket_id: 't1', model_id: 'm1', model_name: 'Model 1', period_id: 'dec', period_name: '2026 — Dekabr',
+                period_is_closed: 0, party_number: '52', patta_number: 14, size: 'XL', color: 'Qora', konveyer: '2',
+                ticket_qty: '30', status: 'CONFIRMED', is_closed: 0, submitted_at: '2026-12-10T09:00:00Z',
+                op_name: 'Overlok', entry_qty: '10', brak: '1 dona'
+              }
+            ]
+          };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn()
+    };
+
+    const result = await getWorkerPattalar({ connect: async () => client }, {
+      companyId: 'tenant-a', workerId: 27, telegramId: '123', periodId: 'dec'
+    });
+    expect(result).toMatchObject({
+      workerId: 27,
+      periodId: 'dec',
+      total: 1,
+      hasMore: false,
+      summary: { ticketCount: 1, totalMyQty: 20, knownAmount: 15000, unknownRateCount: 0 }
+    });
+    expect(result.pattalar[0]).toMatchObject({
+      ticketId: 't1',
+      modelName: 'Model 1',
+      partyNumber: '52',
+      pattaNumber: 14,
+      size: 'XL',
+      color: 'Qora',
+      konveyer: '2',
+      ticketQty: 30,
+      myQty: 20,
+      myAmount: 15000,
+      operations: [
+        { opName: 'Rashma', qty: 10, rate: 1000, amount: 10000, brak: null },
+        { opName: 'Overlok', qty: 10, rate: 500, amount: 5000, brak: '1 dona' }
+      ]
+    });
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('computes monthly statistics per model and operation with ticket counts', async () => {
+    const client = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM worker_telegram_bindings b')) {
+          return { rows: [{ worker_id: 27, company_id: 'tenant-a', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+        }
+        if (sql.includes('ORDER BY start_date DESC NULLS LAST, id DESC\n       LIMIT 24')) {
+          return { rows: [{ id: 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+        }
+        if (sql.includes('COUNT(DISTINCT t.id)::INTEGER AS ticket_count') && sql.includes('e.op_name')) {
+          return { rows: [{ period_id: 'dec', model_id: 'm1', op_name: 'Rashma', ticket_count: 3 }] };
+        }
+        if (sql.includes('COUNT(DISTINCT t.id)::INTEGER AS ticket_count')) {
+          return { rows: [{ period_id: 'dec', ticket_count: 3 }] };
+        }
+        if (sql.includes('FROM periods')) {
+          return { rows: [{ id: params[1] || 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+        }
+        if (sql.includes('FROM ticket_entries e')) {
+          return { rows: [{ worker_id: 27, period_id: 'dec', model_id: 'm1', model_name: 'Model 1', op_name: 'Rashma', rate: '2000', qty: '15' }] };
+        }
+        if (sql.includes('FROM models')) {
+          return { rows: [{ id: 'm1', operations: [{ name: 'Rashma', rate: 2000 }] }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn()
+    };
+
+    const result = await getWorkerStatistics({ connect: async () => client }, {
+      companyId: 'tenant-a', workerId: 27, telegramId: '123'
+    });
+    expect(result).toMatchObject({
+      workerId: 27,
+      selectedPeriodId: 'dec',
+      totals: { monthCount: 1, totalPieces: 15, totalPiecework: 30000, totalTickets: 3, uniqueModels: 1 }
+    });
+    expect(result.months[0]).toMatchObject({
+      periodId: 'dec',
+      pieces: 15,
+      pieceworkGross: 30000,
+      modelCount: 1,
+      operationCount: 1,
+      ticketCount: 3,
+      models: [{
+        modelId: 'm1',
+        name: 'Model 1',
+        pieces: 15,
+        earnings: 30000,
+        operations: [{ name: 'Rashma', qty: 15, rate: 2000, amount: 30000, ticketCount: 3 }]
+      }]
+    });
     expect(client.release).toHaveBeenCalledOnce();
   });
 });

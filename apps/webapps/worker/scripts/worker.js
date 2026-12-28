@@ -99,11 +99,28 @@
       companyId: companyId,
       worker: null,
       models: [],
+      periods: [],
+      selectedPeriodId: null,
       currentPeriod: null,
       opDetailsCache: {},
       activeOpDetailKey: null,
       selectedOpDetail: null,
       submittedTickets: [],
+      pattalar: [],
+      pattalarTotal: 0,
+      pattalarHasMore: false,
+      pattalarOffset: 0,
+      pattalarSummary: { ticketCount: 0, totalMyQty: 0, knownAmount: 0, unknownRateCount: 0 },
+      pattalarLoading: false,
+      pattaScope: 'period',
+      pattaModelFilter: '',
+      opsFilter: 'all',
+      opsModelFilter: '',
+      statsData: null,
+      statsLoading: false,
+      statsMode: 'month',
+      statsMetric: 'amount',
+      activeTab: 'home',
       ticketQuery: readWorkerTicketSearch(),
       calculations: {
         gross: null,
@@ -116,6 +133,62 @@
       },
       isLoading: false
     };
+
+    const MODEL_CHART_COLORS = [
+      '#047857', '#0284c7', '#7c3aed', '#d97706', '#e11d48', '#0d9488', '#4f46e5', '#65a30d'
+    ];
+
+    function compactNumber(num) {
+      const n = Number(num);
+      if (!Number.isFinite(n)) return '—';
+      const abs = Math.abs(n);
+      if (abs >= 1000000) return `${(n / 1000000).toFixed(abs >= 10000000 ? 0 : 1).replace(/\.0$/, '')} mln`;
+      if (abs >= 1000) return `${(n / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '')}k`;
+      return String(Math.round(n));
+    }
+
+    function shortPeriodLabel(name) {
+      if (!name) return '—';
+      const clean = String(name)
+        .replace(/\s*·\s*qayta hisoblangan.*$/i, '')
+        .replace(/^\d{4}\s*[—–-]\s*/, '')
+        .trim();
+      return clean || String(name).trim();
+    }
+
+    function formatTicketDate(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return String(value);
+      return d.toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function formatPeriodRange(period) {
+      if (!period) return '';
+      const start = period.startDate || '';
+      const end = period.endDate || '';
+      if (start && end) return `${start} — ${end}`;
+      if (start) return `${start} dan`;
+      return '';
+    }
+
+    function syncPeriodPills() {
+      const p = state.currentPeriod;
+      const shortName = p?.name ? shortPeriodLabel(p.name) : 'Davr tanlanmagan';
+      const periodEl = document.getElementById('periodNameText');
+      if (periodEl) periodEl.textContent = shortName;
+      for (const id of ['opsPeriodPillText', 'ticketsPeriodPillText', 'statsPeriodPillText']) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = shortName;
+      }
+      const banner = document.getElementById('closedPeriodBanner');
+      const bannerName = document.getElementById('closedPeriodBannerName');
+      if (banner) {
+        const isClosed = Boolean(p?.isClosed);
+        banner.hidden = !isClosed;
+        if (bannerName) bannerName.textContent = p?.name ? String(p.name).replace(/\s*·\s*qayta hisoblangan.*$/i, '') : '—';
+      }
+    }
 
     function formatMoney(num) {
       return num == null || !Number.isFinite(Number(num)) ? 'Noma’lum' : Number(num).toLocaleString('uz-UZ') + " so'm";
@@ -141,37 +214,37 @@
         if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
       } catch(e) {}
 
+      state.activeTab = tabName;
       document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
-      const homeSection = document.getElementById('tabContentHome');
-      const opsSection = document.getElementById('tabContentOps');
-      const ticketsSection = document.getElementById('tabContentTickets');
-      const aboutSection = document.getElementById('tabContentAbout');
+      const sections = {
+        home: document.getElementById('tabContentHome'),
+        ops: document.getElementById('tabContentOps'),
+        tickets: document.getElementById('tabContentTickets'),
+        stats: document.getElementById('tabContentStats'),
+        about: document.getElementById('tabContentAbout')
+      };
+      const navs = {
+        home: document.getElementById('botNavHome'),
+        ops: document.getElementById('botNavOps'),
+        tickets: document.getElementById('botNavTickets'),
+        stats: document.getElementById('botNavStats'),
+        about: document.getElementById('botNavAbout')
+      };
 
-      if (tabName === 'home') {
-        const n = document.getElementById('botNavHome'); if (n) n.classList.add('active');
-        if (homeSection) homeSection.style.display = 'block';
-        if (opsSection) opsSection.style.display = 'none';
-        if (ticketsSection) ticketsSection.style.display = 'none';
-        if (aboutSection) aboutSection.style.display = 'none';
-      } else if (tabName === 'ops') {
-        const n = document.getElementById('botNavOps'); if (n) n.classList.add('active');
-        if (homeSection) homeSection.style.display = 'none';
-        if (opsSection) opsSection.style.display = 'block';
-        if (ticketsSection) ticketsSection.style.display = 'none';
-        if (aboutSection) aboutSection.style.display = 'none';
-      } else if (tabName === 'tickets') {
-        const n = document.getElementById('botNavTickets'); if (n) n.classList.add('active');
-        if (homeSection) homeSection.style.display = 'block';
-        if (opsSection) opsSection.style.display = 'none';
-        if (ticketsSection) ticketsSection.style.display = 'block';
-        if (aboutSection) aboutSection.style.display = 'none';
-      } else if (tabName === 'about') {
-        const n = document.getElementById('botNavAbout'); if (n) n.classList.add('active');
-        if (homeSection) homeSection.style.display = 'none';
-        if (opsSection) opsSection.style.display = 'none';
-        if (ticketsSection) ticketsSection.style.display = 'none';
-        if (aboutSection) aboutSection.style.display = 'block';
+      const target = sections[tabName] ? tabName : 'home';
+      if (navs[target]) navs[target].classList.add('active');
+      for (const [key, el] of Object.entries(sections)) {
+        if (el) el.style.display = key === target ? 'block' : 'none';
       }
+      if (target === 'stats' && !state.statsData && !state.statsLoading && state.workerId) {
+        fetchWorkerStatistics();
+      }
+      if (target === 'tickets' && !state.pattalarLoading && state.workerId && !state.submittedTickets.length) {
+        fetchWorkerTickets();
+      }
+      try {
+        if (typeof window.scrollTo === 'function') window.scrollTo({ top: 0, behavior: 'auto' });
+      } catch {}
     };
 
     // Load the bound worker projection and activity from the PostgreSQL-backed API.
@@ -205,7 +278,10 @@
           return;
         }
 
-        const profileResponse = await fetchWorkerApi('/api/worker/profile');
+        const profilePath = state.selectedPeriodId
+          ? `/api/worker/profile?periodId=${encodeURIComponent(state.selectedPeriodId)}`
+          : '/api/worker/profile';
+        const profileResponse = await fetchWorkerApi(profilePath);
         const profileResult = await profileResponse.json();
         if (!profileResponse.ok || !profileResult?.success || !profileResult.profile) {
           if (profileResponse.status === 401 || profileResponse.status === 403) {
@@ -263,8 +339,12 @@
         const status = document.getElementById('workerDataStatus');
         if (status) status.textContent = `Serverdan yangilandi: ${new Date().toLocaleTimeString('uz-UZ')}`;
 
-        // Fetch tickets in background
-        await fetchWorkerTickets();
+        // Fetch periods, pattalar and statistics in parallel
+        await Promise.all([
+          fetchWorkerPeriods(),
+          fetchWorkerTickets(),
+          fetchWorkerStatistics({ silent: isSilent })
+        ]);
 
       } catch (err) {
         console.warn('Worker data request failed.');
@@ -288,6 +368,7 @@
       const periodEl = document.getElementById('periodNameText');
       const p = state.currentPeriod;
       if (periodEl) periodEl.textContent = p?.name || 'Davr tanlanmagan';
+      syncPeriodPills();
 
       if (p?.isClosed) {
         const badge = document.getElementById('periodStatusBadge');
@@ -421,66 +502,605 @@
           <div class="ops-card-block">${html}</div>
         `;
       }
+      if (typeof applyOpsFilters === 'function') applyOpsFilters();
     }
 
       // Fetch and render tickets that belong to this worker
-      async function fetchWorkerTickets() {
-        const ticketsListEl = document.getElementById('ticketsList');
+      async function fetchWorkerPeriods() {
         try {
-          const res = await fetchWorkerApi('/api/worker/tickets?limit=50');
-          const response = await res.json();
-          if (!res.ok || !response?.success) throw new Error('WORKER_TICKETS_UNAVAILABLE');
-          const myTickets = Array.isArray(response.tickets) ? response.tickets : [];
-          if (!Array.isArray(response.tickets) || (response.workerId != null && Number(response.workerId) !== state.workerId)) {
-            throw new Error('WORKER_TICKETS_INVALID');
-          }
-          state.submittedTickets = myTickets;
-          renderWorkerTickets();
-
+          const res = await fetchWorkerApi('/api/worker/periods');
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data?.success || !Array.isArray(data.periods)) return;
+          if (data.workerId != null && Number(data.workerId) !== state.workerId) return;
+          state.periods = data.periods;
+          renderPeriodPickerList();
         } catch (e) {
-          console.warn('Tickets error:', e);
-          state.submittedTickets = [];
-          document.getElementById('ticketsCountBadge').textContent = '—';
-          document.getElementById('ticketFilterCount').textContent = 'Pattalar yuklanmagan';
-          ticketsListEl.innerHTML = '<div class="empty-state">Pattalarni yuklashda xatolik yuz berdi.</div>';
+          console.warn('Periods fetch skipped.');
         }
+      }
+
+      function renderPeriodPickerList() {
+        const listEl = document.getElementById('periodPickerList');
+        if (!listEl) return;
+        const periods = Array.isArray(state.periods) ? state.periods : [];
+        if (!periods.length) {
+          listEl.innerHTML = '<div class="empty-state" style="padding: 20px 12px;">Boshqa davrlar topilmadi.</div>';
+          return;
+        }
+        const activeId = state.selectedPeriodId || state.currentPeriod?.id || '';
+        listEl.innerHTML = periods.map((p) => {
+          const isActive = p.periodId === activeId;
+          const range = formatPeriodRange(p);
+          const badge = p.isClosed
+            ? '<span class="period-item-badge period-item-badge--closed">Yopilgan</span>'
+            : '<span class="period-item-badge period-item-badge--open">Joriy</span>';
+          return `
+            <button type="button" class="period-item-btn${isActive ? ' active' : ''}" data-period-id="${escapeHtml(p.periodId)}">
+              <div class="period-item-main">
+                <div class="period-item-title">${escapeHtml(p.name || p.periodId)}</div>
+                ${range ? `<div class="period-item-sub">${escapeHtml(range)}</div>` : ''}
+              </div>
+              <div class="period-item-right">
+                ${badge}
+                ${isActive ? '<span class="period-item-check" aria-hidden="true">✓</span>' : ''}
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function openPeriodPicker() {
+        triggerHaptic('light');
+        const modal = document.getElementById('periodPickerModal');
+        if (!modal) return;
+        renderPeriodPickerList();
+        modal.hidden = false;
+        modal.setAttribute('aria-hidden', 'false');
+        if (!state.periods.length && state.workerId) fetchWorkerPeriods();
+      }
+
+      function closePeriodPicker() {
+        const modal = document.getElementById('periodPickerModal');
+        if (!modal) return;
+        modal.hidden = true;
+        modal.setAttribute('aria-hidden', 'true');
+      }
+
+      async function selectPeriod(periodId) {
+        const nextId = periodId || null;
+        closePeriodPicker();
+        if (nextId === state.selectedPeriodId || (nextId === state.currentPeriod?.id && state.selectedPeriodId === null)) {
+          return;
+        }
+        triggerHaptic('medium');
+        state.selectedPeriodId = nextId;
+        state.pattaModelFilter = '';
+        state.opsModelFilter = '';
+        await loadWorkerData();
+      }
+
+      function normalizeLegacyTicket(t) {
+        const opsText = String(t.my_operations || '').trim();
+        const opNames = opsText ? opsText.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        return {
+          ticketId: t.ticket_id || `${t.model_id || 'm'}-${t.patta_number || ''}`,
+          modelId: t.model_id || '',
+          modelName: t.model_name || t.model_id || '—',
+          periodId: t.period_id || state.currentPeriod?.id || null,
+          periodName: t.period_name || state.currentPeriod?.name || null,
+          periodClosed: Boolean(state.currentPeriod?.isClosed),
+          partyNumber: t.party_number || '-',
+          pattaNumber: t.patta_number,
+          size: t.size || '-',
+          color: t.color || '-',
+          konveyer: t.konveyer || '',
+          ticketQty: t.qty != null ? Number(t.qty) : null,
+          status: t.status || 'CONFIRMED',
+          isClosed: Boolean(t.is_closed),
+          submittedAt: t.submitted_at || '',
+          myQty: t.my_qty != null ? Number(t.my_qty) : null,
+          knownAmount: null,
+          unknownRateCount: 0,
+          myAmount: null,
+          operations: opNames.map((name) => ({ opName: name, qty: null, rate: null, amount: null, brak: null })),
+          legacyOperationsText: opsText
+        };
+      }
+
+      function getActivePattaPeriodParam() {
+        if (state.pattaScope === 'all') return 'all';
+        return state.selectedPeriodId || state.currentPeriod?.id || '';
+      }
+
+      async function fetchWorkerTickets(options = {}) {
+        const append = options.append === true;
+        const ticketsListEl = document.getElementById('ticketsList');
+        const loadMoreWrap = document.getElementById('pattalarLoadMoreWrap');
+        if (state.pattalarLoading) return;
+        state.pattalarLoading = true;
+        try {
+          const offset = append ? state.pattalarOffset : 0;
+          const periodParam = getActivePattaPeriodParam();
+          const qs = new URLSearchParams({ limit: '200', offset: String(offset) });
+          if (periodParam) qs.set('periodId', periodParam);
+          const res = await fetchWorkerApi(`/api/worker/pattalar?${qs.toString()}`);
+          const response = await res.json();
+          if (!res.ok || !response?.success) throw new Error('WORKER_PATTALAR_UNAVAILABLE');
+          if (response.workerId != null && Number(response.workerId) !== state.workerId) {
+            throw new Error('WORKER_PATTALAR_INVALID');
+          }
+          if (Array.isArray(response.pattalar)) {
+            const incoming = response.pattalar;
+            state.pattalar = append ? state.pattalar.concat(incoming) : incoming;
+            state.submittedTickets = state.pattalar;
+            state.pattalarTotal = Number(response.total) || state.pattalar.length;
+            state.pattalarHasMore = Boolean(response.hasMore);
+            state.pattalarOffset = offset + incoming.length;
+            state.pattalarSummary = response.summary || {
+              ticketCount: state.pattalarTotal,
+              totalMyQty: state.pattalar.reduce((s, p) => s + (Number(p.myQty) || 0), 0),
+              knownAmount: state.pattalar.reduce((s, p) => s + (Number(p.knownAmount) || 0), 0),
+              unknownRateCount: state.pattalar.reduce((s, p) => s + (Number(p.unknownRateCount) || 0), 0)
+            };
+            if (loadMoreWrap) loadMoreWrap.hidden = !state.pattalarHasMore;
+            renderWorkerTickets();
+            return;
+          }
+          // Fallback shape for legacy endpoints/tests returning { tickets: [...] }
+          if (Array.isArray(response.tickets)) {
+            state.pattalar = response.tickets.map(normalizeLegacyTicket);
+            state.submittedTickets = state.pattalar;
+            state.pattalarTotal = state.pattalar.length;
+            state.pattalarHasMore = false;
+            state.pattalarOffset = state.pattalar.length;
+            state.pattalarSummary = {
+              ticketCount: state.pattalar.length,
+              totalMyQty: state.pattalar.reduce((s, p) => s + (Number(p.myQty) || 0), 0),
+              knownAmount: null,
+              unknownRateCount: 0
+            };
+            if (loadMoreWrap) loadMoreWrap.hidden = true;
+            renderWorkerTickets();
+            return;
+          }
+          throw new Error('WORKER_PATTALAR_INVALID');
+        } catch (e) {
+          if (!append) {
+            // Try legacy /api/worker/tickets endpoint once if /pattalar is not available on an older backend
+            try {
+              const resLegacy = await fetchWorkerApi('/api/worker/tickets?limit=50');
+              const legacy = await resLegacy.json();
+              if (resLegacy.ok && legacy?.success && Array.isArray(legacy.tickets)
+                && (legacy.workerId == null || Number(legacy.workerId) === state.workerId)) {
+                state.pattalar = legacy.tickets.map(normalizeLegacyTicket);
+                state.submittedTickets = state.pattalar;
+                state.pattalarTotal = state.pattalar.length;
+                state.pattalarHasMore = false;
+                state.pattalarSummary = {
+                  ticketCount: state.pattalar.length,
+                  totalMyQty: state.pattalar.reduce((s, p) => s + (Number(p.myQty) || 0), 0),
+                  knownAmount: null,
+                  unknownRateCount: 0
+                };
+                if (loadMoreWrap) loadMoreWrap.hidden = true;
+                renderWorkerTickets();
+                return;
+              }
+            } catch {}
+          }
+          console.warn('Tickets error:', e);
+          state.pattalar = [];
+          state.submittedTickets = [];
+          state.pattalarTotal = 0;
+          state.pattalarHasMore = false;
+          if (loadMoreWrap) loadMoreWrap.hidden = true;
+          const badge = document.getElementById('ticketsCountBadge');
+          if (badge) badge.textContent = '—';
+          const countEl = document.getElementById('ticketFilterCount');
+          if (countEl) countEl.textContent = 'Pattalar yuklanmagan';
+          const sumCount = document.getElementById('pattaSumCount');
+          if (sumCount) sumCount.textContent = '—';
+          const sumQty = document.getElementById('pattaSumQty');
+          if (sumQty) sumQty.textContent = '—';
+          const sumAmt = document.getElementById('pattaSumAmount');
+          if (sumAmt) sumAmt.textContent = '—';
+          if (ticketsListEl) ticketsListEl.innerHTML = '<div class="empty-state">Pattalarni yuklashda xatolik yuz berdi.</div>';
+        } finally {
+          state.pattalarLoading = false;
+        }
+      }
+
+      function renderPattaModelPicker() {
+        const picker = document.getElementById('pattaModelPicker');
+        const btn = document.getElementById('pattaModelFilterBtn');
+        const modelsMap = new Map();
+        for (const p of state.submittedTickets) {
+          if (p.modelId) modelsMap.set(p.modelId, p.modelName || p.modelId);
+        }
+        if (btn) {
+          if (state.pattaModelFilter && modelsMap.has(state.pattaModelFilter)) {
+            btn.textContent = `${shortPeriodLabel(modelsMap.get(state.pattaModelFilter)).slice(0, 14)} ▾`;
+            btn.classList.add('active');
+          } else {
+            btn.textContent = 'Model ▾';
+            btn.classList.remove('active');
+          }
+        }
+        if (!picker) return;
+        if (!modelsMap.size) {
+          picker.innerHTML = '<span class="inline-model-empty">Modellar yo‘q</span>';
+          return;
+        }
+        let html = `<button type="button" class="inline-model-chip${!state.pattaModelFilter ? ' active' : ''}" data-patta-model="">Barchasi</button>`;
+        for (const [mId, mName] of modelsMap.entries()) {
+          html += `<button type="button" class="inline-model-chip${state.pattaModelFilter === mId ? ' active' : ''}" data-patta-model="${escapeHtml(mId)}">${escapeHtml(mName)}</button>`;
+        }
+        picker.innerHTML = html;
       }
 
       function renderWorkerTickets() {
         const ticketsListEl = document.getElementById('ticketsList');
         const query = state.ticketQuery.trim().toLocaleLowerCase();
-        const matches = state.submittedTickets.filter((ticket) => !query || [ticket.model_name, ticket.model_id, ticket.patta_number,
-          ticket.party_number, ticket.size, ticket.color, ticket.my_operations, ticket.submitted_at]
-          .some((value) => String(value ?? '').toLocaleLowerCase().includes(query)));
-        document.getElementById('ticketsCountBadge').textContent = matches.length;
-        document.getElementById('ticketFilterCount').textContent = `${matches.length} / ${state.submittedTickets.length} ta patta`;
+        renderPattaModelPicker();
+        const matches = state.submittedTickets.filter((ticket) => {
+          if (state.pattaModelFilter && ticket.modelId !== state.pattaModelFilter) return false;
+          if (!query) return true;
+          const opNames = Array.isArray(ticket.operations) ? ticket.operations.map((o) => o.opName).join(' ') : '';
+          return [ticket.modelName, ticket.modelId, ticket.pattaNumber, ticket.partyNumber,
+            ticket.size, ticket.color, ticket.konveyer, ticket.periodName, opNames, ticket.legacyOperationsText,
+            formatTicketDate(ticket.submittedAt)]
+            .some((value) => String(value ?? '').toLocaleLowerCase().includes(query));
+        });
+
+        const badge = document.getElementById('ticketsCountBadge');
+        if (badge) badge.textContent = String(query || state.pattaModelFilter ? matches.length : (state.pattalarTotal || matches.length));
+        const countEl = document.getElementById('ticketFilterCount');
+        if (countEl) {
+          countEl.textContent = `${matches.length} / ${state.pattalarTotal || state.submittedTickets.length} ta patta`;
+        }
+
+        const isFiltered = Boolean(query || state.pattaModelFilter);
+        const sumCount = isFiltered ? matches.length : (state.pattalarSummary.ticketCount ?? matches.length);
+        const sumQty = isFiltered
+          ? matches.reduce((s, t) => s + (Number(t.myQty) || 0), 0)
+          : (state.pattalarSummary.totalMyQty ?? matches.reduce((s, t) => s + (Number(t.myQty) || 0), 0));
+        const hasAmountInfo = matches.some((t) => t.knownAmount != null) || state.pattalarSummary.knownAmount != null;
+        const sumKnownAmt = isFiltered
+          ? matches.reduce((s, t) => s + (Number(t.knownAmount) || 0), 0)
+          : Number(state.pattalarSummary.knownAmount || 0);
+        const sumUnknown = isFiltered
+          ? matches.reduce((s, t) => s + (Number(t.unknownRateCount) || 0), 0)
+          : Number(state.pattalarSummary.unknownRateCount || 0);
+
+        const sumCountEl = document.getElementById('pattaSumCount');
+        if (sumCountEl) sumCountEl.textContent = `${formatNumber(sumCount)} ta`;
+        const sumQtyEl = document.getElementById('pattaSumQty');
+        if (sumQtyEl) sumQtyEl.textContent = `${formatNumber(sumQty)} dona`;
+        const sumAmtEl = document.getElementById('pattaSumAmount');
+        const sumAmtLabel = document.getElementById('pattaSumAmountLabel');
+        if (sumAmtLabel) sumAmtLabel.textContent = sumUnknown > 0 ? 'Hisoblangan summa (to‘liq emas)' : 'Jami summa';
+        if (sumAmtEl) {
+          sumAmtEl.textContent = hasAmountInfo ? formatMoney(sumKnownAmt) : '—';
+        }
+
+        if (!ticketsListEl) return;
         if (!matches.length) {
-          ticketsListEl.innerHTML = '<div class="empty-state">Qidiruv bo‘yicha patta topilmadi.</div>';
+          ticketsListEl.innerHTML = `<div class="empty-state">${state.submittedTickets.length ? 'Qidiruv bo‘yicha patta topilmadi.' : 'Ushbu davrda sizga tegishli pattalar topilmadi.'}</div>`;
           return;
         }
         let html = '';
-        for (const t of matches.slice(0, 50)) { // show latest 50 matching records
-            html += `
-              <div class="ticket-item">
-                <div class="ticket-top">
-                  <span class="ticket-badge-id">${escapeHtml(t.model_name || t.model_id || '—')} &bull; Patta #${escapeHtml(t.patta_number ?? '—')}</span>
-                  <span class="ticket-time">⏱️ ${escapeHtml(t.submitted_at || '')}</span>
+        for (const t of matches) {
+          const ops = Array.isArray(t.operations) ? t.operations : [];
+          const hasRichAmount = t.myAmount != null || (t.knownAmount != null && t.knownAmount > 0);
+          const amountBadge = t.unknownRateCount > 0
+            ? `<span class="patta-amount-badge patta-amount-badge--warn">${t.knownAmount > 0 ? `${formatNumber(t.knownAmount)} so'm+` : 'Narx noma’lum'}</span>`
+            : hasRichAmount
+              ? `<span class="patta-amount-badge">${formatNumber(t.myAmount ?? t.knownAmount)} so'm</span>`
+              : '';
+          const statusLabel = t.periodClosed || t.isClosed
+            ? '<span class="patta-status-pill patta-status-pill--closed">Yopilgan</span>'
+            : '<span class="patta-status-pill patta-status-pill--open">Tasdiqlangan</span>';
+          const dateStr = formatTicketDate(t.submittedAt);
+          const opsHtml = ops.length
+            ? `<div class="patta-ops-list">${ops.map((op) => {
+                const qtyStr = op.qty != null ? `${formatNumber(op.qty)} dona` : '—';
+                const rateStr = op.rate != null ? `${formatNumber(op.rate)} so'm` : (op.qty != null ? 'Narx noma’lum' : '');
+                const amtStr = op.amount != null ? `${formatNumber(op.amount)} so'm` : (op.qty != null ? 'Noma’lum' : '');
+                return `
+                  <div class="patta-op-row">
+                    <div class="patta-op-name">
+                      <span>${escapeHtml(op.opName)}</span>
+                      ${op.brak ? `<span class="patta-brak-tag">Brak: ${escapeHtml(op.brak)}</span>` : ''}
+                    </div>
+                    <div class="patta-op-nums">
+                      ${rateStr ? `<span class="patta-op-meta">${escapeHtml(qtyStr)} × ${escapeHtml(rateStr)}</span>` : `<span class="patta-op-meta">${escapeHtml(qtyStr)}</span>`}
+                      ${amtStr ? `<strong class="patta-op-amt${op.amount == null ? ' is-unknown' : ''}">${escapeHtml(amtStr)}</strong>` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}</div>`
+            : `<div class="ticket-my-op"><span>Bajarilgan chok:</span><span style="font-weight:700;color:var(--accent);">${escapeHtml(t.legacyOperationsText || '—')}</span></div>`;
+
+          html += `
+            <article class="ticket-item patta-card">
+              <div class="ticket-top">
+                <div class="patta-title-wrap">
+                  <span class="ticket-badge-id">${escapeHtml(t.modelName || t.modelId || '—')} &bull; Patta #${escapeHtml(t.pattaNumber ?? '—')}</span>
+                  <div class="patta-sub-row">
+                    ${t.periodName && state.pattaScope === 'all' ? `<span class="patta-period-chip">${escapeHtml(shortPeriodLabel(t.periodName))}</span>` : ''}
+                    ${statusLabel}
+                  </div>
                 </div>
-                <div class="ticket-tags">
-                  <span class="ticket-tag">Partiya: ${escapeHtml(t.party_number || '-')}</span>
-                  <span class="ticket-tag">Razmer: ${escapeHtml(t.size || '-')}</span>
-                  <span class="ticket-tag">Rang: ${escapeHtml(t.color || '-')}</span>
-                  <span class="ticket-tag">Patta hajmi: ${formatNumber(t.qty)} dona</span>
-                  <span class="ticket-tag" style="color: var(--success); font-weight: 700;">Bajargan ishim: ${formatNumber(t.my_qty)} dona</span>
-                </div>
-                <div class="ticket-my-op">
-                  <span>Bajarilgan chok:</span>
-                  <span style="font-weight: 700; color: var(--accent);">${escapeHtml(t.my_operations || '—')}</span>
+                <div class="patta-top-right">
+                  ${amountBadge}
+                  ${dateStr ? `<span class="ticket-time">${escapeHtml(dateStr)}</span>` : ''}
                 </div>
               </div>
+              <div class="ticket-tags">
+                <span class="ticket-tag">Partiya: <strong>${escapeHtml(t.partyNumber || '-')}</strong></span>
+                <span class="ticket-tag">Razmer: <strong>${escapeHtml(t.size || '-')}</strong></span>
+                <span class="ticket-tag">Rang: <strong>${escapeHtml(t.color || '-')}</strong></span>
+                ${t.konveyer ? `<span class="ticket-tag">Konveyer: <strong>${escapeHtml(t.konveyer)}</strong></span>` : ''}
+                <span class="ticket-tag">Patta hajmi: <strong>${formatNumber(t.ticketQty)} dona</strong></span>
+                <span class="ticket-tag patta-tag-mine">Bajargan ishim: ${formatNumber(t.myQty)} dona</span>
+              </div>
+              ${opsHtml}
+            </article>
+          `;
+        }
+        ticketsListEl.innerHTML = html;
+      }
+
+      async function fetchWorkerStatistics(options = {}) {
+        const silent = options.silent === true;
+        if (state.statsLoading) return;
+        state.statsLoading = true;
+        const container = document.getElementById('statsContent');
+        if (!silent && !state.statsData && container) {
+          container.innerHTML = '<div class="loading-wrap"><div class="spinner"></div><div style="font-size:12px;color:var(--text-secondary);">Statistika hisoblanmoqda...</div></div>';
+        }
+        try {
+          const qs = new URLSearchParams();
+          if (state.selectedPeriodId) qs.set('periodId', state.selectedPeriodId);
+          const path = qs.toString() ? `/api/worker/statistics?${qs.toString()}` : '/api/worker/statistics';
+          const res = await fetchWorkerApi(path);
+          if (!res.ok) throw new Error('WORKER_STATS_UNAVAILABLE');
+          const data = await res.json();
+          if (!data?.success || !Array.isArray(data.months)) throw new Error('WORKER_STATS_INVALID');
+          if (data.workerId != null && Number(data.workerId) !== state.workerId) throw new Error('WORKER_STATS_INVALID');
+          state.statsData = data;
+          renderWorkerStatistics();
+        } catch (e) {
+          console.warn('Statistics fetch skipped.');
+          if (container && !state.statsData) {
+            container.innerHTML = '<div class="empty-state">Statistikani yuklab bo‘lmadi. Keyinroq qayta urinib ko‘ring.</div>';
+          }
+        } finally {
+          state.statsLoading = false;
+        }
+      }
+
+      function renderStatsModelCards(models, periodId, metric) {
+        if (!models || !models.length) {
+          return '<div class="stats-empty-inline">Ushbu oyda bajarilgan operatsiyalar topilmadi.</div>';
+        }
+        const totalMetric = models.reduce((sum, m) => sum + (metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.earnings) || 0)), 0) || 1;
+        return models.map((m, idx) => {
+          const color = MODEL_CHART_COLORS[idx % MODEL_CHART_COLORS.length];
+          const modelVal = metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.earnings) || 0);
+          const sharePct = Math.round((modelVal / totalMetric) * 100);
+          const ops = Array.isArray(m.operations) ? m.operations : [];
+          const maxOpVal = Math.max(1, ...ops.map((o) => metric === 'qty' ? (Number(o.qty) || 0) : (Number(o.amount) || 0)));
+
+          const opsRows = ops.map((op) => {
+            const val = metric === 'qty' ? (Number(op.qty) || 0) : (Number(op.amount) || 0);
+            const barPct = Math.max(4, Math.min(100, Math.round((val / maxOpVal) * 100)));
+            const isUnknown = op.rate == null;
+            return `
+              <button type="button" class="stats-op-row" data-model-id="${escapeHtml(m.modelId)}" data-op-name="${escapeHtml(op.name)}" data-period-id="${escapeHtml(periodId || '')}">
+                <div class="stats-op-top">
+                  <div class="stats-op-name">${escapeHtml(op.name)}</div>
+                  <div class="stats-op-amount${isUnknown ? ' is-unknown' : ''}">${isUnknown ? 'Summa noma’lum' : `${formatNumber(op.amount)} so'm`}</div>
+                </div>
+                <div class="stats-op-bar-track">
+                  <div class="stats-op-bar-fill" style="width: ${barPct}%; background: ${color};"></div>
+                </div>
+                <div class="stats-op-meta">
+                  <span><strong>${formatNumber(op.qty)}</strong> dona${op.ticketCount ? ` · ${formatNumber(op.ticketCount)} ta patta` : ''}</span>
+                  <span>${isUnknown ? 'Narx noma’lum' : `${formatNumber(op.rate)} so'm / dona`}</span>
+                </div>
+              </button>
+            `;
+          }).join('');
+
+          return `
+            <article class="stats-model-card">
+              <div class="stats-model-header">
+                <div class="stats-model-title-wrap">
+                  <span class="stats-color-dot" style="background: ${color};"></span>
+                  <div class="stats-model-name-block">
+                    <div class="stats-model-name">${escapeHtml(m.name)}</div>
+                    <div class="stats-model-sub">${formatNumber(m.pieces)} dona · ${ops.length} ta operatsiya${m.unknownCount > 0 ? ` · ${m.unknownCount} narx noma’lum` : ''}</div>
+                  </div>
+                </div>
+                <div class="stats-model-right">
+                  <div class="stats-model-earnings">${formatNumber(m.earnings)} so'm</div>
+                  <span class="stats-share-pill" style="color: ${color}; background: ${color}18;">${sharePct}%</span>
+                </div>
+              </div>
+              <div class="stats-ops-list">${opsRows}</div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      function renderStatsShareBar(models, metric) {
+        if (!models || !models.length) return '';
+        const total = models.reduce((sum, m) => sum + (metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.earnings) || 0)), 0);
+        if (total <= 0) return '';
+        const segments = models.map((m, idx) => {
+          const val = metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.earnings) || 0);
+          const pct = (val / total) * 100;
+          if (pct <= 0) return '';
+          const color = MODEL_CHART_COLORS[idx % MODEL_CHART_COLORS.length];
+          return `<span class="stats-stacked-seg" style="width:${pct.toFixed(2)}%;background:${color};" title="${escapeHtml(m.name)}: ${Math.round(pct)}%"></span>`;
+        }).join('');
+        const legend = models.map((m, idx) => {
+          const val = metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.earnings) || 0);
+          const pct = Math.round((val / total) * 100);
+          const color = MODEL_CHART_COLORS[idx % MODEL_CHART_COLORS.length];
+          return `
+            <div class="stats-legend-item">
+              <span class="stats-color-dot stats-color-dot--sm" style="background:${color};"></span>
+              <span class="stats-legend-name">${escapeHtml(m.name)}</span>
+              <span class="stats-legend-val">${pct}%</span>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="stats-card">
+            <div class="stats-card-header">
+              <div class="stats-card-title">Modellar ulushi</div>
+              <span class="stats-card-hint">${metric === 'qty' ? 'Dona bo‘yicha' : 'Summa bo‘yicha'}</span>
+            </div>
+            <div class="stats-stacked-bar">${segments}</div>
+            <div class="stats-legend-grid">${legend}</div>
+          </div>
+        `;
+      }
+
+      function renderMonthlyTrendChart(months, activePeriodId, metric) {
+        if (!months || !months.length) return '';
+        const chronological = months.slice(0, 12).reverse();
+        const maxVal = Math.max(1, ...chronological.map((m) => metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.pieceworkGross) || 0)));
+        const barsHtml = chronological.map((m) => {
+          const val = metric === 'qty' ? (Number(m.pieces) || 0) : (Number(m.pieceworkGross) || 0);
+          const heightPct = val > 0 ? Math.max(10, Math.round((val / maxVal) * 100)) : 4;
+          const isActive = m.periodId === activePeriodId;
+          const label = shortPeriodLabel(m.name).slice(0, 6);
+          return `
+            <button type="button" class="stats-bar-col${isActive ? ' active' : ''}" data-stats-period="${escapeHtml(m.periodId)}" aria-label="${escapeHtml(m.name)}: ${escapeHtml(metric === 'qty' ? `${val} dona` : formatMoney(val))}">
+              <span class="stats-bar-val">${compactNumber(val)}</span>
+              <div class="stats-bar-track">
+                <div class="stats-bar-fill${m.isClosed ? ' is-closed' : ''}" style="height: ${heightPct}%;"></div>
+              </div>
+              <span class="stats-bar-label">${escapeHtml(label)}</span>
+              ${m.isClosed ? '<span class="stats-bar-dot" title="Yopilgan oy"></span>' : '<span class="stats-bar-dot stats-bar-dot--open" title="Joriy oy"></span>'}
+            </button>
+          `;
+        }).join('');
+        return `
+          <div class="stats-card">
+            <div class="stats-card-header">
+              <div class="stats-card-title">Oylar dinamikasi</div>
+              <div class="stats-metric-toggle">
+                <button type="button" class="stats-metric-btn${metric === 'amount' ? ' active' : ''}" data-stats-metric="amount">Summa</button>
+                <button type="button" class="stats-metric-btn${metric === 'qty' ? ' active' : ''}" data-stats-metric="qty">Dona</button>
+              </div>
+            </div>
+            <div class="stats-chart-scroll">
+              <div class="stats-bars-grid">${barsHtml}</div>
+            </div>
+            <div class="stats-chart-note">Oyni tanlash uchun ustunga bosing</div>
+          </div>
+        `;
+      }
+
+      function renderWorkerStatistics() {
+        const container = document.getElementById('statsContent');
+        if (!container) return;
+        const data = state.statsData;
+        if (!data || !Array.isArray(data.months) || !data.months.length) {
+          container.innerHTML = '<div class="empty-state">Statistika uchun davrlar topilmadi.</div>';
+          return;
+        }
+        const activePeriodId = state.selectedPeriodId || state.currentPeriod?.id || data.selectedPeriodId || data.months[0].periodId;
+        const activeMonth = data.months.find((m) => m.periodId === activePeriodId) || data.months[0];
+        const metric = state.statsMetric === 'qty' ? 'qty' : 'amount';
+
+        const subtitle = document.getElementById('statsTabSubtitle');
+        if (subtitle) {
+          subtitle.textContent = state.statsMode === 'all'
+            ? `${data.months.length} ta oy bo‘yicha to‘liq statistika`
+            : `${shortPeriodLabel(activeMonth.name)} · model va operatsiya kesimi`;
+        }
+
+        let html = '';
+        if (state.statsMode === 'month') {
+          const incompleteNote = activeMonth.accountingStatus !== 'COMPLETE'
+            ? `<div class="stats-warning-banner">⚠️ Ushbu oyda ${activeMonth.unknownEntryCount || 0} ta ish narxi noma’lum. Ko‘rsatilgan summa faqat narxi aniqlangan ishlar bo‘yicha.</div>`
+            : '';
+          html += `
+            <div class="stats-kpi-grid">
+              <div class="stats-kpi-card stats-kpi-card--emerald">
+                <span class="stats-kpi-label">Ishbay summa</span>
+                <strong class="stats-kpi-val">${formatNumber(activeMonth.pieceworkGross)} <small>so'm</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Bajarilgan ish</span>
+                <strong class="stats-kpi-val">${formatNumber(activeMonth.pieces)} <small>dona</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Modellar / Choklar</span>
+                <strong class="stats-kpi-val">${formatNumber(activeMonth.modelCount)} <small>model</small> · ${formatNumber(activeMonth.operationCount)} <small>op.</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Topshirilgan pattalar</span>
+                <strong class="stats-kpi-val">${formatNumber(activeMonth.ticketCount)} <small>ta</small></strong>
+              </div>
+            </div>
+            ${incompleteNote}
+            ${renderMonthlyTrendChart(data.months, activeMonth.periodId, metric)}
+            ${renderStatsShareBar(activeMonth.models, metric)}
+            <div class="ops-date-header" style="margin-top: 4px;">MODEL VA OPERATSIYALAR (${escapeHtml(shortPeriodLabel(activeMonth.name).toUpperCase())})</div>
+            ${renderStatsModelCards(activeMonth.models, activeMonth.periodId, metric)}
+          `;
+        } else {
+          const totals = data.totals || {};
+          html += `
+            <div class="stats-kpi-grid">
+              <div class="stats-kpi-card stats-kpi-card--emerald">
+                <span class="stats-kpi-label">Jami ishbay summa</span>
+                <strong class="stats-kpi-val">${formatNumber(totals.totalPiecework || 0)} <small>so'm</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Jami tikilgan</span>
+                <strong class="stats-kpi-val">${formatNumber(totals.totalPieces || 0)} <small>dona</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Oylar / Modellar</span>
+                <strong class="stats-kpi-val">${formatNumber(totals.monthCount || 0)} <small>oy</small> · ${formatNumber(totals.uniqueModels || 0)} <small>model</small></strong>
+              </div>
+              <div class="stats-kpi-card">
+                <span class="stats-kpi-label">Jami pattalar</span>
+                <strong class="stats-kpi-val">${formatNumber(totals.totalTickets || 0)} <small>ta</small></strong>
+              </div>
+            </div>
+            ${renderMonthlyTrendChart(data.months, activeMonth.periodId, metric)}
+            <div class="ops-date-header" style="margin-top: 4px;">OYLAR BO‘YICHA BATAFSIL</div>
+          `;
+          for (const month of data.months) {
+            const badge = month.isClosed
+              ? '<span class="period-item-badge period-item-badge--closed">Yopilgan</span>'
+              : '<span class="period-item-badge period-item-badge--open">Joriy</span>';
+            html += `
+              <section class="stats-month-block">
+                <div class="stats-month-head">
+                  <div>
+                    <div class="stats-month-title">${escapeHtml(month.name)} ${badge}</div>
+                    <div class="stats-month-sub">${formatNumber(month.pieces)} dona · ${formatNumber(month.modelCount)} model · ${formatNumber(month.operationCount)} operatsiya · ${formatNumber(month.ticketCount)} patta</div>
+                  </div>
+                  <div class="stats-month-sum">${formatNumber(month.pieceworkGross)} so'm</div>
+                </div>
+                <div class="stats-month-body">
+                  ${renderStatsModelCards(month.models, month.periodId, metric)}
+                </div>
+              </section>
             `;
           }
-        ticketsListEl.innerHTML = html;
+        }
+        container.innerHTML = html;
       }
 
       function renderError(msg) {
@@ -490,15 +1110,24 @@
         state.activeOpDetailKey = null;
         state.selectedOpDetail = null;
         closeOperationDetails();
+        closePeriodPicker();
         state.submittedTickets = [];
+        state.pattalar = [];
+        state.pattalarTotal = 0;
+        state.pattalarHasMore = false;
+        state.statsData = null;
         state.calculations = { modelsBreakdown: {} };
+        syncPeriodPills();
         for (const id of ['workerNameHeader', 'periodNameText', 'aboutWorkerId', 'aboutWorkerName', 'aboutCompanyId',
           'netPayAmount', 'grossPayAmount', 'avansAmount', 'jarimaAmount', 'foizAmount', 'okladAmount', 'grossTotalAmount',
           'magazinAmount', 'stajAmount', 'totalPiecesCount', 'operationsCount', 'modelsCountBadge', 'opsCountBadge',
-          'opsPiecesTotal', 'opsNetPayTotal', 'ticketsCountBadge', 'ticketFilterCount']) {
+          'opsPiecesTotal', 'opsNetPayTotal', 'ticketsCountBadge', 'ticketFilterCount',
+          'pattaSumCount', 'pattaSumQty', 'pattaSumAmount']) {
           const element = document.getElementById(id);
           if (element) element.textContent = '—';
         }
+        const statsEl = document.getElementById('statsContent');
+        if (statsEl) statsEl.textContent = msg;
         document.getElementById('workerDataStatus').textContent = msg;
         document.getElementById('netPaySubtitle').textContent = msg;
         document.getElementById('opsFullList').textContent = msg;
@@ -592,7 +1221,7 @@
       renderOperationDetailItems();
     }
 
-    async function openOperationDetails(modelId, opName) {
+    async function openOperationDetails(modelId, opName, overridePeriodId = null) {
       if (!modelId || !opName || !state.workerId) return;
       triggerHaptic('light');
       const modal = document.getElementById('opDetailModal');
@@ -603,9 +1232,17 @@
       const filterInput = document.getElementById('opDetailFilterInput');
       const bodyEl = document.getElementById('opDetailBody');
 
-      const modelInfo = state.calculations.modelsBreakdown?.[modelId];
-      const opInfo = modelInfo?.operations?.find((o) => o.name === opName) || null;
-      const periodId = state.currentPeriod?.id || null;
+      const periodId = overridePeriodId || state.currentPeriod?.id || null;
+      let modelInfo = state.calculations.modelsBreakdown?.[modelId];
+      let opInfo = modelInfo?.operations?.find((o) => o.name === opName) || null;
+      if (overridePeriodId && state.statsData?.months) {
+        const statsMonth = state.statsData.months.find((m) => m.periodId === overridePeriodId);
+        const statsModel = statsMonth?.models?.find((m) => m.modelId === modelId);
+        if (statsModel) {
+          modelInfo = { name: statsModel.name };
+          opInfo = statsModel.operations?.find((o) => o.name === opName) || opInfo;
+        }
+      }
       const cacheKey = `${periodId || 'active'}::${modelId}::${opName}`;
       state.activeOpDetailKey = cacheKey;
 
@@ -676,8 +1313,96 @@
     document.getElementById('opDetailModal')?.addEventListener('click', (event) => {
       if (event.target === event.currentTarget) closeOperationDetails();
     });
+    for (const pillId of ['periodPillBtn', 'opsPeriodPillBtn', 'ticketsPeriodPillBtn', 'statsPeriodPillBtn']) {
+      document.getElementById(pillId)?.addEventListener('click', openPeriodPicker);
+    }
+    document.getElementById('periodPickerCloseBtn')?.addEventListener('click', closePeriodPicker);
+    document.getElementById('periodPickerModal')?.addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closePeriodPicker();
+    });
+    document.getElementById('periodPickerList')?.addEventListener('click', (event) => {
+      const btn = event.target?.closest?.('[data-period-id]');
+      if (!btn) return;
+      selectPeriod(btn.getAttribute('data-period-id'));
+    });
+    document.getElementById('returnCurrentPeriodBtn')?.addEventListener('click', () => {
+      const currentOpen = state.periods.find((p) => p.isCurrent) || state.periods.find((p) => !p.isClosed);
+      selectPeriod(currentOpen ? currentOpen.periodId : null);
+    });
+    document.getElementById('pattaScopeCurrent')?.addEventListener('click', () => {
+      if (state.pattaScope === 'period') return;
+      state.pattaScope = 'period';
+      state.pattaModelFilter = '';
+      document.getElementById('pattaScopeCurrent')?.classList.add('active');
+      document.getElementById('pattaScopeAll')?.classList.remove('active');
+      fetchWorkerTickets();
+    });
+    document.getElementById('pattaScopeAll')?.addEventListener('click', () => {
+      if (state.pattaScope === 'all') return;
+      state.pattaScope = 'all';
+      state.pattaModelFilter = '';
+      document.getElementById('pattaScopeAll')?.classList.add('active');
+      document.getElementById('pattaScopeCurrent')?.classList.remove('active');
+      fetchWorkerTickets();
+    });
+    document.getElementById('pattaModelFilterBtn')?.addEventListener('click', () => {
+      const picker = document.getElementById('pattaModelPicker');
+      if (picker) picker.hidden = !picker.hidden;
+    });
+    document.getElementById('pattaModelPicker')?.addEventListener('click', (event) => {
+      const chip = event.target?.closest?.('[data-patta-model]');
+      if (!chip) return;
+      state.pattaModelFilter = chip.getAttribute('data-patta-model') || '';
+      const picker = document.getElementById('pattaModelPicker');
+      if (picker) picker.hidden = true;
+      renderWorkerTickets();
+    });
+    document.getElementById('pattalarLoadMoreBtn')?.addEventListener('click', () => {
+      fetchWorkerTickets({ append: true });
+    });
+    document.getElementById('statsModeMonth')?.addEventListener('click', () => {
+      state.statsMode = 'month';
+      document.getElementById('statsModeMonth')?.classList.add('active');
+      document.getElementById('statsModeMonth')?.setAttribute('aria-selected', 'true');
+      document.getElementById('statsModeAll')?.classList.remove('active');
+      document.getElementById('statsModeAll')?.setAttribute('aria-selected', 'false');
+      renderWorkerStatistics();
+    });
+    document.getElementById('statsModeAll')?.addEventListener('click', () => {
+      state.statsMode = 'all';
+      document.getElementById('statsModeAll')?.classList.add('active');
+      document.getElementById('statsModeAll')?.setAttribute('aria-selected', 'true');
+      document.getElementById('statsModeMonth')?.classList.remove('active');
+      document.getElementById('statsModeMonth')?.setAttribute('aria-selected', 'false');
+      renderWorkerStatistics();
+    });
+    document.getElementById('statsContent')?.addEventListener('click', (event) => {
+      const metricBtn = event.target?.closest?.('[data-stats-metric]');
+      if (metricBtn) {
+        state.statsMetric = metricBtn.getAttribute('data-stats-metric') === 'qty' ? 'qty' : 'amount';
+        renderWorkerStatistics();
+        return;
+      }
+      const periodBtn = event.target?.closest?.('[data-stats-period]');
+      if (periodBtn) {
+        const pid = periodBtn.getAttribute('data-stats-period');
+        if (pid) selectPeriod(pid);
+        return;
+      }
+      const opBtn = event.target?.closest?.('.stats-op-row[data-model-id][data-op-name]');
+      if (opBtn) {
+        openOperationDetails(
+          opBtn.getAttribute('data-model-id'),
+          opBtn.getAttribute('data-op-name'),
+          opBtn.getAttribute('data-period-id') || null
+        );
+      }
+    });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') closeOperationDetails();
+      if (event.key === 'Escape') {
+        closeOperationDetails();
+        closePeriodPicker();
+      }
     });
     document.getElementById('refreshBtn')?.addEventListener('click', () => {
       triggerHaptic('medium');
@@ -733,33 +1458,78 @@
 
 
 
+    function renderOpsModelPicker() {
+      const picker = document.getElementById('opsModelPicker');
+      const chip = document.getElementById('chipModel');
+      const mb = state.calculations.modelsBreakdown || {};
+      const keys = Object.keys(mb);
+      if (chip) {
+        if (state.opsModelFilter && mb[state.opsModelFilter]) {
+          chip.textContent = `${shortPeriodLabel(mb[state.opsModelFilter].name).slice(0, 14)} ▾`;
+          chip.classList.add('active');
+        } else {
+          chip.textContent = 'Model ▾';
+          chip.classList.remove('active');
+        }
+      }
+      if (!picker) return;
+      if (!keys.length) {
+        picker.innerHTML = '<span class="inline-model-empty">Modellar yo‘q</span>';
+        return;
+      }
+      let html = `<button type="button" class="inline-model-chip${!state.opsModelFilter ? ' active' : ''}" data-ops-model="">Barchasi</button>`;
+      for (const mId of keys) {
+        html += `<button type="button" class="inline-model-chip${state.opsModelFilter === mId ? ' active' : ''}" data-ops-model="${escapeHtml(mId)}">${escapeHtml(mb[mId]?.name || mId)}</button>`;
+      }
+      picker.innerHTML = html;
+    }
+
+    function applyOpsFilters() {
+      const opsSearchEl = document.getElementById('opsSearchInput');
+      const query = (opsSearchEl?.value || '').trim().toLowerCase();
+      renderOpsModelPicker();
+      document.querySelectorAll('#opsFullList .op-item-row').forEach(row => {
+        const text = row.textContent.toLowerCase();
+        const mId = row.getAttribute('data-model-id') || '';
+        const matchesQuery = !query || text.includes(query);
+        const matchesModel = !state.opsModelFilter || mId === state.opsModelFilter;
+        const matchesType = state.opsFilter !== 'unknown' || text.includes('noma’lum');
+        row.style.display = (matchesQuery && matchesModel && matchesType) ? 'flex' : 'none';
+      });
+      document.querySelectorAll('#opsFullList .ops-card-block').forEach(block => {
+        const hasVisible = Array.from(block.querySelectorAll('.op-item-row')).some(r => r.style.display !== 'none');
+        block.style.display = hasVisible ? 'block' : 'none';
+        const header = block.previousElementSibling;
+        if (header && header.classList.contains('ops-date-header')) {
+          header.style.display = hasVisible ? 'block' : 'none';
+        }
+      });
+    }
+
     window.setOpsFilter = function(type) {
-      document.querySelectorAll('.ops-filter-chip').forEach(c => c.classList.remove('active'));
-      if (type === 'all') document.getElementById('chipHammasi')?.classList.add('active');
-      else if (type === 'week') document.getElementById('chipHafta')?.classList.add('active');
+      state.opsFilter = type === 'unknown' ? 'unknown' : 'all';
+      document.getElementById('chipHammasi')?.classList.toggle('active', state.opsFilter === 'all');
+      document.getElementById('chipUnknown')?.classList.toggle('active', state.opsFilter === 'unknown');
+      applyOpsFilters();
     };
 
     window.toggleOpsModelDropdown = function() {
-      // Model filter dropdown
+      const picker = document.getElementById('opsModelPicker');
+      if (picker) picker.hidden = !picker.hidden;
     };
+
+    document.getElementById('opsModelPicker')?.addEventListener('click', (event) => {
+      const chip = event.target?.closest?.('[data-ops-model]');
+      if (!chip) return;
+      state.opsModelFilter = chip.getAttribute('data-ops-model') || '';
+      const picker = document.getElementById('opsModelPicker');
+      if (picker) picker.hidden = true;
+      applyOpsFilters();
+    });
 
     const opsSearchInput = document.getElementById('opsSearchInput');
     if (opsSearchInput) {
-      opsSearchInput.addEventListener('input', () => {
-        const query = opsSearchInput.value.trim().toLowerCase();
-        document.querySelectorAll('#opsFullList .op-item-row').forEach(row => {
-          const text = row.textContent.toLowerCase();
-          row.style.display = (!query || text.includes(query)) ? 'flex' : 'none';
-        });
-        document.querySelectorAll('#opsFullList .ops-card-block').forEach(block => {
-          const hasVisible = Array.from(block.querySelectorAll('.op-item-row')).some(r => r.style.display !== 'none');
-          block.style.display = hasVisible ? 'block' : 'none';
-          const header = block.previousElementSibling;
-          if (header && header.classList.contains('ops-date-header')) {
-            header.style.display = hasVisible ? 'block' : 'none';
-          }
-        });
-      });
+      opsSearchInput.addEventListener('input', applyOpsFilters);
     }
 
     window.showWorkerBindScreen = showWorkerBindScreen;

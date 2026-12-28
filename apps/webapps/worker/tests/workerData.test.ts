@@ -151,4 +151,126 @@ describe('worker server data rendering', () => {
     document.getElementById('opDetailCloseBtn')!.click();
     expect(modal.hidden).toBe(true);
   });
+
+  it('shows Pattalar tab, allows switching to previous months, and renders visual Statistics', async () => {
+    const periods = [
+      { periodId: 'dec', name: '2026 — Dekabr', startDate: '2026-12-01', endDate: null, isClosed: false, isCurrent: true },
+      { periodId: 'nov', name: '2026 — Noyabr', startDate: '2026-11-01', endDate: '2026-11-30', isClosed: true, isCurrent: false }
+    ];
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/worker/profile') {
+        const pid = url.searchParams.get('periodId') || 'dec';
+        const isNov = pid === 'nov';
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true,
+            profile: {
+              ...profile(),
+              period_name: isNov ? '2026 — Noyabr' : '2026 — Dekabr',
+              period: { periodId: pid, isClosed: isNov },
+              net: isNov ? 500000 : 750000,
+              pieceworkGross: isNov ? 520000 : 800000,
+              pieces: isNov ? 25 : 40
+            }
+          })
+        };
+      }
+      if (url.pathname === '/api/worker/periods') {
+        return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, periods }) };
+      }
+      if (url.pathname === '/api/worker/pattalar') {
+        const scope = url.searchParams.get('periodId');
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true, workerId: 27, periodId: scope || 'dec', periodName: scope === 'all' ? 'Barcha oylar' : '2026 — Dekabr',
+            isAllPeriods: scope === 'all', total: 1, offset: 0, limit: 200, hasMore: false,
+            summary: { ticketCount: 1, totalMyQty: 12, knownAmount: 24000, unknownRateCount: 0 },
+            pattalar: [{
+              ticketId: 't-101', modelId: 'm1', modelName: 'Premium Polo', periodId: 'dec', periodName: '2026 — Dekabr',
+              periodClosed: false, partyNumber: '77', pattaNumber: 9, size: 'M', color: 'Ko‘k', konveyer: '3',
+              ticketQty: 30, status: 'CONFIRMED', isClosed: false, submittedAt: '2026-12-10T10:00:00Z',
+              myQty: 12, knownAmount: 24000, unknownRateCount: 0, myAmount: 24000,
+              operations: [{ opName: 'Yoqa tikish', qty: 12, rate: 2000, amount: 24000, brak: null }]
+            }]
+          })
+        };
+      }
+      if (url.pathname === '/api/worker/statistics') {
+        return {
+          ok: true, status: 200, json: async () => ({
+            success: true, workerId: 27, selectedPeriodId: 'dec',
+            months: [
+              {
+                periodId: 'dec', name: '2026 — Dekabr', startDate: '2026-12-01', endDate: null, isClosed: false,
+                accountingStatus: 'COMPLETE', pieceworkGross: 800000, oklad: 0, gross: 800000, net: 750000,
+                pieces: 40, modelCount: 1, operationCount: 1, ticketCount: 5, unknownEntryCount: 0,
+                models: [{
+                  modelId: 'm1', name: 'Premium Polo', pieces: 40, earnings: 800000, unknownCount: 0,
+                  operations: [{ name: 'Yoqa tikish', qty: 40, rate: 20000, amount: 800000, ticketCount: 5 }]
+                }]
+              },
+              {
+                periodId: 'nov', name: '2026 — Noyabr', startDate: '2026-11-01', endDate: '2026-11-30', isClosed: true,
+                accountingStatus: 'COMPLETE', pieceworkGross: 520000, oklad: 0, gross: 520000, net: 500000,
+                pieces: 25, modelCount: 1, operationCount: 1, ticketCount: 3, unknownEntryCount: 0,
+                models: [{
+                  modelId: 'm1', name: 'Premium Polo', pieces: 25, earnings: 520000, unknownCount: 0,
+                  operations: [{ name: 'Yoqa tikish', qty: 25, rate: 20800, amount: 520000, ticketCount: 3 }]
+                }]
+              }
+            ],
+            totals: { monthCount: 2, totalPieces: 65, totalPiecework: 1320000, totalGross: 1320000, totalNet: 1250000, totalTickets: 8, uniqueModels: 1 }
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, workerId: 27, items: [] }) };
+    });
+
+    const context: any = {
+      document, localStorage, URL, URLSearchParams, fetch, console: { warn: vi.fn() },
+      setInterval: vi.fn(), clearInterval: vi.fn(),
+      window: {
+        location: { origin: 'https://worker.invalid', search: `?companyId=tenant-a&workerId=27&telegramId=123&expiresAt=9999999999&authToken=${'a'.repeat(64)}` },
+        sessionStorage, addEventListener: vi.fn(), scrollTo: vi.fn()
+      }
+    };
+    vm.runInNewContext(`${script}\nthis.app = { loadWorkerData, state, switchTab: window.switchTab };`, context);
+    await vi.waitFor(() => expect(context.app.state.isLoading).toBe(false));
+
+    // Pattalar nav button is visible (not display: none !important)
+    const ticketsNav = document.getElementById('botNavTickets')!;
+    expect(ticketsNav.getAttribute('style') || '').not.toContain('display: none');
+    context.app.switchTab('tickets');
+    expect(document.getElementById('tabContentHome')!.style.display).toBe('none');
+    expect(document.getElementById('tabContentTickets')!.style.display).toBe('block');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Premium Polo');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Partiya: 77');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Konveyer: 3');
+    expect(document.getElementById('ticketsList')!.textContent).toContain('Yoqa tikish');
+    expect(document.getElementById('pattaSumQty')!.textContent).toContain('12');
+
+    // Period picker opens and switches to previous closed month (November)
+    document.getElementById('periodPillBtn')!.click();
+    const pickerModal = document.getElementById('periodPickerModal')!;
+    expect(pickerModal.hidden).toBe(false);
+    const novBtn = pickerModal.querySelector('[data-period-id="nov"]') as HTMLButtonElement;
+    expect(novBtn).not.toBeNull();
+    novBtn.click();
+    await vi.waitFor(() => expect(context.app.state.selectedPeriodId).toBe('nov'));
+    await vi.waitFor(() => expect(context.app.state.isLoading).toBe(false));
+    expect(document.getElementById('closedPeriodBanner')!.hidden).toBe(false);
+    expect(document.getElementById('netPayAmount')!.textContent).toContain('500');
+
+    // Statistics tab renders KPI grid, monthly chart bars, and model/operation breakdown
+    context.app.switchTab('stats');
+    expect(document.getElementById('tabContentStats')!.style.display).toBe('block');
+    expect(document.getElementById('statsContent')!.textContent).toContain('Premium Polo');
+    expect(document.getElementById('statsContent')!.textContent).toContain('Yoqa tikish');
+    expect(document.getElementById('statsContent')!.textContent).toContain('520');
+    document.getElementById('statsModeAll')!.click();
+    expect(document.getElementById('statsContent')!.textContent).toContain('OYLAR BO‘YICHA BATAFSIL');
+    expect(document.getElementById('statsContent')!.textContent).toContain('2026 — Dekabr');
+    expect(document.getElementById('statsContent')!.textContent).toContain('2026 — Noyabr');
+  });
 });

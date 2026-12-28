@@ -76,12 +76,24 @@
           <div class="worker-greeting-subtitle">Assalomu alaykum,</div>
           <h1 class="worker-greeting-name" id="workerNameHeader"></h1>
         </div>
-        <div class="worker-month-pill" id="periodPillBtn">
-          <span id="periodNameText"></span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"></polyline>
+        <button type="button" class="worker-month-pill" id="periodPillBtn" aria-haspopup="dialog" aria-controls="periodPickerModal">
+          <svg class="period-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
           </svg>
+          <span id="periodNameText"></span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+      <div id="closedPeriodBanner" class="closed-period-banner" hidden>
+        <div class="closed-period-banner-text">
+          <strong>Arxiv oyi:</strong> <span id="closedPeriodBannerName">—</span> (yopilgan davr)
         </div>
+        <button type="button" class="closed-period-banner-btn" id="returnCurrentPeriodBtn">Joriy oy</button>
       </div>
 
       <!-- Hero Net Pay Card -->
@@ -160,6 +172,18 @@
 
     <!-- Tab 1: Ishlarim (Operations Page) -->
     <section id="tabContentOps" style="display: none;">
+      <div class="tab-top-row">
+        <div class="tab-heading-block">
+          <h2 class="tab-heading">Ishlarim</h2>
+          <span class="tab-subheading" id="opsTabSubtitle">Bajarilgan operatsiyalar</span>
+        </div>
+        <button type="button" class="worker-month-pill worker-month-pill--compact" id="opsPeriodPillBtn" aria-haspopup="dialog" aria-controls="periodPickerModal">
+          <span id="opsPeriodPillText">—</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
       <!-- Summary Card -->
       <div class="ops-summary-card work-summary" id="opsSummaryCard">
         <div class="ops-sum-left">
@@ -178,36 +202,108 @@
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input class="ops-search-input" id="opsSearchInput" type="text" placeholder="Model yoki sana" autocomplete="off" />
+        <input class="ops-search-input" id="opsSearchInput" type="text" placeholder="Model yoki operatsiya qidirish" autocomplete="off" />
       </div>
 
       <!-- Filter Chips -->
       <div class="ops-filter-chips">
         <button type="button" class="ops-filter-chip active" id="chipHammasi" onclick="setOpsFilter('all')">Hammasi</button>
-        <button type="button" class="ops-filter-chip" id="chipHafta" onclick="setOpsFilter('week')">Bu hafta</button>
+        <button type="button" class="ops-filter-chip" id="chipUnknown" onclick="setOpsFilter('unknown')">Narxi noma’lum</button>
         <button type="button" class="ops-filter-chip" id="chipModel" onclick="toggleOpsModelDropdown()">Model ▾</button>
       </div>
+      <div class="inline-model-picker" id="opsModelPicker" hidden></div>
 
       <!-- Grouped Operations List -->
       <div id="opsFullList"></div>
     </section>
 
-<!-- Tab 2: Tickets -->
+<!-- Tab 2: Tickets (Pattalar) -->
     <section id="tabContentTickets" style="display: none;">
-      <div class="section-header">
-        <div class="section-title">
-          Topshirilgan pattalar tarixi
-          <span class="badge-count" id="ticketsCountBadge">0</span>
+      <div class="tab-top-row">
+        <div class="tab-heading-block">
+          <h2 class="tab-heading">
+            Pattalar
+            <span class="badge-count" id="ticketsCountBadge">0</span>
+          </h2>
+          <span class="tab-subheading">Topshirilgan barcha pattalar tafsiloti</span>
+        </div>
+        <button type="button" class="worker-month-pill worker-month-pill--compact" id="ticketsPeriodPillBtn" aria-haspopup="dialog" aria-controls="periodPickerModal">
+          <span id="ticketsPeriodPillText">—</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="patta-summary-grid" id="pattaSummaryGrid">
+        <div class="patta-summary-card">
+          <span class="patta-summary-label">Pattalar</span>
+          <strong class="patta-summary-val" id="pattaSumCount">0 ta</strong>
+        </div>
+        <div class="patta-summary-card">
+          <span class="patta-summary-label">Bajargan ishim</span>
+          <strong class="patta-summary-val patta-summary-val--dark" id="pattaSumQty">0 dona</strong>
+        </div>
+        <div class="patta-summary-card patta-summary-card--wide">
+          <span class="patta-summary-label" id="pattaSumAmountLabel">Jami summa</span>
+          <strong class="patta-summary-val patta-summary-val--green" id="pattaSumAmount">—</strong>
         </div>
       </div>
-      <label class="ticket-filter">
+
+      <div class="ops-search-wrap">
+        <svg class="ops-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input id="ticketHistorySearch" class="ops-search-input" type="search" autocomplete="off" aria-label="Patta tarixidan qidirish" placeholder="Partiya, patta #, model, rang, razmer yoki chok" />
+      </div>
+
+      <div class="ops-filter-chips patta-filter-chips">
+        <button type="button" class="ops-filter-chip active" id="pattaScopeCurrent">Tanlangan oy</button>
+        <button type="button" class="ops-filter-chip" id="pattaScopeAll">Barcha oylar</button>
+        <button type="button" class="ops-filter-chip" id="pattaModelFilterBtn">Model ▾</button>
+      </div>
+      <div class="inline-model-picker" id="pattaModelPicker" hidden></div>
+
+      <div class="ticket-filter-meta">
         <span class="ticket-filter-count" id="ticketFilterCount" aria-live="polite">0 ta patta</span>
-        <input id="ticketHistorySearch" type="search" autocomplete="off" aria-label="Patta tarixidan qidirish" placeholder="Partiya, model, rang, razmer yoki chok bo‘yicha qidirish" />
-      </label>
+      </div>
+
       <div id="ticketsList">
         <div class="loading-wrap">
           <div class="spinner"></div>
           <div style="font-size: 12px; color: var(--text-secondary);">Pattalar yuklanmoqda...</div>
+        </div>
+      </div>
+      <div id="pattalarLoadMoreWrap" class="load-more-wrap" hidden>
+        <button type="button" class="load-more-btn" id="pattalarLoadMoreBtn">Yana yuklash</button>
+      </div>
+    </section>
+
+    <!-- Tab 3: Statistics (Statistika) -->
+    <section id="tabContentStats" style="display: none;">
+      <div class="tab-top-row">
+        <div class="tab-heading-block">
+          <h2 class="tab-heading">Statistika</h2>
+          <span class="tab-subheading" id="statsTabSubtitle">Oylik va model bo‘yicha natijalar</span>
+        </div>
+        <button type="button" class="worker-month-pill worker-month-pill--compact" id="statsPeriodPillBtn" aria-haspopup="dialog" aria-controls="periodPickerModal">
+          <span id="statsPeriodPillText">—</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="stats-segmented" role="tablist" aria-label="Statistika ko‘rinishi">
+        <button type="button" class="stats-seg-btn active" id="statsModeMonth" role="tab" aria-selected="true">Tanlangan oy</button>
+        <button type="button" class="stats-seg-btn" id="statsModeAll" role="tab" aria-selected="false">Barcha oylar</button>
+      </div>
+
+      <div id="statsContent">
+        <div class="loading-wrap">
+          <div class="spinner"></div>
+          <div style="font-size: 12px; color: var(--text-secondary);">Statistika hisoblanmoqda...</div>
         </div>
       </div>
     </section>
@@ -251,7 +347,7 @@
 
   </div>
   <!-- FIXED BOTTOM NAVIGATION BAR FOR WORKERS -->
-  <nav class="bottom-nav">
+  <nav class="bottom-nav" aria-label="Asosiy menyu">
     <a class="nav-item active" id="botNavHome" onclick="switchTab('home')">
       <div class="nav-item-icon-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -259,7 +355,7 @@
           <polyline points="9 22 9 12 15 12 15 22"/>
         </svg>
       </div>
-      <span class="nav-label">Bosh sahifa</span>
+      <span class="nav-label">Asosiy</span>
     </a>
     <a class="nav-item" id="botNavOps" onclick="switchTab('ops')">
       <div class="nav-item-icon-wrap">
@@ -274,14 +370,25 @@
       </div>
       <span class="nav-label">Ishlarim</span>
     </a>
-    <a class="nav-item" id="botNavTickets" onclick="switchTab('tickets')" style="display: none !important;">
+    <a class="nav-item" id="botNavTickets" onclick="switchTab('tickets')">
       <div class="nav-item-icon-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect width="20" height="14" x="2" y="5" rx="3"/>
-          <circle cx="12" cy="12" r="2.5"/>
+          <path d="M4 4h16v16l-3-2-3 2-2-2-2 2-3-2-3 2V4z"/>
+          <line x1="8" y1="9" x2="16" y2="9"/>
+          <line x1="8" y1="13" x2="13" y2="13"/>
         </svg>
       </div>
       <span class="nav-label">Pattalar</span>
+    </a>
+    <a class="nav-item" id="botNavStats" onclick="switchTab('stats')">
+      <div class="nav-item-icon-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="20" x2="18" y2="10"/>
+          <line x1="12" y1="20" x2="12" y2="4"/>
+          <line x1="6" y1="20" x2="6" y2="14"/>
+        </svg>
+      </div>
+      <span class="nav-label">Statistika</span>
     </a>
     <a class="nav-item" id="botNavAbout" onclick="switchTab('about')">
       <div class="nav-item-icon-wrap">
@@ -293,6 +400,19 @@
       <span class="nav-label">Profil</span>
     </a>
   </nav>
+  <div id="periodPickerModal" class="op-detail-backdrop" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="periodPickerTitle">
+    <div class="op-detail-sheet period-picker-sheet">
+      <div class="op-detail-handle" aria-hidden="true"></div>
+      <div class="op-detail-header">
+        <div class="op-detail-heading">
+          <div class="op-detail-title" id="periodPickerTitle">Oyni tanlang</div>
+          <div class="op-detail-subtitle">Joriy va oldingi oylarni ko‘rish</div>
+        </div>
+        <button type="button" class="op-detail-close" id="periodPickerCloseBtn" aria-label="Yopish">&times;</button>
+      </div>
+      <div class="period-picker-list" id="periodPickerList"></div>
+    </div>
+  </div>
   <div id="opDetailModal" class="op-detail-backdrop" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="opDetailTitle">
     <div class="op-detail-sheet">
       <div class="op-detail-handle" aria-hidden="true"></div>

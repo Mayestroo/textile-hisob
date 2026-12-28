@@ -302,6 +302,39 @@ function registerWorkerRoutes(app, options = {}) {
     } catch (error) { return sendWorkerError(reply, error); }
   });
 
+  app.get('/api/worker/periods', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const result = await workerService.getWorkerPeriods(pool, input);
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
+  app.get('/api/worker/pattalar', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const result = await workerService.getWorkerPattalar(pool, {
+        ...input,
+        periodId: request.query?.periodId,
+        search: request.query?.search,
+        limit: request.query?.limit,
+        offset: request.query?.offset
+      });
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
+  app.get('/api/worker/statistics', async (request, reply) => {
+    try {
+      const input = await authorizeWorkerRead(request);
+      const result = await workerService.getWorkerStatistics(pool, {
+        ...input,
+        periodId: request.query?.periodId
+      });
+      return reply.header('Cache-Control', 'no-store').send({ success: true, ...result });
+    } catch (error) { return sendWorkerError(reply, error); }
+  });
+
   app.get('/api/worker/tickets', async (request, reply) => {
     try {
       const input = await authorizeWorkerRead(request);

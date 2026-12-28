@@ -189,3 +189,69 @@ it('authenticates via valid Telegram WebApp initData when the URL authToken has 
     await app.close();
   }
 });
+
+it('authenticates and serves worker periods, pattalar and statistics routes', async () => {
+  const client = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM worker_telegram_bindings b')) return { rows: [{ worker_id: 7, company_id: 'tenant', worker_name: 'W', status: 'ACTIVE', staj: 0 }] };
+      if (sql.includes('ORDER BY is_closed ASC')) {
+        return { rows: [{ id: 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+      }
+      if (sql.includes('ORDER BY start_date DESC NULLS LAST, id DESC\n       LIMIT 24')) {
+        return { rows: [{ id: 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+      }
+      if (sql.includes('FROM periods')) {
+        return { rows: [{ id: params[1] || 'dec', name: '2026 — Dekabr', start_date: '2026-12-01', end_date: null, is_closed: 0 }] };
+      }
+      if (sql.includes('FROM models')) {
+        return { rows: [{ id: 'm1', operations: [{ name: 'Rashma', rate: 1000 }] }] };
+      }
+      if (sql.includes('COUNT(DISTINCT t.id)::INTEGER AS ticket_count') && sql.includes('e.op_name')) {
+        return { rows: [{ period_id: 'dec', model_id: 'm1', op_name: 'Rashma', ticket_count: 2 }] };
+      }
+      if (sql.includes('COUNT(DISTINCT t.id)::INTEGER AS ticket_count')) {
+        return { rows: [{ period_id: 'dec', ticket_count: 2 }] };
+      }
+      if (sql.includes('e.brak')) {
+        return { rows: [{
+          ticket_id: 't1', model_id: 'm1', model_name: 'Model 1', period_id: 'dec', period_name: '2026 — Dekabr',
+          period_is_closed: 0, party_number: '12', patta_number: 5, size: 'L', color: 'Oq', konveyer: '1',
+          ticket_qty: '20', status: 'CONFIRMED', is_closed: 0, submitted_at: '2026-12-12T08:00:00Z',
+          op_name: 'Rashma', entry_qty: '20', brak: null
+        }] };
+      }
+      if (sql.includes('FROM ticket_entries e')) {
+        return { rows: [{ worker_id: 7, period_id: 'dec', model_id: 'm1', model_name: 'Model 1', op_name: 'Rashma', rate: '1000', qty: '20' }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const app = Fastify();
+  registerWorkerRoutes(app, { pool: { connect: async () => client }, workerApiToken: 'fixture-token', workerAuthHmacSecret: 'fixture-hmac' });
+  const headers = { 'x-novda-worker-token': 'fixture-token' };
+  const qs = 'companyId=tenant&workerId=7&telegramId=123';
+  try {
+    expect((await app.inject({ method: 'GET', url: `/api/worker/periods?${qs}` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: `/api/worker/pattalar?${qs}` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: `/api/worker/statistics?${qs}` })).statusCode).toBe(401);
+
+    const periodsRes = await app.inject({ method: 'GET', url: `/api/worker/periods?${qs}`, headers });
+    expect(periodsRes.statusCode).toBe(200);
+    expect(periodsRes.json().periods).toHaveLength(1);
+
+    const pattalarRes = await app.inject({ method: 'GET', url: `/api/worker/pattalar?${qs}&periodId=dec`, headers });
+    expect(pattalarRes.statusCode).toBe(200);
+    expect(pattalarRes.json()).toMatchObject({ success: true, total: 1, summary: { ticketCount: 1, totalMyQty: 20, knownAmount: 20000 } });
+
+    const statsRes = await app.inject({ method: 'GET', url: `/api/worker/statistics?${qs}`, headers });
+    expect(statsRes.statusCode).toBe(200);
+    expect(statsRes.json()).toMatchObject({
+      success: true,
+      workerId: 7,
+      totals: { monthCount: 1, totalPieces: 20, totalPiecework: 20000, totalTickets: 2 }
+    });
+  } finally {
+    await app.close();
+  }
+});

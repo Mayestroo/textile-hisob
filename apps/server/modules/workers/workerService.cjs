@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { assertCompanyAccess, resolveAdminAccess } = require('../admin/adminAccess.cjs');
 const { loadPayroll, validatePeriodId } = require('./payrollValuation.cjs');
+const { canonicalStringify, computePayloadHash } = require('../sync/canonicalPayload.cjs');
 
 const PIN_WINDOW_MS = 10 * 60 * 1000;
 const PIN_ATTEMPT_LIMIT = 5;
@@ -313,6 +314,453 @@ async function getWorkerTickets(pool, input, limit = 8) {
   }
 }
 
+function finiteRate(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+}
+
+function buildRatesMap(models) {
+  const rates = new Map();
+  for (const model of models || []) {
+    for (const operation of model.operations || []) {
+      if (operation && operation.name != null) {
+        rates.set(JSON.stringify([String(model.id), String(operation.name)]), finiteRate(operation.rate) ? Number(operation.rate) : null);
+      }
+    }
+  }
+  return rates;
+}
+
+function formatDateOnly(value) {
+  if (!value) return null;
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+}
+
+async function getWorkerPeriods(pool, input) {
+  const params = normalizeWorkerParams(input);
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    const result = await client.query(
+      `SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed
+       FROM periods
+       WHERE company_id = $1
+       ORDER BY is_closed ASC, start_date DESC NULLS LAST, id DESC
+       LIMIT 60`,
+      [params.companyId]
+    );
+    let currentAssigned = false;
+    const periods = result.rows.map((row) => {
+      const isClosed = Boolean(row.is_closed);
+      const isCurrent = !isClosed && !currentAssigned;
+      if (isCurrent) currentAssigned = true;
+      return {
+        periodId: row.id,
+        name: row.name,
+        startDate: formatDateOnly(row.start_date),
+        endDate: formatDateOnly(row.end_date),
+        isClosed,
+        isCurrent
+      };
+    });
+    return { workerId: worker.worker_id, periods };
+  } finally {
+    client.release();
+  }
+}
+
+async function loadPeriodRateMaps(client, companyId, openPeriodIds, closedPeriodIds) {
+  const rateMapsByPeriod = new Map();
+  let openRates = null;
+  if (openPeriodIds.length > 0) {
+    const modelsResult = await client.query(
+      `SELECT id, operations_json AS operations FROM models WHERE company_id = $1`,
+      [companyId]
+    );
+    openRates = buildRatesMap(modelsResult.rows);
+    for (const id of openPeriodIds) rateMapsByPeriod.set(id, openRates);
+  }
+  if (closedPeriodIds.length > 0) {
+    const archivesResult = await client.query(
+      `SELECT period_id, archive_json, sha256 FROM period_archives
+       WHERE company_id = $1 AND period_id = ANY($2::VARCHAR[])`,
+      [companyId, closedPeriodIds]
+    );
+    for (const row of archivesResult.rows) {
+      try {
+        const parsed = typeof row.archive_json === 'string' ? JSON.parse(row.archive_json) : row.archive_json;
+        const identity = parsed?.period;
+        if (computePayloadHash(canonicalStringify(parsed)) === row.sha256
+          && (parsed.companyId == null || parsed.companyId === companyId)
+          && (!identity || (identity.id === row.period_id && (identity.companyId == null || identity.companyId === companyId)))
+          && Array.isArray(parsed?.models)) {
+          rateMapsByPeriod.set(row.period_id, buildRatesMap(parsed.models));
+        }
+      } catch {
+        // invalid archive cannot establish a closing tariff
+      }
+    }
+  }
+  return { rateMapsByPeriod, openRates };
+}
+
+async function getWorkerPattalar(pool, input = {}) {
+  const params = normalizeWorkerParams(input);
+  const rawPeriodId = input?.periodId == null ? '' : String(input.periodId).trim();
+  const isAllPeriods = rawPeriodId.toLowerCase() === 'all';
+  const requestedPeriodId = isAllPeriods || !rawPeriodId ? null : validatePeriodId(rawPeriodId);
+  const search = String(input?.search || '').trim().slice(0, 100);
+  const limit = Math.max(1, Math.min(500, Number.parseInt(String(input?.limit ?? 200), 10) || 200));
+  const offset = Math.max(0, Math.min(100000, Number.parseInt(String(input?.offset ?? 0), 10) || 0));
+
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    let selectedPeriod = null;
+    let periodRows = [];
+    if (isAllPeriods) {
+      const pRes = await client.query(
+        `SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed
+         FROM periods WHERE company_id = $1 ORDER BY start_date DESC NULLS LAST, id DESC LIMIT 120`,
+        [params.companyId]
+      );
+      periodRows = pRes.rows;
+    } else {
+      const pRes = await client.query(
+        `SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed
+         FROM periods
+         WHERE company_id = $1 AND (($2::VARCHAR IS NOT NULL AND id = $2) OR ($2::VARCHAR IS NULL AND is_closed = 0))
+         ORDER BY start_date DESC NULLS LAST, id DESC LIMIT 1`,
+        [params.companyId, requestedPeriodId]
+      );
+      selectedPeriod = pRes.rows[0] || null;
+      if (requestedPeriodId && !selectedPeriod) throw workerError('PERIOD_NOT_FOUND', 404);
+      if (!selectedPeriod) {
+        return {
+          workerId: worker.worker_id,
+          periodId: null,
+          periodName: null,
+          isAllPeriods: false,
+          total: 0,
+          offset,
+          limit,
+          hasMore: false,
+          summary: { ticketCount: 0, totalMyQty: 0, knownAmount: 0, unknownRateCount: 0 },
+          pattalar: []
+        };
+      }
+      periodRows = [selectedPeriod];
+    }
+
+    const openIds = periodRows.filter((p) => !Boolean(p.is_closed)).map((p) => p.id);
+    const closedIds = periodRows.filter((p) => Boolean(p.is_closed)).map((p) => p.id);
+    const { rateMapsByPeriod, openRates } = await loadPeriodRateMaps(client, params.companyId, openIds, closedIds);
+
+    const periodFilterSql = isAllPeriods
+      ? ''
+      : Boolean(selectedPeriod.is_closed)
+        ? 'AND t.period_id = $3'
+        : 'AND (t.period_id = $3 OR t.period_id IS NULL)';
+    const queryParams = isAllPeriods
+      ? [params.companyId, worker.worker_id]
+      : [params.companyId, worker.worker_id, selectedPeriod.id];
+
+    const result = await client.query(
+      `SELECT t.id AS ticket_id,
+              COALESCE(alias_m.canonical_model_id, t.model_id) AS model_id,
+              COALESCE(m.name, COALESCE(alias_m.canonical_model_id, t.model_id)) AS model_name,
+              t.period_id,
+              pr.name AS period_name,
+              COALESCE(pr.is_closed, 0) AS period_is_closed,
+              COALESCE(NULLIF(BTRIM(t.party_number), ''), NULLIF(BTRIM(p.party_number), ''), '') AS party_number,
+              t.patta_number,
+              COALESCE(NULLIF(BTRIM(t.size), ''), '') AS size,
+              COALESCE(NULLIF(BTRIM(t.color), ''), NULLIF(BTRIM(p.color), ''), '') AS color,
+              COALESCE(NULLIF(BTRIM(t.konveyer), ''), '') AS konveyer,
+              t.qty::TEXT AS ticket_qty,
+              t.status,
+              t.is_closed,
+              t.submitted_at,
+              e.op_name,
+              e.qty::TEXT AS entry_qty,
+              e.brak
+       FROM ticket_entries e
+       JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
+       LEFT JOIN parties p ON p.company_id = t.company_id AND p.id = t.party_record_id
+       LEFT JOIN model_id_aliases alias_m ON alias_m.company_id = t.company_id AND alias_m.legacy_model_id = t.model_id
+       LEFT JOIN models m ON m.company_id = t.company_id AND m.id = COALESCE(alias_m.canonical_model_id, t.model_id)
+       LEFT JOIN periods pr ON pr.company_id = t.company_id AND pr.id = t.period_id
+       WHERE e.company_id = $1
+         AND e.worker_id = $2
+         AND t.status = 'CONFIRMED'
+         ${periodFilterSql}
+       ORDER BY t.submitted_at DESC, t.patta_number DESC, t.id DESC, e.op_name ASC`,
+      queryParams
+    );
+
+    const grouped = new Map();
+    for (const row of result.rows) {
+      let patta = grouped.get(row.ticket_id);
+      if (!patta) {
+        patta = {
+          ticketId: row.ticket_id,
+          modelId: row.model_id,
+          modelName: row.model_name || row.model_id,
+          periodId: row.period_id || null,
+          periodName: row.period_name || (selectedPeriod?.name ?? null),
+          periodClosed: Boolean(row.period_is_closed),
+          partyNumber: row.party_number || '-',
+          pattaNumber: row.patta_number,
+          size: row.size || '-',
+          color: row.color || '-',
+          konveyer: row.konveyer || '',
+          ticketQty: Number(row.ticket_qty) || 0,
+          status: row.status || 'CONFIRMED',
+          isClosed: Boolean(row.is_closed),
+          submittedAt: row.submitted_at,
+          myQty: 0,
+          knownAmount: 0,
+          unknownRateCount: 0,
+          myAmount: 0,
+          operations: [],
+          _opsByKey: new Map()
+        };
+        grouped.set(row.ticket_id, patta);
+      }
+      const entryQty = Number(row.entry_qty) || 0;
+      const rateMap = row.period_id ? rateMapsByPeriod.get(row.period_id) : openRates;
+      const rateKey = JSON.stringify([String(row.model_id), String(row.op_name)]);
+      const rate = row.period_id == null
+        ? (openRates && openRates.has(rateKey) ? openRates.get(rateKey) : null)
+        : (rateMap && rateMap.has(rateKey) ? rateMap.get(rateKey) : null);
+      const brakVal = row.brak != null && String(row.brak).trim() !== '' ? String(row.brak).trim() : null;
+      const opKey = JSON.stringify([row.op_name, rate, brakVal || '']);
+      let op = patta._opsByKey.get(opKey);
+      if (!op) {
+        op = { opName: row.op_name, qty: 0, rate, amount: null, brak: brakVal };
+        patta._opsByKey.set(opKey, op);
+        patta.operations.push(op);
+      }
+      op.qty += entryQty;
+      patta.myQty += entryQty;
+    }
+
+    const searchLower = search.toLowerCase();
+    const allPattalar = [];
+    for (const patta of grouped.values()) {
+      delete patta._opsByKey;
+      for (const op of patta.operations) {
+        if (op.rate == null) {
+          op.amount = null;
+          patta.unknownRateCount += 1;
+        } else {
+          op.amount = op.qty * op.rate;
+          patta.knownAmount += op.amount;
+        }
+      }
+      patta.myAmount = patta.unknownRateCount > 0 ? null : patta.knownAmount;
+      if (searchLower) {
+        const hay = [
+          patta.modelName, patta.modelId, patta.partyNumber, patta.pattaNumber,
+          patta.size, patta.color, patta.konveyer, patta.periodName,
+          ...patta.operations.map((o) => o.opName)
+        ].map((v) => String(v ?? '').toLowerCase());
+        if (!hay.some((v) => v.includes(searchLower))) continue;
+      }
+      allPattalar.push(patta);
+    }
+
+    let totalMyQty = 0;
+    let knownAmount = 0;
+    let unknownRateCount = 0;
+    for (const p of allPattalar) {
+      totalMyQty += p.myQty;
+      knownAmount += p.knownAmount;
+      unknownRateCount += p.unknownRateCount;
+    }
+
+    const sliced = allPattalar.slice(offset, offset + limit);
+    return {
+      workerId: worker.worker_id,
+      periodId: isAllPeriods ? 'all' : selectedPeriod.id,
+      periodName: isAllPeriods ? 'Barcha oylar' : selectedPeriod.name,
+      isAllPeriods,
+      total: allPattalar.length,
+      offset,
+      limit,
+      hasMore: offset + sliced.length < allPattalar.length,
+      summary: {
+        ticketCount: allPattalar.length,
+        totalMyQty,
+        knownAmount,
+        unknownRateCount
+      },
+      pattalar: sliced
+    };
+  } finally {
+    client.release();
+  }
+}
+
+async function getWorkerStatistics(pool, input = {}) {
+  const params = normalizeWorkerParams(input);
+  const requestedPeriodId = validatePeriodId(input?.periodId);
+  const client = await pool.connect();
+  try {
+    const worker = await resolveBoundWorker(client, params);
+    const periodsResult = await client.query(
+      `SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed
+       FROM periods
+       WHERE company_id = $1
+       ORDER BY start_date DESC NULLS LAST, id DESC
+       LIMIT 24`,
+      [params.companyId]
+    );
+    const periodRows = periodsResult.rows;
+    if (requestedPeriodId && !periodRows.some((p) => p.id === requestedPeriodId)) {
+      const checkRes = await client.query(
+        `SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, is_closed
+         FROM periods WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [params.companyId, requestedPeriodId]
+      );
+      if (!checkRes.rows[0]) throw workerError('PERIOD_NOT_FOUND', 404);
+      periodRows.push(checkRes.rows[0]);
+    }
+    if (!periodRows.length) {
+      return {
+        workerId: worker.worker_id,
+        selectedPeriodId: null,
+        months: [],
+        totals: { monthCount: 0, totalPieces: 0, totalPiecework: 0, totalGross: 0, totalNet: 0, totalTickets: 0, uniqueModels: 0 }
+      };
+    }
+
+    const periodIds = periodRows.map((p) => p.id);
+    const openPeriodId = periodRows.find((p) => !Boolean(p.is_closed))?.id || periodRows[0].id;
+    const [opTicketCountsRes, monthTicketCountsRes] = await Promise.all([
+      client.query(
+        `SELECT t.period_id,
+                COALESCE(alias_m.canonical_model_id, t.model_id) AS model_id,
+                e.op_name,
+                COUNT(DISTINCT t.id)::INTEGER AS ticket_count
+         FROM ticket_entries e
+         JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
+         LEFT JOIN model_id_aliases alias_m ON alias_m.company_id = t.company_id AND alias_m.legacy_model_id = t.model_id
+         WHERE e.company_id = $1
+           AND e.worker_id = $2
+           AND t.status = 'CONFIRMED'
+           AND t.period_id = ANY($3::VARCHAR[])
+         GROUP BY t.period_id, COALESCE(alias_m.canonical_model_id, t.model_id), e.op_name`,
+        [params.companyId, worker.worker_id, periodIds]
+      ),
+      client.query(
+        `SELECT t.period_id,
+                COUNT(DISTINCT t.id)::INTEGER AS ticket_count
+         FROM ticket_entries e
+         JOIN tickets t ON t.company_id = e.company_id AND t.id = e.ticket_id
+         WHERE e.company_id = $1
+           AND e.worker_id = $2
+           AND t.status = 'CONFIRMED'
+           AND t.period_id = ANY($3::VARCHAR[])
+         GROUP BY t.period_id`,
+        [params.companyId, worker.worker_id, periodIds]
+      )
+    ]);
+
+    const opTicketMap = new Map();
+    for (const r of opTicketCountsRes.rows) {
+      opTicketMap.set(JSON.stringify([r.period_id, String(r.model_id), String(r.op_name)]), Number(r.ticket_count) || 0);
+    }
+    const monthTicketMap = new Map();
+    for (const r of monthTicketCountsRes.rows) {
+      monthTicketMap.set(r.period_id, Number(r.ticket_count) || 0);
+    }
+
+    const months = [];
+    const uniqueModelIds = new Set();
+    let totalPieces = 0;
+    let totalPiecework = 0;
+    let totalGross = 0;
+    let totalNet = 0;
+    let totalTickets = 0;
+
+    for (const pRow of periodRows) {
+      const payroll = await loadPayroll(client, params.companyId, pRow.id, worker);
+      const row = payroll.workers[0];
+      const breakdown = row.models_breakdown || {};
+      const models = Object.entries(breakdown).map(([modelId, m]) => {
+        uniqueModelIds.add(modelId);
+        const operations = (m.operations || []).map((op) => ({
+          name: op.name,
+          qty: Number(op.qty) || 0,
+          rate: op.rate == null ? null : Number(op.rate),
+          amount: op.amount == null ? null : Number(op.amount),
+          ticketCount: opTicketMap.get(JSON.stringify([pRow.id, String(modelId), String(op.name)])) || 0
+        })).sort((a, b) => (b.amount ?? b.qty) - (a.amount ?? a.qty));
+        const unknownCount = operations.filter((op) => op.rate == null).length;
+        return {
+          modelId,
+          name: m.name || modelId,
+          pieces: Number(m.pieces) || 0,
+          earnings: Number(m.earnings) || 0,
+          unknownCount,
+          operations
+        };
+      }).sort((a, b) => (b.earnings || b.pieces) - (a.earnings || a.pieces));
+
+      const operationCount = models.reduce((sum, m) => sum + m.operations.length, 0);
+      const ticketCount = monthTicketMap.get(pRow.id) || 0;
+      const monthEntry = {
+        periodId: pRow.id,
+        name: pRow.name,
+        startDate: formatDateOnly(pRow.start_date),
+        endDate: formatDateOnly(pRow.end_date),
+        isClosed: Boolean(pRow.is_closed),
+        accountingStatus: row.accountingStatus,
+        pieceworkGross: Number(row.pieceworkGross) || 0,
+        oklad: Number(row.oklad) || 0,
+        gross: Number(row.gross) || 0,
+        magazin: Number(row.magazin) || 0,
+        avans: Number(row.avans) || 0,
+        jarima: Number(row.jarima) || 0,
+        staj: Number(row.staj) || 0,
+        foiz: Number(row.foiz) || 0,
+        net: Number(row.net) || 0,
+        pieces: Number(row.pieces) || 0,
+        unknownEntryCount: Number(row.unknownEntryCount) || 0,
+        unresolvedAdjustmentCount: Number(row.unresolvedAdjustmentCount) || 0,
+        modelCount: models.length,
+        operationCount,
+        ticketCount,
+        models
+      };
+      months.push(monthEntry);
+      totalPieces += monthEntry.pieces;
+      totalPiecework += monthEntry.pieceworkGross;
+      totalGross += monthEntry.gross;
+      totalNet += monthEntry.net;
+      totalTickets += ticketCount;
+    }
+
+    return {
+      workerId: worker.worker_id,
+      selectedPeriodId: requestedPeriodId || openPeriodId,
+      months,
+      totals: {
+        monthCount: months.length,
+        totalPieces,
+        totalPiecework,
+        totalGross,
+        totalNet,
+        totalTickets,
+        uniqueModels: uniqueModelIds.size
+      }
+    };
+  } finally {
+    client.release();
+  }
+}
+
 async function getWorkerOperationDetails(pool, input) {
   const params = normalizeWorkerParams(input);
   const modelId = String(input?.modelId || '').trim();
@@ -411,6 +859,9 @@ module.exports = {
   verifyWorkerPin,
   hashWorkerPin,
   getWorkerProfile,
+  getWorkerPeriods,
+  getWorkerPattalar,
+  getWorkerStatistics,
   getWorkerOperationDetails,
   getWorkerTickets
 };
