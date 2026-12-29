@@ -15,6 +15,8 @@ import {
   formatDateUz,
   formatInt,
   formatMoney,
+  formatPackLabelDisplay,
+  groupItemsByPack,
   newOpId,
   PRINT_STATUS_LABELS,
   splitUzPlate,
@@ -177,7 +179,7 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
                   <th className="wb-center">Partiya</th>
                   <th className="wb-center">Rang</th>
                   <th className="wb-center">Razmer</th>
-                  <th className="wb-num">Qop/Pachka</th>
+                  <th className="wb-num">Qop (№ / soni)</th>
                   <th className="wb-num">Dona</th>
                   {waybill.showPrices && (
                     <>
@@ -196,7 +198,13 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
                     <td className="wb-center">{it.partyNumber || '—'}</td>
                     <td className="wb-center">{it.color || '—'}</td>
                     <td className="wb-center">{it.size || '—'}</td>
-                    <td className="wb-num">{it.packCount ?? '—'}</td>
+                    <td className="wb-num">
+                      {it.packLabel ? (
+                        <span className="wb-pack-badge">{formatPackLabelDisplay(it.packLabel)}</span>
+                      ) : (
+                        it.packCount ?? '—'
+                      )}
+                    </td>
                     <td className="wb-num" style={{ fontWeight: 700 }}>{formatInt(it.qty)}</td>
                     {waybill.showPrices && (
                       <>
@@ -225,6 +233,32 @@ export const WaybillDetailModal: React.FC<WaybillDetailModalProps> = ({
               </tfoot>
             </table>
           </div>
+
+          {/* Mixed bag/sack grouping summary */}
+          {(() => {
+            const packGroups = groupItemsByPack(waybill.items || []);
+            if (packGroups.length === 0) return null;
+            return (
+              <div className="wb-pack-groups">
+                <strong style={{ fontSize: 12.5 }}>
+                  Qoplar tarkibi ({packGroups.length} ta umumiy qop)
+                </strong>
+                {packGroups.map((g) => (
+                  <div key={g.key} className="wb-pack-group-row">
+                    <span className="wb-pack-badge">{g.displayLabel}</span>
+                    <span className="wb-pack-group-items">
+                      {g.items.map((it) => {
+                        const meta = [it.color, it.size].filter(Boolean).join(', ');
+                        return `${it.modelName}${meta ? ` (${meta})` : ''} — ${formatInt(it.qty)} dona`;
+                      }).join(' · ')}
+                      {' '}
+                      <strong>(jami {formatInt(g.totalQty)} dona)</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Void Form */}
           {showVoidForm && waybill.status === 'ISSUED' && (

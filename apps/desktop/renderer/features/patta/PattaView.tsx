@@ -4,6 +4,7 @@ import { ModelConfig } from '../../types/workbook';
 import { getTicketPartyStatus } from '../../domain/ticketValidation';
 import { Send, Plus, Trash2, Check, X, Layers, GripVertical } from 'lucide-react';
 import { formatDateIso } from '../../utils/formatters';
+import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
 
 interface PattaViewProps {
   model: ModelConfig;
@@ -508,15 +509,15 @@ export const PattaView: React.FC<PattaViewProps> = ({ model }) => {
 
               <div className="patta-col-right">
                 <label className="patta-right-label">Sana</label>
-                <input
-                  type="date"
-                  aria-label="Kiritish sanasi"
+                <CustomDatePicker
+                  ariaLabel="Kiritish sanasi"
                   value={form.date || formatDateIso()}
                   min={hasActivePeriod ? currentPeriod?.startDate : undefined}
                   max={hasActivePeriod ? currentPeriod?.endDate : undefined}
                   readOnly
-                  onFocus={() => handleCellFocus('D2', form.date)}
-                  className="patta-input patta-input-wide"
+                  required
+                  style={{ width: 165 }}
+                  onChange={() => {}}
                 />
               </div>
             </div>

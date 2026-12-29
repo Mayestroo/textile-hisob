@@ -86,6 +86,14 @@ export interface BalanceResponse {
   yearlyStats: YearlyStatRow[];
 }
 
+export interface ModelPartySizeOption {
+  size: string;
+  producedQty: number;
+  dispatchedQty: number;
+  remainingQty: number;
+  cutPattaCount: number | null;
+}
+
 export interface ModelPartyOption {
   partyRecordId: string;
   partyNumber: string | null;
@@ -93,7 +101,9 @@ export interface ModelPartyOption {
   cutQty: number;
   producedQty: number;
   dispatchedQty: number;
+  remainingQty: number;
   printedAt: string | null;
+  sizes: ModelPartySizeOption[];
 }
 
 export interface ModelDetailsResponse {
@@ -106,7 +116,7 @@ export interface ModelDetailsResponse {
     remainingQty: number;
   };
   parties: ModelPartyOption[];
-  sizes: Array<{ size: string; producedQty: number }>;
+  sizes: Array<{ size: string; producedQty: number; dispatchedQty: number; remainingQty: number }>;
 }
 
 export interface LedgerEntry {
@@ -166,6 +176,7 @@ export interface WaybillItem {
   size: string | null;
   qty: number;
   packCount: number | null;
+  packLabel: string | null;
   unitPrice: number | null;
   lineTotal: number | null;
   note: string | null;
@@ -278,6 +289,7 @@ const MESSAGES: Record<string, string> = {
   ITEMS_REQUIRED: 'Kamida bitta model belgilang va miqdorini kiriting.',
   INVALID_QTY: 'Miqdorni to‘g‘ri butun son sifatida kiriting (0 dan katta).',
   INVALID_PACK_COUNT: 'Qop/pachka soni noto‘g‘ri kiritilgan.',
+  INVALID_PACK_LABEL: 'Qop raqami/nomi noto‘g‘ri (maks. 40 belgi).',
   INVALID_PRICE: 'Narx noto‘g‘ri kiritilgan (musbat son, ko‘pi bilan 2 kasr).',
   INVALID_DATE: 'Sana noto‘g‘ri formatda.',
   INVALID_DATE_RANGE: 'Sana oralig‘i noto‘g‘ri.',
@@ -456,4 +468,103 @@ export function splitUzPlate(raw: string | null | undefined): { region: string; 
     return { region: uzMatch[1], number: uzMatch[2], isUz: true };
   }
   return { region: '', number: formatted || '—', isUz: false };
+}
+
+export interface PackLikeLine {
+  packLabel?: string | null;
+  packCount?: number | string | null;
+}
+
+export interface PackStats {
+  totalPacks: number | null;
+  sharedBagCount: number;
+  unlabeledPackSum: number;
+  distinctLabels: string[];
+}
+
+export function normalizePackLabelClient(raw: string | null | undefined): string {
+  return String(raw ?? '').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Displays a bag label nicely: "1" -> "1-qop", "Qop 2" -> "Qop 2".
+ */
+export function formatPackLabelDisplay(raw: string | null | undefined): string {
+  const label = normalizePackLabelClient(raw);
+  if (!label) return '';
+  if (/^\d+$/.test(label)) return `${label}-qop`;
+  return label;
+}
+
+/**
+ * Counts unique physical bags:
+ * - Multiple lines sharing the same normalized packLabel count as 1 bag.
+ * - Lines without a packLabel sum their numeric packCount normally.
+ */
+export function computePackStats(lines: PackLikeLine[]): PackStats {
+  const labelByKey = new Map<string, string>();
+  let unlabeledPackSum = 0;
+  let hasUnlabeled = false;
+
+  for (const line of lines) {
+    const label = normalizePackLabelClient(line.packLabel);
+    if (label) {
+      const key = label.toLowerCase();
+      if (!labelByKey.has(key)) labelByKey.set(key, label);
+      continue;
+    }
+    const rawStr = String(line.packCount ?? '').trim();
+    if (!rawStr) continue;
+    const pk = Number(rawStr.replace(/\s+/g, '').replace(',', '.'));
+    if (Number.isFinite(pk) && pk >= 0) {
+      hasUnlabeled = true;
+      unlabeledPackSum += pk;
+    }
+  }
+
+  const sharedBagCount = labelByKey.size;
+  const roundedUnlabeled = Math.round(unlabeledPackSum * 100) / 100;
+  const hasAny = sharedBagCount > 0 || hasUnlabeled;
+  return {
+    totalPacks: hasAny ? Math.round((sharedBagCount + roundedUnlabeled) * 100) / 100 : null,
+    sharedBagCount,
+    unlabeledPackSum: roundedUnlabeled,
+    distinctLabels: [...labelByKey.values()]
+  };
+}
+
+export interface PackGroupSummary {
+  key: string;
+  label: string;
+  displayLabel: string;
+  lineCount: number;
+  totalQty: number;
+  items: WaybillItem[];
+}
+
+export function groupItemsByPack(items: WaybillItem[]): PackGroupSummary[] {
+  const groups = new Map<string, PackGroupSummary>();
+  for (const item of items) {
+    const label = normalizePackLabelClient(item.packLabel);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    const existing = groups.get(key);
+    if (existing) {
+      existing.lineCount += 1;
+      existing.totalQty += item.qty;
+      existing.items.push(item);
+    } else {
+      groups.set(key, {
+        key,
+        label,
+        displayLabel: formatPackLabelDisplay(label),
+        lineCount: 1,
+        totalQty: item.qty,
+        items: [item]
+      });
+    }
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' })
+  );
 }

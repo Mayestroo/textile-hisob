@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Package } from 'lucide-react';
 import { useWorkbookStore } from '../../store/workbookStore';
+import { CustomSelect } from '../../components/ui/CustomSelect';
+import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
 import {
   accessoriesCall,
   AccessoriesError,
@@ -305,10 +307,16 @@ const StockCatalogTab: React.FC<{
             onChange={(e) => setSearch(e.target.value)}
             style={{ minWidth: 250 }}
           />
-          <select className="wh-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-            <option value="">Barcha turlar</option>
-            {catalog.categories.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+          <CustomSelect
+            value={categoryFilter}
+            onChange={setCategoryFilter}
+            width="190px"
+            options={[
+              { value: '', label: 'Barcha turlar' },
+              ...catalog.categories.map((c) => ({ value: c, label: c }))
+            ]}
+            ariaLabel="Kategoriya filtri"
+          />
           <label className="wh-row" style={{ alignItems: 'center', gap: 6, cursor: 'pointer', paddingBottom: 6 }}>
             <input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} />
             <span style={{ fontSize: 13 }}>Faqat kam qolganlar</span>
@@ -332,11 +340,14 @@ const StockCatalogTab: React.FC<{
                   {catalog.categories.map((c) => <option key={c} value={c} />)}
                 </datalist>
               </label>
-              <label className="wh-field" style={{ minWidth: 110 }}>
+              <label className="wh-field" style={{ minWidth: 120 }}>
                 <span>Birlik</span>
-                <select className="wh-select" value={unit} onChange={(e) => setUnit(e.target.value)}>
-                  {UNIT_OPTIONS.map((u) => <option key={u} value={u}>{u}</option>)}
-                </select>
+                <CustomSelect
+                  value={unit}
+                  onChange={setUnit}
+                  options={UNIT_OPTIONS.map((u) => ({ value: u, label: u }))}
+                  ariaLabel="Birlik"
+                />
               </label>
               <label className="wh-field">
                 <span>Rang</span>
@@ -532,18 +543,18 @@ const MovementEntryTab: React.FC<{
 
         <div className="wh-field" style={{ marginBottom: 10 }}>
           <span>Aksesuar *</span>
-          <select
-            className="wh-select"
+          <CustomSelect
             value={itemId}
-            onChange={(e) => { setItemId(e.target.value); opRef.current = null; }}
-          >
-            {catalog.items.length === 0 && <option value="">Avval aksesuar qo‘shing</option>}
-            {catalog.items.map((item) => (
-              <option key={item.itemId} value={item.itemId}>
-                {item.name}{item.color ? ` (${item.color})` : ''} — {formatQty(item.currentQty, item.unit)}
-              </option>
-            ))}
-          </select>
+            options={catalog.items.length === 0
+              ? [{ value: '', label: 'Avval aksesuar qo‘shing' }]
+              : catalog.items.map((item) => ({
+                value: item.itemId,
+                label: `${item.name}${item.color ? ` (${item.color})` : ''}`,
+                sublabel: `Qoldiq: ${formatQty(item.currentQty, item.unit)}`
+              }))}
+            onChange={(v) => { setItemId(v); opRef.current = null; }}
+            ariaLabel="Aksesuar"
+          />
         </div>
 
         {selectedItem && (
@@ -568,18 +579,23 @@ const MovementEntryTab: React.FC<{
               placeholder="Masalan: 250"
             />
           </label>
-          <label className="wh-field">
+          <div className="wh-field" style={{ minWidth: 160 }}>
             <span>Sana</span>
-            <input className="wh-input" type="date" value={movementDate} onChange={(e) => setMovementDate(e.target.value)} />
-          </label>
+            <CustomDatePicker value={movementDate} onChange={setMovementDate} required ariaLabel="Harakat sanasi" />
+          </div>
         </div>
 
         <div className="wh-field" style={{ marginBottom: 10 }}>
           <span>Model (ixtiyoriy)</span>
-          <select className="wh-select" value={modelId} onChange={(e) => setModelId(e.target.value)}>
-            <option value="">Umumiy (modelsiz)</option>
-            {catalog.models.map((m) => <option key={m.modelId} value={m.modelId}>{m.name}</option>)}
-          </select>
+          <CustomSelect
+            value={modelId}
+            options={[
+              { value: '', label: 'Umumiy (modelsiz)' },
+              ...catalog.models.map((m) => ({ value: m.modelId, label: m.name }))
+            ]}
+            onChange={setModelId}
+            ariaLabel="Model"
+          />
         </div>
 
         <div className="wh-field" style={{ marginBottom: 12 }}>
@@ -684,31 +700,41 @@ const MovementsHistoryTab: React.FC<{
       {action.notice && <div className="wh-alert wh-alert-ok">{action.notice}</div>}
 
       <div className="wh-row" style={{ marginBottom: 12 }}>
-        <label className="wh-field">
+        <div className="wh-field" style={{ minWidth: 152 }}>
           <span>Dan</span>
-          <input className="wh-input" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </label>
-        <label className="wh-field">
+          <CustomDatePicker value={fromDate} onChange={setFromDate} required ariaLabel="Dan" />
+        </div>
+        <div className="wh-field" style={{ minWidth: 152 }}>
           <span>Gacha</span>
-          <input className="wh-input" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </label>
-        <label className="wh-field">
+          <CustomDatePicker value={toDate} onChange={setToDate} required ariaLabel="Gacha" />
+        </div>
+        <div className="wh-field" style={{ minWidth: 160 }}>
           <span>Amal turi</span>
-          <select className="wh-select" value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="">Hammasi</option>
-            <option value="IN">Kirim</option>
-            <option value="OUT">Ishlatildi</option>
-            <option value="ADJUST">Tuzatish</option>
-            <option value="VOID">Bekor qilingan</option>
-          </select>
-        </label>
-        <label className="wh-field">
+          <CustomSelect
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: '', label: 'Hammasi' },
+              { value: 'IN', label: 'Kirim' },
+              { value: 'OUT', label: 'Ishlatildi' },
+              { value: 'ADJUST', label: 'Tuzatish' },
+              { value: 'VOID', label: 'Bekor qilingan' }
+            ]}
+            ariaLabel="Amal turi"
+          />
+        </div>
+        <div className="wh-field" style={{ minWidth: 185 }}>
           <span>Aksesuar</span>
-          <select className="wh-select" value={itemId} onChange={(e) => setItemId(e.target.value)}>
-            <option value="">Barchasi</option>
-            {catalog.items.map((i) => <option key={i.itemId} value={i.itemId}>{i.name}</option>)}
-          </select>
-        </label>
+          <CustomSelect
+            value={itemId}
+            onChange={setItemId}
+            options={[
+              { value: '', label: 'Barchasi' },
+              ...catalog.items.map((i) => ({ value: i.itemId, label: i.name }))
+            ]}
+            ariaLabel="Aksesuar filtri"
+          />
+        </div>
         <label className="wh-field" style={{ flex: 1, minWidth: 180 }}>
           <span>Qidirish</span>
           <input className="wh-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Model yoki izoh..." />
@@ -791,28 +817,38 @@ const StatisticsTab: React.FC<{
       <div className="wh-card">
         {action.error && <div className="wh-alert wh-alert-error" role="alert">{action.error}</div>}
         <div className="wh-row" style={{ marginBottom: 12 }}>
-          <label className="wh-field">
+          <div className="wh-field" style={{ minWidth: 152 }}>
             <span>Dan</span>
-            <input className="wh-input" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-          </label>
-          <label className="wh-field">
+            <CustomDatePicker value={fromDate} onChange={setFromDate} required ariaLabel="Dan" />
+          </div>
+          <div className="wh-field" style={{ minWidth: 152 }}>
             <span>Gacha</span>
-            <input className="wh-input" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-          </label>
-          <label className="wh-field">
+            <CustomDatePicker value={toDate} onChange={setToDate} required ariaLabel="Gacha" />
+          </div>
+          <div className="wh-field" style={{ minWidth: 168 }}>
             <span>Kategoriya</span>
-            <select className="wh-select" value={category} onChange={(e) => setCategory(e.target.value)}>
-              <option value="">Barchasi</option>
-              {catalog.categories.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </label>
-          <label className="wh-field">
+            <CustomSelect
+              value={category}
+              onChange={setCategory}
+              options={[
+                { value: '', label: 'Barchasi' },
+                ...catalog.categories.map((c) => ({ value: c, label: c }))
+              ]}
+              ariaLabel="Kategoriya"
+            />
+          </div>
+          <div className="wh-field" style={{ minWidth: 180 }}>
             <span>Model</span>
-            <select className="wh-select" value={modelId} onChange={(e) => setModelId(e.target.value)}>
-              <option value="">Barchasi</option>
-              {catalog.models.map((m) => <option key={m.modelId} value={m.modelId}>{m.name}</option>)}
-            </select>
-          </label>
+            <CustomSelect
+              value={modelId}
+              onChange={setModelId}
+              options={[
+                { value: '', label: 'Barchasi' },
+                ...catalog.models.map((m) => ({ value: m.modelId, label: m.name }))
+              ]}
+              ariaLabel="Model filtri"
+            />
+          </div>
           <button type="button" className="wh-btn" onClick={() => applyPreset(7)}>7 kun</button>
           <button type="button" className="wh-btn" onClick={() => applyPreset(30)}>30 kun</button>
           <button type="button" className="wh-btn" onClick={() => applyPreset(0)}>Shu oy</button>

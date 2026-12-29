@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Boxes,
-  ChevronDown,
-  ChevronRight,
+  Check,
   Eye,
   FileText,
   Plus,
@@ -17,13 +16,18 @@ import {
 } from 'lucide-react';
 import { SYSTEM_SHEETS } from '../../constants/sheetConstants';
 import { useWorkbookStore } from '../../store/workbookStore';
+import { CustomSelect } from '../../components/ui/CustomSelect';
+import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
 import {
+  computePackStats,
   formatDateTimeUz,
   formatDateUz,
   formatInt,
   formatMoney,
+  formatPackLabelDisplay,
   formatUzPlate,
   newOpId,
+  normalizePackLabelClient,
   PRINT_STATUS_LABELS,
   splitUzPlate,
   todayIso,
@@ -32,6 +36,8 @@ import {
   type BalanceModelRow,
   type BalanceResponse,
   type ModelDetailsResponse,
+  type ModelPartyOption,
+  type ModelPartySizeOption,
   type WaybillListResponse,
   type WaybillRecipient,
   type WaybillRecord
@@ -50,8 +56,10 @@ interface DraftLine {
   size: string;
   qty: string;
   packCount: string;
+  packLabel: string;
   unitPrice: string;
   note: string;
+  customSize?: boolean;
 }
 
 function makeDraftLine(seed?: Partial<DraftLine>): DraftLine {
@@ -63,6 +71,7 @@ function makeDraftLine(seed?: Partial<DraftLine>): DraftLine {
     size: '',
     qty: '',
     packCount: '',
+    packLabel: '',
     unitPrice: '',
     note: '',
     ...seed
@@ -105,7 +114,6 @@ export const YukXatiView: React.FC = () => {
   const [modelSearch, setModelSearch] = useState('');
   const [modelFilter, setModelFilter] = useState<'all' | 'in_stock' | 'selected'>('in_stock');
   const [selectedLines, setSelectedLines] = useState<Record<string, DraftLine[]>>({});
-  const [expandedDetailIds, setExpandedDetailIds] = useState<Set<string>>(() => new Set());
   const [modelDetailsCache, setModelDetailsCache] = useState<Record<string, ModelDetailsResponse>>({});
 
   // Document header fields (Kimdan, Kimga, Sana, Yuboruvchi, Qabul qiluvchi, Mashina nomeri)
@@ -228,6 +236,7 @@ export const YukXatiView: React.FC = () => {
         delete next[model.modelId];
         return next;
       }
+      void loadModelDetails(model.modelId);
       return {
         ...prev,
         [model.modelId]: [makeDraftLine({ color: model.defaultColor || '' })]
@@ -235,21 +244,10 @@ export const YukXatiView: React.FC = () => {
     });
   };
 
-  const toggleDetailExpand = (model: BalanceModelRow) => {
-    // Ensure model is selected before expanding details
-    if (!selectedLines[model.modelId]) {
-      setSelectedLines((prev) => ({
-        ...prev,
-        [model.modelId]: [makeDraftLine({ color: model.defaultColor || '' })]
-      }));
-    }
-    setExpandedDetailIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(model.modelId)) next.delete(model.modelId);
-      else {
-        next.add(model.modelId);
-        void loadModelDetails(model.modelId);
-      }
+  const removeModelCard = (modelId: string) => {
+    setSelectedLines((prev) => {
+      const next = { ...prev };
+      delete next[modelId];
       return next;
     });
   };
@@ -281,6 +279,86 @@ export const YukXatiView: React.FC = () => {
     });
   };
 
+  const applyPartySizeChip = (model: BalanceModelRow, party: ModelPartyOption, sizeOpt: ModelPartySizeOption) => {
+    const suggestedQty = sizeOpt.remainingQty > 0 ? String(sizeOpt.remainingQty) : '';
+    const sizeVal = sizeOpt.size === '—' ? '' : sizeOpt.size;
+    setSelectedLines((prev) => {
+      const current = prev[model.modelId] || [];
+      // If a blank/matching row for this party already exists, update it instead of duplicating.
+      const existingSame = current.find(
+        (l) => l.partyRecordId === party.partyRecordId && l.size.trim() === sizeVal
+      );
+      if (existingSame) {
+        return {
+          ...prev,
+          [model.modelId]: current.map((l) =>
+            l.lineId === existingSame.lineId && (!l.qty.trim() || Number(l.qty) <= 0) && suggestedQty
+              ? { ...l, qty: suggestedQty }
+              : l
+          )
+        };
+      }
+      const emptyForParty = current.find(
+        (l) => l.partyRecordId === party.partyRecordId && !l.size.trim()
+      );
+      if (emptyForParty) {
+        return {
+          ...prev,
+          [model.modelId]: current.map((l) =>
+            l.lineId === emptyForParty.lineId
+              ? {
+                ...l,
+                partyNumber: party.partyNumber || l.partyNumber,
+                color: party.color || l.color,
+                size: sizeVal,
+                customSize: false,
+                qty: (!l.qty.trim() || Number(l.qty) <= 0) ? suggestedQty : l.qty
+              }
+              : l
+          )
+        };
+      }
+      return {
+        ...prev,
+        [model.modelId]: [
+          ...current,
+          makeDraftLine({
+            partyRecordId: party.partyRecordId,
+            partyNumber: party.partyNumber || '',
+            color: party.color || model.defaultColor || '',
+            size: sizeVal,
+            qty: suggestedQty
+          })
+        ]
+      };
+    });
+  };
+
+  const fillAllPartySizes = (model: BalanceModelRow, party: ModelPartyOption) => {
+    const fillable = (party.sizes || []).filter((s) => s.remainingQty > 0);
+    if (fillable.length === 0) return;
+    setSelectedLines((prev) => {
+      const current = prev[model.modelId] || [];
+      const firstMatch = current.find((l) => l.partyRecordId === party.partyRecordId);
+      const keepPackLabel = firstMatch?.packLabel || '';
+      const otherLines = current.filter((l) => l.partyRecordId !== party.partyRecordId);
+      const generated = fillable.map((s) =>
+        makeDraftLine({
+          partyRecordId: party.partyRecordId,
+          partyNumber: party.partyNumber || '',
+          color: party.color || model.defaultColor || '',
+          size: s.size === '—' ? '' : s.size,
+          qty: String(s.remainingQty),
+          packLabel: keepPackLabel
+        })
+      );
+      return {
+        ...prev,
+        [model.modelId]: [...otherLines, ...generated]
+      };
+    });
+  };
+
   const handleSelectRecipient = (id: string) => {
     setRecipientId(id);
     const found = recipients.find((r) => r.recipientId === id);
@@ -302,32 +380,44 @@ export const YukXatiView: React.FC = () => {
     let modelCount = 0;
     let lineCount = 0;
     let totalQty = 0;
-    let totalPacks = 0;
-    let hasPacks = false;
     let totalAmount = 0;
     let hasAmount = false;
+    const allLines: DraftLine[] = [];
     const modelTotals: Record<string, number> = {};
     const overStockModels: string[] = [];
+    const draftPackMap = new Map<string, { displayLabel: string; lineCount: number; totalQty: number }>();
 
     for (const [modelId, lines] of Object.entries(selectedLines)) {
       modelCount += 1;
       let sum = 0;
       for (const l of lines) {
+        allLines.push(l);
         lineCount += 1;
         const q = Number(l.qty);
-        if (Number.isSafeInteger(q) && q > 0) {
-          sum += q;
-          totalQty += q;
+        const validQ = Number.isSafeInteger(q) && q > 0 ? q : 0;
+        if (validQ > 0) {
+          sum += validQ;
+          totalQty += validQ;
           const p = Number(String(l.unitPrice || '').replace(/\s+/g, '').replace(',', '.'));
           if (showPrices && l.unitPrice.trim() && Number.isFinite(p) && p >= 0) {
             hasAmount = true;
-            totalAmount += q * p;
+            totalAmount += validQ * p;
           }
         }
-        const pk = Number(String(l.packCount || '').replace(/\s+/g, '').replace(',', '.'));
-        if (l.packCount.trim() && Number.isFinite(pk) && pk >= 0) {
-          hasPacks = true;
-          totalPacks += pk;
+        const label = normalizePackLabelClient(l.packLabel);
+        if (label) {
+          const key = label.toLowerCase();
+          const ex = draftPackMap.get(key);
+          if (ex) {
+            ex.lineCount += 1;
+            ex.totalQty += validQ;
+          } else {
+            draftPackMap.set(key, {
+              displayLabel: formatPackLabelDisplay(label),
+              lineCount: 1,
+              totalQty: validQ
+            });
+          }
         }
       }
       modelTotals[modelId] = sum;
@@ -337,11 +427,20 @@ export const YukXatiView: React.FC = () => {
       }
     }
 
+    const packStats = computePackStats(allLines);
+    const draftPackGroups = [...draftPackMap.values()].sort((a, b) =>
+      a.displayLabel.localeCompare(b.displayLabel, undefined, { numeric: true, sensitivity: 'base' })
+    );
+
     return {
       modelCount,
       lineCount,
       totalQty,
-      totalPacks: hasPacks ? Math.round(totalPacks * 100) / 100 : null,
+      totalPacks: packStats.totalPacks,
+      sharedBagCount: packStats.sharedBagCount,
+      unlabeledPackSum: packStats.unlabeledPackSum,
+      distinctPackLabels: packStats.distinctLabels,
+      draftPackGroups,
       totalAmount: hasAmount ? Math.round(totalAmount * 100) / 100 : null,
       modelTotals,
       overStockModels
@@ -362,8 +461,6 @@ export const YukXatiView: React.FC = () => {
     const items: Array<Record<string, unknown>> = [];
     const previewItems: NonNullable<WaybillRecord['items']> = [];
     let totalQty = 0;
-    let totalPacks = 0;
-    let hasPacks = false;
     let totalAmount = 0;
     let hasAmount = false;
     let lineNo = 0;
@@ -377,12 +474,9 @@ export const YukXatiView: React.FC = () => {
           return null;
         }
         lineNo += 1;
-        const packRaw = l.packCount.trim() ? l.packCount.replace(/\s+/g, '').replace(',', '.') : null;
+        const packLabel = normalizePackLabelClient(l.packLabel) || null;
+        const packRaw = !packLabel && l.packCount.trim() ? l.packCount.replace(/\s+/g, '').replace(',', '.') : null;
         const packNum = packRaw !== null ? Number(packRaw) : null;
-        if (packNum !== null && Number.isFinite(packNum) && packNum >= 0) {
-          hasPacks = true;
-          totalPacks += packNum;
-        }
         const priceRaw = showPrices && l.unitPrice.trim() ? l.unitPrice.replace(/\s+/g, '').replace(',', '.') : null;
         const priceNum = priceRaw !== null ? Number(priceRaw) : null;
         const lineTotal = priceNum !== null && Number.isFinite(priceNum) && priceNum >= 0
@@ -400,6 +494,7 @@ export const YukXatiView: React.FC = () => {
           color: l.color.trim() || null,
           size: l.size.trim() || null,
           qty: q,
+          packLabel,
           packCount: packRaw,
           unitPrice: priceRaw,
           note: l.note.trim() || null
@@ -416,6 +511,7 @@ export const YukXatiView: React.FC = () => {
           size: l.size.trim() || null,
           qty: q,
           packCount: packNum !== null && Number.isFinite(packNum) ? packNum : null,
+          packLabel,
           unitPrice: priceNum !== null && Number.isFinite(priceNum) ? priceNum : null,
           lineTotal,
           note: l.note.trim() || null,
@@ -423,6 +519,8 @@ export const YukXatiView: React.FC = () => {
         });
       }
     }
+
+    const packStats = computePackStats(previewItems);
 
     if (items.length === 0) {
       setSubmitError('Kamida bitta modelni belgilang va miqdor kiriting.');
@@ -459,7 +557,7 @@ export const YukXatiView: React.FC = () => {
       currency: 'UZS',
       itemCount: previewItems.length,
       totalQty,
-      totalPacks: hasPacks ? Math.round(totalPacks * 100) / 100 : null,
+      totalPacks: packStats.totalPacks,
       totalAmount: hasAmount ? Math.round(totalAmount * 100) / 100 : null,
       payloadSha256: '0'.repeat(64),
       printStatus: 'PENDING',
@@ -536,7 +634,6 @@ export const YukXatiView: React.FC = () => {
 
       // Clear composer so the user can't accidentally double-submit
       setSelectedLines({});
-      setExpandedDetailIds(new Set());
       setModelDetailsCache({});
       setNote('');
       await Promise.all([loadBalance(), loadHistory()]);
@@ -674,406 +771,557 @@ export const YukXatiView: React.FC = () => {
             )}
 
             <form onSubmit={handleOpenPreview} className="wb-composer-layout">
-              {/* Left: Models selector with HYBRID details */}
-              <div className="wb-card">
-                <div className="wb-toolbar">
-                  <div className="wb-toolbar-group">
-                    <div className="wb-search">
-                      <Search size={15} className="wb-search-icon" />
-                      <input
-                        type="text"
-                        value={modelSearch}
-                        onChange={(e) => setModelSearch(e.target.value)}
-                        placeholder="Model qidirish..."
-                      />
-                      {modelSearch && (
-                        <button type="button" className="wb-search-clear" onClick={() => setModelSearch('')}>
-                          <X size={13} />
-                        </button>
-                      )}
-                    </div>
-                    <div className="wb-pills">
-                      <button
-                        type="button"
-                        className={`wb-pill ${modelFilter === 'in_stock' ? 'active' : ''}`}
-                        onClick={() => setModelFilter('in_stock')}
-                      >
-                        Qoldiq bor ({balance?.summary.inStockModelCount || 0})
-                      </button>
-                      <button
-                        type="button"
-                        className={`wb-pill ${modelFilter === 'all' ? 'active' : ''}`}
-                        onClick={() => setModelFilter('all')}
-                      >
-                        Hammasi ({balance?.models.length || 0})
-                      </button>
-                      <button
-                        type="button"
-                        className={`wb-pill ${modelFilter === 'selected' ? 'active' : ''}`}
-                        onClick={() => setModelFilter('selected')}
-                      >
-                        Tanlangan ({selectionSummary.modelCount})
-                      </button>
-                    </div>
-                  </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      className="wb-checkbox"
-                      checked={showPrices}
-                      onChange={(e) => setShowPrices(e.target.checked)}
-                    />
-                    <span>Narx va summa (ixtiyoriy)</span>
-                  </label>
-                </div>
-
-                <div className="wb-table-wrap">
-                  <table className="wb-table">
-                    <thead>
-                      <tr>
-                        <th className="wb-center" style={{ width: 42 }}>✓</th>
-                        <th>Model nomi</th>
-                        <th className="wb-num">Tikilgan</th>
-                        <th className="wb-num">Chiqgan</th>
-                        <th className="wb-num">Qoldiq</th>
-                        <th style={{ width: 118 }}>Chiqadigan (dona)</th>
-                        <th style={{ width: 92 }}>Qop/Pachka</th>
-                        {showPrices && <th style={{ width: 116 }}>Narx (so‘m)</th>}
-                        <th className="wb-center" style={{ width: 96 }}>Detallar</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {balanceLoading && !balance ? (
-                        <tr><td colSpan={showPrices ? 9 : 8} className="wb-empty">Yuklanmoqda...</td></tr>
-                      ) : filteredModels.length === 0 ? (
-                        <tr><td colSpan={showPrices ? 9 : 8} className="wb-empty">Model topilmadi</td></tr>
-                      ) : (
-                        filteredModels.map((m) => {
-                          const lines = selectedLines[m.modelId];
-                          const isSelected = Boolean(lines);
-                          const isExpanded = expandedDetailIds.has(m.modelId) || (lines && lines.length > 1);
-                          const totalForModel = selectionSummary.modelTotals[m.modelId] || 0;
-                          const isOver = isSelected && totalForModel > m.remainingQty;
-                          const singleLine = lines?.[0];
-                          const details = modelDetailsCache[m.modelId];
-
-                          return (
-                            <React.Fragment key={m.modelId}>
-                              <tr className={isSelected ? 'selected' : ''}>
-                                <td className="wb-center">
-                                  <input
-                                    type="checkbox"
-                                    className="wb-checkbox"
-                                    checked={isSelected}
-                                    disabled={m.remainingQty <= 0 && !isSelected}
-                                    onChange={() => toggleModel(m)}
-                                  />
-                                </td>
-                                <td>
-                                  <strong>{m.name}</strong>
-                                  {isOver && (
-                                    <div style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600 }}>
-                                      Qoldiqdan ko‘p! (maks: {formatInt(m.remainingQty)})
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="wb-num wb-muted">{formatInt(m.producedQty)}</td>
-                                <td className="wb-num wb-muted">{formatInt(m.dispatchedQty)}</td>
-                                <td
-                                  className="wb-num"
-                                  style={{
-                                    fontWeight: 800,
-                                    color: m.remainingQty > 0 ? '#047857' : '#94a3b8'
-                                  }}
-                                >
-                                  {formatInt(m.remainingQty)}
-                                </td>
-                                <td>
-                                  {isSelected && lines.length === 1 && singleLine ? (
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      step={1}
-                                      className={`wb-input ${isOver ? 'invalid' : ''}`}
-                                      style={{ height: 32, textAlign: 'right', fontWeight: 700 }}
-                                      placeholder="0"
-                                      value={singleLine.qty}
-                                      onChange={(e) => updateLine(m.modelId, singleLine.lineId, { qty: e.target.value })}
-                                    />
-                                  ) : isSelected ? (
-                                    <div className="wb-num" style={{ fontWeight: 800, color: isOver ? '#dc2626' : '#047857' }}>
-                                      {formatInt(totalForModel)} ({lines.length} qat.)
-                                    </div>
-                                  ) : (
-                                    <span className="wb-muted">—</span>
-                                  )}
-                                </td>
-                                <td>
-                                  {isSelected && lines.length === 1 && singleLine ? (
-                                    <input
-                                      type="text"
-                                      className="wb-input"
-                                      style={{ height: 32, textAlign: 'right' }}
-                                      placeholder="—"
-                                      value={singleLine.packCount}
-                                      onChange={(e) => updateLine(m.modelId, singleLine.lineId, { packCount: e.target.value })}
-                                    />
-                                  ) : (
-                                    <span className="wb-muted">—</span>
-                                  )}
-                                </td>
-                                {showPrices && (
-                                  <td>
-                                    {isSelected && lines.length === 1 && singleLine ? (
-                                      <input
-                                        type="text"
-                                        className="wb-input"
-                                        style={{ height: 32, textAlign: 'right' }}
-                                        placeholder="0"
-                                        value={singleLine.unitPrice}
-                                        onChange={(e) => updateLine(m.modelId, singleLine.lineId, { unitPrice: e.target.value })}
-                                      />
-                                    ) : (
-                                      <span className="wb-muted">—</span>
-                                    )}
-                                  </td>
-                                )}
-                                <td className="wb-center">
-                                  <button
-                                    type="button"
-                                    className="wb-btn wb-btn-sm"
-                                    disabled={m.remainingQty <= 0 && !isSelected}
-                                    onClick={() => toggleDetailExpand(m)}
-                                    title="Partiya / Rang / Razmer kesimida kiritish"
-                                  >
-                                    {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                                    <span>Detal</span>
-                                  </button>
-                                </td>
-                              </tr>
-
-                              {/* Hybrid detail sub-rows */}
-                              {isSelected && isExpanded && (
-                                <tr>
-                                  <td colSpan={showPrices ? 9 : 8} style={{ padding: 0 }}>
-                                    <div className="wb-detail-subtable">
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
-                                          «{m.name}» — Partiya / Rang / Razmer kesimi (gibrid)
-                                        </span>
-                                        <button
-                                          type="button"
-                                          className="wb-btn wb-btn-sm"
-                                          onClick={() => addSubLine(m)}
-                                        >
-                                          <Plus size={12} />
-                                          <span>Qator qo‘shish</span>
-                                        </button>
-                                      </div>
-
-                                      <div className={`wb-subline-row ${showPrices ? '' : 'no-price'}`} style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)' }}>
-                                        <span>Partiya</span>
-                                        <span>Rang</span>
-                                        <span>Razmer</span>
-                                        <span>Dona *</span>
-                                        <span>Qop/Pach.</span>
-                                        {showPrices && <span>Narx</span>}
-                                        <span>Izoh</span>
-                                        <span />
-                                      </div>
-
-                                      {lines.map((line) => (
-                                        <div key={line.lineId} className={`wb-subline-row ${showPrices ? '' : 'no-price'}`}>
-                                          <select
-                                            className="wb-select"
-                                            style={{ height: 30, fontSize: 12.5 }}
-                                            value={line.partyRecordId}
-                                            onChange={(e) => {
-                                              const pid = e.target.value;
-                                              const found = details?.parties.find((p) => p.partyRecordId === pid);
-                                              updateLine(m.modelId, line.lineId, {
-                                                partyRecordId: pid,
-                                                partyNumber: found?.partyNumber || '',
-                                                ...(found?.color ? { color: found.color } : {})
-                                              });
-                                            }}
-                                          >
-                                            <option value="">Umumiy</option>
-                                            {(details?.parties || []).map((p) => (
-                                              <option key={p.partyRecordId} value={p.partyRecordId}>
-                                                №{p.partyNumber} {p.color ? `(${p.color})` : ''} — {formatInt(p.producedQty)} ta
-                                              </option>
-                                            ))}
-                                          </select>
-                                          <input
-                                            className="wb-input"
-                                            style={{ height: 30, fontSize: 12.5 }}
-                                            placeholder="Rang"
-                                            value={line.color}
-                                            onChange={(e) => updateLine(m.modelId, line.lineId, { color: e.target.value })}
-                                          />
-                                          <input
-                                            className="wb-input"
-                                            style={{ height: 30, fontSize: 12.5 }}
-                                            list={`sizes-${m.modelId}`}
-                                            placeholder="Razmer"
-                                            value={line.size}
-                                            onChange={(e) => updateLine(m.modelId, line.lineId, { size: e.target.value })}
-                                          />
-                                          <input
-                                            type="number"
-                                            min={1}
-                                            step={1}
-                                            className={`wb-input ${isOver ? 'invalid' : ''}`}
-                                            style={{ height: 30, fontSize: 12.5, textAlign: 'right', fontWeight: 700 }}
-                                            placeholder="0"
-                                            value={line.qty}
-                                            onChange={(e) => updateLine(m.modelId, line.lineId, { qty: e.target.value })}
-                                          />
-                                          <input
-                                            className="wb-input"
-                                            style={{ height: 30, fontSize: 12.5, textAlign: 'right' }}
-                                            placeholder="—"
-                                            value={line.packCount}
-                                            onChange={(e) => updateLine(m.modelId, line.lineId, { packCount: e.target.value })}
-                                          />
-                                          {showPrices && (
-                                            <input
-                                              className="wb-input"
-                                              style={{ height: 30, fontSize: 12.5, textAlign: 'right' }}
-                                              placeholder="Narx"
-                                              value={line.unitPrice}
-                                              onChange={(e) => updateLine(m.modelId, line.lineId, { unitPrice: e.target.value })}
-                                            />
-                                          )}
-                                          <input
-                                            className="wb-input"
-                                            style={{ height: 30, fontSize: 12.5 }}
-                                            placeholder="Izoh..."
-                                            value={line.note}
-                                            onChange={(e) => updateLine(m.modelId, line.lineId, { note: e.target.value })}
-                                          />
-                                          <button
-                                            type="button"
-                                            className="wb-btn wb-btn-sm wb-btn-danger"
-                                            style={{ padding: 0, width: 30, justifyContent: 'center' }}
-                                            onClick={() => removeSubLine(m.modelId, line.lineId)}
-                                            title="Qatorni olib tashlash"
-                                          >
-                                            <Trash2 size={13} />
-                                          </button>
-                                        </div>
-                                      ))}
-                                      <datalist id={`sizes-${m.modelId}`}>
-                                        {(details?.sizes || []).map((s) => (
-                                          <option key={s.size} value={s.size} />
-                                        ))}
-                                      </datalist>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )}
-                            </React.Fragment>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Right: Document Metadata & Submit Panel */}
-              <div className="wb-meta-panel">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 800 }}>Yuk xati rekvizitlari</h2>
-                  <span className="wb-badge wb-badge-INFO wb-mono">
-                    {balance?.nextWaybillNo || 'Avtomatik'}
+              {/* Left: Compact Click-to-Add Models Catalog */}
+              <div className="wb-card wb-catalog-card">
+                <div className="wb-section-head">
+                  <h2>Modellar</h2>
+                  <span className="wb-muted" style={{ fontSize: 12.5 }}>
+                    {filteredModels.length} ta model
                   </span>
                 </div>
 
-                {submitError && (
-                  <div className="wb-alert wb-alert-error" style={{ marginBottom: 0, fontSize: 12.5 }}>
-                    <AlertTriangle size={14} />
-                    <span>{submitError}</span>
-                  </div>
-                )}
-
-                <div className="wb-field">
-                  <label>Sana <span className="wb-req">*</span></label>
+                <div className="wb-search" style={{ width: '100%' }}>
+                  <Search size={15} className="wb-search-icon" />
                   <input
-                    type="date"
-                    className="wb-input"
-                    value={dispatchDate}
-                    onChange={(e) => setDispatchDate(e.target.value)}
-                    required
+                    type="text"
+                    value={modelSearch}
+                    onChange={(e) => setModelSearch(e.target.value)}
+                    placeholder="Model qidirish..."
                   />
+                  {modelSearch && (
+                    <button type="button" className="wb-search-clear" onClick={() => setModelSearch('')}>
+                      <X size={13} />
+                    </button>
+                  )}
                 </div>
 
-                <div className="wb-field">
-                  <label>Kimdan (tashkilot/sex) <span className="wb-req">*</span></label>
-                  <input
-                    className="wb-input"
-                    value={senderCompany}
-                    onChange={(e) => setSenderCompany(e.target.value)}
-                    placeholder="Masalan: Novda Textile MCHJ"
-                    required
-                  />
-                </div>
-
-                {recipients.length > 0 && (
-                  <div className="wb-field">
-                    <label>Saqlangan qabul qiluvchidan tanlash</label>
-                    <select
-                      className="wb-select"
-                      value={recipientId}
-                      onChange={(e) => handleSelectRecipient(e.target.value)}
+                <div className="wb-pills">
+                  <button
+                    type="button"
+                    className={`wb-pill ${modelFilter === 'in_stock' ? 'active' : ''}`}
+                    onClick={() => setModelFilter('in_stock')}
+                  >
+                    Qoldiq bor ({balance?.summary.inStockModelCount || 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-pill ${modelFilter === 'all' ? 'active' : ''}`}
+                    onClick={() => setModelFilter('all')}
+                  >
+                    Hammasi ({balance?.models.length || 0})
+                  </button>
+                  {selectionSummary.modelCount > 0 && (
+                    <button
+                      type="button"
+                      className={`wb-pill ${modelFilter === 'selected' ? 'active' : ''}`}
+                      onClick={() => setModelFilter('selected')}
                     >
-                      <option value="">— Qo‘lda kiritish —</option>
-                      {recipients.map((r) => (
-                        <option key={r.recipientId} value={r.recipientId}>{r.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="wb-field">
-                  <label>Kimga (mijoz / ombor) <span className="wb-req">*</span></label>
-                  <input
-                    className="wb-input"
-                    value={recipientName}
-                    onChange={(e) => {
-                      setRecipientName(e.target.value);
-                      if (recipientId) setRecipientId('');
-                    }}
-                    placeholder="Masalan: Toshkent asosiy ombor"
-                    required
-                  />
+                      Tanlangan ({selectionSummary.modelCount})
+                    </button>
+                  )}
                 </div>
 
-                <div className="wb-meta-grid-2">
-                  <div className="wb-field">
-                    <label>Yuboruvchi <span className="wb-req">*</span></label>
-                    <input
-                      className="wb-input"
-                      value={senderPerson}
-                      onChange={(e) => setSenderPerson(e.target.value)}
-                      placeholder="F.I.Sh."
-                      required
-                    />
+                <div className="wb-catalog-list">
+                  {balanceLoading && !balance ? (
+                    <div className="wb-empty" style={{ padding: '28px 12px' }}>Yuklanmoqda...</div>
+                  ) : filteredModels.length === 0 ? (
+                    <div className="wb-empty" style={{ padding: '28px 12px' }}>Model topilmadi</div>
+                  ) : (
+                    filteredModels.map((m) => {
+                      const lines = selectedLines[m.modelId];
+                      const isSelected = Boolean(lines);
+                      const totalForModel = selectionSummary.modelTotals[m.modelId] || 0;
+                      const isDisabled = m.remainingQty <= 0 && !isSelected;
+
+                      return (
+                        <button
+                          key={m.modelId}
+                          type="button"
+                          className={`wb-catalog-item ${isSelected ? 'selected' : ''}`}
+                          disabled={isDisabled}
+                          onClick={() => {
+                            if (!isSelected) {
+                              toggleModel(m);
+                            } else {
+                              void loadModelDetails(m.modelId);
+                              const el = document.getElementById(`wb-card-${m.modelId}`);
+                              el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            }
+                          }}
+                          title={isSelected ? 'O‘ng tomonda tanlangan — ko‘rish uchun bosing' : 'Yuk xatiga qo‘shish'}
+                        >
+                          <div className="wb-catalog-item-main">
+                            <span className="wb-catalog-item-name">{m.name}</span>
+                            <span className="wb-catalog-item-sub">
+                              Tikilgan: {formatInt(m.producedQty)}
+                              {m.dispatchedQty > 0 ? ` · Chiqgan: ${formatInt(m.dispatchedQty)}` : ''}
+                            </span>
+                          </div>
+                          <div className="wb-catalog-item-right">
+                            <span className={`wb-catalog-qty ${m.remainingQty <= 0 ? 'zero' : ''}`}>
+                              {formatInt(m.remainingQty)}
+                            </span>
+                            <span className="wb-catalog-add-pill">
+                              {isSelected ? (
+                                totalForModel > 0 ? (
+                                  <><Check size={12} style={{ marginRight: 3 }} />{formatInt(totalForModel)}</>
+                                ) : (
+                                  <Check size={13} />
+                                )
+                              ) : (
+                                <Plus size={14} />
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Clean Waybill Basket + Rekvizitlar */}
+              <div className="wb-workspace-col">
+                {/* Step 1: Selected Items Basket (clean cards, NO horizontal scrolling) */}
+                <div className="wb-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="wb-section-head">
+                    <h2>
+                      <span className="wb-step-num">1</span>
+                      <span>Tanlangan yuklar</span>
+                      {selectionSummary.modelCount > 0 && (
+                        <span className="wb-badge wb-badge-ISSUED">
+                          {selectionSummary.modelCount} model · {selectionSummary.lineCount} qator
+                        </span>
+                      )}
+                    </h2>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        className="wb-checkbox"
+                        checked={showPrices}
+                        onChange={(e) => setShowPrices(e.target.checked)}
+                      />
+                      <span>Narx va summa</span>
+                    </label>
                   </div>
-                  <div className="wb-field">
-                    <label>Qabul qiluvchi <span className="wb-req">*</span></label>
-                    <input
-                      className="wb-input"
-                      value={receiverPerson}
-                      onChange={(e) => setReceiverPerson(e.target.value)}
-                      placeholder="F.I.Sh."
-                      required
-                    />
-                  </div>
+
+                  {Object.keys(selectedLines).length === 0 ? (
+                    <div className="wb-basket-empty">
+                      Chap ro‘yxatdan kerakli modellarni bosing — ular shu yerda tartibli kartalar ko‘rinishida ochiladi.
+                    </div>
+                  ) : (
+                    <div className="wb-basket-list">
+                      {Object.entries(selectedLines).map(([modelId, lines]) => {
+                        const m = modelById.get(modelId);
+                        if (!m) return null;
+                        const totalForModel = selectionSummary.modelTotals[modelId] || 0;
+                        const isOver = totalForModel > m.remainingQty;
+                        const details = modelDetailsCache[modelId];
+                        const selectedPartyIds = [...new Set(lines.map((l) => l.partyRecordId).filter(Boolean))];
+                        const activeParties = selectedPartyIds
+                          .map((pid) => details?.parties.find((p) => p.partyRecordId === pid))
+                          .filter((p): p is ModelPartyOption => Boolean(p && p.sizes && p.sizes.length > 0));
+
+                        return (
+                          <div key={modelId} id={`wb-card-${modelId}`} className={`wb-item-card ${isOver ? 'over' : ''}`}>
+                            <div className="wb-item-card-head">
+                              <div className="wb-item-card-title">
+                                <strong>{m.name}</strong>
+                                <span className="wb-badge wb-badge-INFO">
+                                  Qoldiq: {formatInt(m.remainingQty)} ta
+                                </span>
+                                {totalForModel > 0 && (
+                                  <span className={`wb-badge ${isOver ? 'wb-badge-VOIDED' : 'wb-badge-ISSUED'}`}>
+                                    {isOver
+                                      ? `Qoldiqdan ko‘p: ${formatInt(totalForModel)}`
+                                      : `Tanlandi: ${formatInt(totalForModel)} ta`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="wb-inline-actions">
+                                <button
+                                  type="button"
+                                  className="wb-btn wb-btn-sm"
+                                  onClick={() => addSubLine(m)}
+                                >
+                                  <Plus size={13} />
+                                  <span>Qator</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="wb-btn wb-btn-sm wb-btn-danger"
+                                  style={{ width: 32, padding: 0, justifyContent: 'center' }}
+                                  onClick={() => removeModelCard(modelId)}
+                                  title="Modelni olib tashlash"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* One-click per-party size chips */}
+                            {activeParties.map((party) => {
+                              const hasFillable = party.sizes.some((s) => s.remainingQty > 0);
+                              return (
+                                <div key={party.partyRecordId} className="wb-party-sizes-strip" style={{ marginBottom: 0 }}>
+                                  <div className="wb-party-sizes-chips">
+                                    <span className="wb-party-sizes-title">
+                                      №{party.partyNumber || '—'}{party.color ? ` (${party.color})` : ''} razmerlari:
+                                    </span>
+                                    {party.sizes.map((s) => {
+                                      const sizeLabel = s.size === '—' ? 'Razmersiz' : s.size;
+                                      const isPicked = lines.some(
+                                        (l) => l.partyRecordId === party.partyRecordId && l.size.trim() === (s.size === '—' ? '' : s.size)
+                                      );
+                                      const isCutOnly = s.producedQty === 0 && s.cutPattaCount !== null;
+                                      return (
+                                        <button
+                                          key={s.size}
+                                          type="button"
+                                          className={`wb-size-chip ${isPicked ? 'active' : ''} ${isCutOnly ? 'cut-only' : ''}`}
+                                          disabled={s.remainingQty <= 0 && !isCutOnly}
+                                          title={
+                                            isCutOnly
+                                              ? `Bichilgan: ${s.cutPattaCount} patta (hali topshirilgan patta yo‘q)`
+                                              : `Tikilgan: ${formatInt(s.producedQty)}, chiqgan: ${formatInt(s.dispatchedQty)}, qoldiq: ${formatInt(s.remainingQty)}`
+                                          }
+                                          onClick={() => applyPartySizeChip(m, party, s)}
+                                        >
+                                          <span>{sizeLabel}</span>
+                                          <span className="wb-size-chip-qty">
+                                            {isCutOnly
+                                              ? `(${s.cutPattaCount} pat.)`
+                                              : s.dispatchedQty > 0
+                                                ? `${formatInt(s.remainingQty)}/${formatInt(s.producedQty)}`
+                                                : `${formatInt(s.producedQty)} ta`}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {hasFillable && (
+                                    <button
+                                      type="button"
+                                      className="wb-btn wb-btn-sm"
+                                      onClick={() => fillAllPartySizes(m, party)}
+                                    >
+                                      Barchasini to‘ldirish
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {/* Clean 2-row line cards */}
+                            {lines.map((line) => {
+                              const selectedParty = line.partyRecordId
+                                ? details?.parties.find((p) => p.partyRecordId === line.partyRecordId)
+                                : undefined;
+                              const partySizes = (selectedParty?.sizes || []).filter((s) => s.size !== '—');
+                              const useSizeSelect = partySizes.length > 0 && !line.customSize;
+                              const hasPackLabel = Boolean(line.packLabel.trim());
+
+                              return (
+                                <div key={line.lineId} className="wb-line-card">
+                                  <div className="wb-line-row-top">
+                                    <div className="wb-mini-field">
+                                      <span>Partiya</span>
+                                      <CustomSelect
+                                        value={line.partyRecordId}
+                                        size="sm"
+                                        options={[
+                                          { value: '', label: 'Umumiy (barchasi)' },
+                                          ...(details?.parties || []).map((p) => ({
+                                            value: p.partyRecordId,
+                                            label: `№${p.partyNumber || '—'}${p.color ? ` (${p.color})` : ''} — ${p.dispatchedQty > 0 ? `qoldi ${formatInt(p.remainingQty)}/${formatInt(p.producedQty)}` : `${formatInt(p.producedQty)} ta`}`,
+                                            sublabel: (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).length > 0
+                                              ? (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).map((s) => `${s.size}: ${formatInt(p.dispatchedQty > 0 ? s.remainingQty : s.producedQty)}`).join(', ')
+                                              : undefined
+                                          }))
+                                        ]}
+                                        onChange={(pid) => {
+                                          const found = details?.parties.find((p) => p.partyRecordId === pid);
+                                          const nonBlankSizes = (found?.sizes || []).filter((s) => s.size !== '—' && s.remainingQty > 0);
+                                          const autoSize = nonBlankSizes.length === 1 ? nonBlankSizes[0] : null;
+                                          updateLine(m.modelId, line.lineId, {
+                                            partyRecordId: pid,
+                                            partyNumber: found?.partyNumber || '',
+                                            customSize: false,
+                                            ...(found?.color ? { color: found.color } : {}),
+                                            ...(autoSize
+                                              ? { size: autoSize.size, qty: (!line.qty.trim() || Number(line.qty) <= 0) ? String(autoSize.remainingQty) : line.qty }
+                                              : {})
+                                          });
+                                        }}
+                                        placeholder="Umumiy"
+                                        maxMenuWidth="440px"
+                                        buttonStyle={{ height: 34, fontSize: 13 }}
+                                        ariaLabel="Partiya"
+                                      />
+                                    </div>
+
+                                    <div className="wb-mini-field">
+                                      <span>Razmer</span>
+                                      {useSizeSelect ? (
+                                        <CustomSelect
+                                          value={line.size}
+                                          size="sm"
+                                          options={[
+                                            { value: '', label: 'Tanlang' },
+                                            ...partySizes.map((s) => ({
+                                              value: s.size,
+                                              label: s.producedQty > 0
+                                                ? `${s.size} — ${formatInt(s.dispatchedQty > 0 ? s.remainingQty : s.producedQty)} ta`
+                                                : `${s.size} (${s.cutPattaCount ?? 0} pat.)`
+                                            })),
+                                            { value: '__custom__', label: '+ Boshqa razmer...' }
+                                          ]}
+                                          onChange={(val) => {
+                                            if (val === '__custom__') {
+                                              updateLine(m.modelId, line.lineId, { customSize: true, size: '' });
+                                              return;
+                                            }
+                                            const matched = partySizes.find((s) => s.size === val);
+                                            updateLine(m.modelId, line.lineId, {
+                                              size: val,
+                                              ...(matched && matched.remainingQty > 0 && (!line.qty.trim() || Number(line.qty) <= 0)
+                                                ? { qty: String(matched.remainingQty) }
+                                                : {})
+                                            });
+                                          }}
+                                          placeholder="Tanlang"
+                                          buttonStyle={{ height: 34, fontSize: 13 }}
+                                          ariaLabel="Razmer"
+                                        />
+                                      ) : (
+                                        <input
+                                          className="wb-input"
+                                          list={`sizes-${m.modelId}`}
+                                          placeholder="Razmer"
+                                          value={line.size}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { size: e.target.value })}
+                                        />
+                                      )}
+                                    </div>
+
+                                    <div className="wb-mini-field">
+                                      <span>Dona *</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        step={1}
+                                        className={`wb-input ${isOver ? 'invalid' : ''}`}
+                                        style={{ textAlign: 'right', fontWeight: 800 }}
+                                        placeholder="0"
+                                        value={line.qty}
+                                        onChange={(e) => updateLine(m.modelId, line.lineId, { qty: e.target.value })}
+                                      />
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      className="wb-btn wb-btn-sm wb-btn-danger"
+                                      style={{ height: 34, width: 32, padding: 0, justifyContent: 'center' }}
+                                      onClick={() => removeSubLine(m.modelId, line.lineId)}
+                                      title="Qatorni o‘chirish"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+
+                                  <div className={`wb-line-row-bot ${showPrices ? 'with-price' : ''}`}>
+                                    <div className="wb-mini-field">
+                                      <span>Rang</span>
+                                      <input
+                                        className="wb-input"
+                                        placeholder="Rang"
+                                        value={line.color}
+                                        onChange={(e) => updateLine(m.modelId, line.lineId, { color: e.target.value })}
+                                      />
+                                    </div>
+
+                                    <div className="wb-mini-field">
+                                      <span title="Bir xil raqam yozilsa, bitta umumiy qop sifatida sanaladi">Qop №</span>
+                                      <input
+                                        type="text"
+                                        list="wb-pack-labels"
+                                        className="wb-input"
+                                        style={{ textAlign: 'center' }}
+                                        placeholder="1, 2..."
+                                        value={line.packLabel}
+                                        onChange={(e) => updateLine(m.modelId, line.lineId, {
+                                          packLabel: e.target.value,
+                                          ...(e.target.value.trim() ? { packCount: '' } : {})
+                                        })}
+                                      />
+                                    </div>
+
+                                    <div className="wb-mini-field">
+                                      <span title="Alohida qop soni (Qop № bo‘sh bo‘lsa)">Qop soni</span>
+                                      <input
+                                        className="wb-input"
+                                        style={{ textAlign: 'right' }}
+                                        placeholder={hasPackLabel ? 'umumiy' : '—'}
+                                        disabled={hasPackLabel}
+                                        value={hasPackLabel ? '' : line.packCount}
+                                        onChange={(e) => updateLine(m.modelId, line.lineId, { packCount: e.target.value })}
+                                      />
+                                    </div>
+
+                                    {showPrices && (
+                                      <div className="wb-mini-field">
+                                        <span>Narx (so‘m)</span>
+                                        <input
+                                          className="wb-input"
+                                          style={{ textAlign: 'right' }}
+                                          placeholder="0"
+                                          value={line.unitPrice}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { unitPrice: e.target.value })}
+                                        />
+                                      </div>
+                                    )}
+
+                                    <div className="wb-mini-field">
+                                      <span>Izoh</span>
+                                      <input
+                                        className="wb-input"
+                                        placeholder="Qo‘shimcha izoh..."
+                                        value={line.note}
+                                        onChange={(e) => updateLine(m.modelId, line.lineId, { note: e.target.value })}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            <datalist id={`sizes-${m.modelId}`}>
+                              {(details?.sizes || []).map((s) => (
+                                <option key={s.size} value={s.size}>
+                                  {`${formatInt(s.remainingQty)} ta`}
+                                </option>
+                              ))}
+                            </datalist>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                <div className="wb-meta-grid-2">
+                {/* Step 2: Document Metadata & Preview Action */}
+                <div className="wb-meta-panel">
+                  <div className="wb-section-head">
+                    <h2>
+                      <span className="wb-step-num">2</span>
+                      <span>Yuk xati rekvizitlari</span>
+                    </h2>
+                    <span className="wb-badge wb-badge-INFO wb-mono">
+                      {balance?.nextWaybillNo || 'Avtomatik'}
+                    </span>
+                  </div>
+
+                  {submitError && (
+                    <div className="wb-alert wb-alert-error" style={{ marginBottom: 0, fontSize: 13 }}>
+                      <AlertTriangle size={15} />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
+                  <div className="wb-meta-grid-2">
+                    <div className="wb-field">
+                      <label>Sana <span className="wb-req">*</span></label>
+                      <CustomDatePicker
+                        value={dispatchDate}
+                        onChange={setDispatchDate}
+                        required
+                        ariaLabel="Yuk xati sanasi"
+                      />
+                    </div>
+                    <div className="wb-field">
+                      <label>Kimdan <span className="wb-req">*</span></label>
+                      <input
+                        className="wb-input"
+                        value={senderCompany}
+                        onChange={(e) => setSenderCompany(e.target.value)}
+                        placeholder="Masalan: Novda Textile MCHJ"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {recipients.length > 0 ? (
+                    <div className="wb-meta-grid-2">
+                      <div className="wb-field">
+                        <label>Saqlangan mijoz</label>
+                        <CustomSelect
+                          value={recipientId}
+                          options={[
+                            { value: '', label: '— Qo‘lda kiritish —' },
+                            ...recipients.map((r) => ({
+                              value: r.recipientId,
+                              label: r.name,
+                              sublabel: [r.receiverPerson, r.phone].filter(Boolean).join(' · ') || undefined
+                            }))
+                          ]}
+                          onChange={handleSelectRecipient}
+                          placeholder="— Qo‘lda kiritish —"
+                          ariaLabel="Saqlangan mijoz"
+                        />
+                      </div>
+                      <div className="wb-field">
+                        <label>Kimga <span className="wb-req">*</span></label>
+                        <input
+                          className="wb-input"
+                          value={recipientName}
+                          onChange={(e) => {
+                            setRecipientName(e.target.value);
+                            if (recipientId) setRecipientId('');
+                          }}
+                          placeholder="Mijoz yoki ombor nomi"
+                          required
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="wb-field">
+                      <label>Kimga (mijoz / ombor) <span className="wb-req">*</span></label>
+                      <input
+                        className="wb-input"
+                        value={recipientName}
+                        onChange={(e) => {
+                          setRecipientName(e.target.value);
+                          if (recipientId) setRecipientId('');
+                        }}
+                        placeholder="Masalan: Toshkent asosiy ombor"
+                        required
+                      />
+                    </div>
+                  )}
+
+                  <div className="wb-meta-grid-2">
+                    <div className="wb-field">
+                      <label>Yuboruvchi <span className="wb-req">*</span></label>
+                      <input
+                        className="wb-input"
+                        value={senderPerson}
+                        onChange={(e) => setSenderPerson(e.target.value)}
+                        placeholder="F.I.Sh."
+                        required
+                      />
+                    </div>
+                    <div className="wb-field">
+                      <label>Qabul qiluvchi <span className="wb-req">*</span></label>
+                      <input
+                        className="wb-input"
+                        value={receiverPerson}
+                        onChange={(e) => setReceiverPerson(e.target.value)}
+                        placeholder="F.I.Sh."
+                        required
+                      />
+                    </div>
+                  </div>
+
                   <div className="wb-field">
                     <label>Mashina nomeri <span className="wb-req">*</span></label>
                     <div className="wb-plate-input">
@@ -1087,72 +1335,86 @@ export const YukXatiView: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  <div className="wb-meta-grid-2">
+                    <div className="wb-field">
+                      <label>Telefon</label>
+                      <input
+                        className="wb-input"
+                        value={recipientPhone}
+                        onChange={(e) => setRecipientPhone(e.target.value)}
+                        placeholder="+998 90 123 45 67"
+                      />
+                    </div>
+                    <div className="wb-field">
+                      <label>Haydovchi</label>
+                      <input
+                        className="wb-input"
+                        value={driverName}
+                        onChange={(e) => setDriverName(e.target.value)}
+                        placeholder="F.I.Sh."
+                      />
+                    </div>
+                  </div>
+
                   <div className="wb-field">
-                    <label>Telefon (ixtiyoriy)</label>
+                    <label>Umumiy izoh</label>
                     <input
                       className="wb-input"
-                      value={recipientPhone}
-                      onChange={(e) => setRecipientPhone(e.target.value)}
-                      placeholder="+998 90 ..."
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="Qo‘shimcha eslatma (ixtiyoriy)..."
                     />
                   </div>
-                </div>
 
-                <div className="wb-field">
-                  <label>Haydovchi F.I.Sh. (ixtiyoriy)</label>
-                  <input
-                    className="wb-input"
-                    value={driverName}
-                    onChange={(e) => setDriverName(e.target.value)}
-                    placeholder="F.I.Sh."
-                  />
-                </div>
-
-                <div className="wb-field">
-                  <label>Umumiy izoh (ixtiyoriy)</label>
-                  <textarea
-                    className="wb-textarea"
-                    style={{ minHeight: 52 }}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="Qo‘shimcha eslatma..."
-                  />
-                </div>
-
-                <div className="wb-meta-summary">
-                  <div className="wb-meta-summary-row">
-                    <span>Belgilangan modellar:</span>
-                    <strong>{selectionSummary.modelCount} ta ({selectionSummary.lineCount} qator)</strong>
-                  </div>
-                  <div className="wb-meta-summary-row">
-                    <span>Jami chiqadigan:</span>
-                    <strong style={{ fontSize: 15 }}>{formatInt(selectionSummary.totalQty)} dona</strong>
-                  </div>
-                  {selectionSummary.totalPacks !== null && (
+                  <div className="wb-meta-summary">
                     <div className="wb-meta-summary-row">
-                      <span>Jami qop/pachka:</span>
-                      <strong>{selectionSummary.totalPacks}</strong>
+                      <span>Belgilangan modellar:</span>
+                      <strong>{selectionSummary.modelCount} ta ({selectionSummary.lineCount} qator)</strong>
                     </div>
-                  )}
-                  {showPrices && selectionSummary.totalAmount !== null && (
                     <div className="wb-meta-summary-row">
-                      <span>Jami summa:</span>
-                      <strong>{formatMoney(selectionSummary.totalAmount)}</strong>
+                      <span>Jami chiqadigan:</span>
+                      <strong style={{ fontSize: 15 }}>{formatInt(selectionSummary.totalQty)} dona</strong>
                     </div>
-                  )}
-                </div>
+                    {selectionSummary.totalPacks !== null && (
+                      <>
+                        <div className="wb-meta-summary-row">
+                          <span>Jami qop/pachka:</span>
+                          <strong>{selectionSummary.totalPacks} ta</strong>
+                        </div>
+                        {selectionSummary.draftPackGroups.length > 0 && (
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                            {selectionSummary.draftPackGroups.map((g) => `${g.displayLabel} (${g.lineCount} qat., ${formatInt(g.totalQty)} dona)`).join(' · ')}
+                            {selectionSummary.unlabeledPackSum > 0 ? ` · Alohida: ${selectionSummary.unlabeledPackSum} ta` : ''}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    <datalist id="wb-pack-labels">
+                      {selectionSummary.distinctPackLabels.map((lbl) => (
+                        <option key={lbl} value={lbl}>{formatPackLabelDisplay(lbl)}</option>
+                      ))}
+                    </datalist>
+                    {showPrices && selectionSummary.totalAmount !== null && (
+                      <div className="wb-meta-summary-row">
+                        <span>Jami summa:</span>
+                        <strong>{formatMoney(selectionSummary.totalAmount)}</strong>
+                      </div>
+                    )}
+                  </div>
 
-                <button
-                  type="submit"
-                  className="wb-btn wb-btn-primary"
-                  style={{ height: 44, justifyContent: 'center', fontSize: 15 }}
-                  disabled={submitBusy || selectionSummary.modelCount === 0 || selectionSummary.overStockModels.length > 0}
-                >
-                  <Eye size={17} />
-                  <span>Oldindan ko‘rish (2 nusxa)</span>
-                </button>
-                <div className="wb-muted" style={{ fontSize: 12, textAlign: 'center' }}>
-                  Avval 2 nusxa A4 ko‘rinishi ochiladi — faqat «Saqlash va pechat» bosilganda saqlanadi.
+                  <button
+                    type="submit"
+                    className="wb-btn wb-btn-primary"
+                    style={{ height: 44, justifyContent: 'center', fontSize: 15 }}
+                    disabled={submitBusy || selectionSummary.modelCount === 0 || selectionSummary.overStockModels.length > 0}
+                  >
+                    <Eye size={17} />
+                    <span>Oldindan ko‘rish (2 nusxa)</span>
+                  </button>
+                  <div className="wb-muted" style={{ fontSize: 12, textAlign: 'center' }}>
+                    Avval 2 nusxa A4 ko‘rinishi ochiladi — faqat «Saqlash va pechat» bosilganda saqlanadi.
+                  </div>
                 </div>
               </div>
             </form>
@@ -1214,20 +1476,44 @@ export const YukXatiView: React.FC = () => {
                       placeholder="Raqam, mijoz, mashina, model..."
                     />
                   </div>
-                  <input type="date" className="wb-input" style={{ width: 146 }} value={historyFrom} onChange={(e) => setHistoryFrom(e.target.value)} />
+                  <CustomDatePicker
+                    value={historyFrom}
+                    onChange={setHistoryFrom}
+                    placeholder="Dan"
+                    style={{ width: 148 }}
+                    ariaLabel="Boshlanish sanasi"
+                  />
                   <span>—</span>
-                  <input type="date" className="wb-input" style={{ width: 146 }} value={historyTo} onChange={(e) => setHistoryTo(e.target.value)} />
-                  <select className="wb-select" style={{ width: 150 }} value={historyStatus} onChange={(e) => setHistoryStatus(e.target.value)}>
-                    <option value="">Barcha holatlar</option>
-                    <option value="ISSUED">Chiqib ketgan</option>
-                    <option value="VOIDED">Bekor qilingan</option>
-                  </select>
-                  <select className="wb-select" style={{ width: 165 }} value={historyPrintStatus} onChange={(e) => setHistoryPrintStatus(e.target.value)}>
-                    <option value="">Pechat: hammasi</option>
-                    <option value="PRINTED">Pechat qilingan</option>
-                    <option value="PENDING">Pechat kutilmoqda</option>
-                    <option value="CANCELLED">Pechat bekor</option>
-                  </select>
+                  <CustomDatePicker
+                    value={historyTo}
+                    onChange={setHistoryTo}
+                    placeholder="Gacha"
+                    style={{ width: 148 }}
+                    ariaLabel="Tugash sanasi"
+                  />
+                  <CustomSelect
+                    value={historyStatus}
+                    onChange={setHistoryStatus}
+                    width="168px"
+                    options={[
+                      { value: '', label: 'Barcha holatlar' },
+                      { value: 'ISSUED', label: 'Chiqib ketgan' },
+                      { value: 'VOIDED', label: 'Bekor qilingan' }
+                    ]}
+                    ariaLabel="Yuk xati holati"
+                  />
+                  <CustomSelect
+                    value={historyPrintStatus}
+                    onChange={setHistoryPrintStatus}
+                    width="178px"
+                    options={[
+                      { value: '', label: 'Pechat: hammasi' },
+                      { value: 'PRINTED', label: 'Pechat qilingan' },
+                      { value: 'PENDING', label: 'Pechat kutilmoqda' },
+                      { value: 'CANCELLED', label: 'Pechat bekor' }
+                    ]}
+                    ariaLabel="Pechat holati"
+                  />
                 </div>
               </div>
 

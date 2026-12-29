@@ -2,7 +2,9 @@ import XLSX from 'xlsx-js-style';
 import {
   formatDateUz,
   formatDateTimeUz,
+  formatPackLabelDisplay,
   formatUzPlate,
+  groupItemsByPack,
   type BalanceModelRow,
   type WaybillRecord
 } from './waybillApi';
@@ -38,19 +40,20 @@ export function exportWaybillToExcel(waybill: WaybillRecord): void {
   rows.push([]);
 
   const showPrices = waybill.showPrices;
-  const headerLabels = ['№', 'Model nomi', 'Partiya', 'Rang', 'Razmer', 'Qop/Pachka', 'Dona'];
+  const headerLabels = ['№', 'Model nomi', 'Partiya', 'Rang', 'Razmer', 'Qop №', 'Qop soni', 'Dona'];
   if (showPrices) headerLabels.push('Narx', 'Summa');
   headerLabels.push('Izoh');
 
   rows.push(headerLabels.map((label) => ({ v: label, s: HEADER_STYLE })));
 
   for (const item of waybill.items || []) {
-    const line: any[] = [
+    const line: Array<Record<string, unknown>> = [
       { v: item.lineNo, s: { border: CELL_BORDER, alignment: { horizontal: 'center' } } },
       { v: item.modelName, s: { border: CELL_BORDER, font: { bold: true } } },
       { v: item.partyNumber || '', s: { border: CELL_BORDER, alignment: { horizontal: 'center' } } },
       { v: item.color || '', s: { border: CELL_BORDER, alignment: { horizontal: 'center' } } },
       { v: item.size || '', s: { border: CELL_BORDER, alignment: { horizontal: 'center' } } },
+      { v: item.packLabel ? formatPackLabelDisplay(item.packLabel) : '', s: { border: CELL_BORDER, alignment: { horizontal: 'center' } } },
       { v: item.packCount ?? '', s: { border: CELL_BORDER, alignment: { horizontal: 'right' } } },
       { v: item.qty, s: { border: CELL_BORDER, alignment: { horizontal: 'right' }, font: { bold: true } } }
     ];
@@ -69,9 +72,10 @@ export function exportWaybillToExcel(waybill: WaybillRecord): void {
     fill: { fgColor: { rgb: 'ECFDF5' } },
     border: CELL_BORDER
   };
-  const totalRow: any[] = [
+  const totalRow: Array<Record<string, unknown>> = [
     { v: '', s: totalStyle },
     { v: `Jami (${waybill.itemCount} qator)`, s: totalStyle },
+    { v: '', s: totalStyle },
     { v: '', s: totalStyle },
     { v: '', s: totalStyle },
     { v: '', s: totalStyle },
@@ -87,13 +91,28 @@ export function exportWaybillToExcel(waybill: WaybillRecord): void {
   totalRow.push({ v: '', s: totalStyle });
   rows.push(totalRow);
 
+  const packGroups = groupItemsByPack(waybill.items || []);
+  if (packGroups.length > 0) {
+    rows.push([]);
+    rows.push([{ v: `Qoplar tarkibi (${packGroups.length} ta umumiy qop):`, s: { font: { bold: true } } }]);
+    for (const g of packGroups) {
+      const desc = g.items
+        .map((it) => {
+          const meta = [it.color, it.size].filter(Boolean).join(', ');
+          return `${it.modelName}${meta ? ` (${meta})` : ''} — ${it.qty} dona`;
+        })
+        .join(' · ');
+      rows.push([g.displayLabel, `${desc} (jami ${g.totalQty} dona)`]);
+    }
+  }
+
   rows.push([]);
   rows.push([`Topshirdi: ______________________ (${waybill.senderPerson})`, '', '', `Qabul qildi: ______________________ (${waybill.receiverPerson})`]);
   rows.push([`Nazorat SHA-256: ${waybill.payloadSha256.slice(0, 16).toUpperCase()}`]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = [
-    { wch: 6 }, { wch: 28 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 },
+    { wch: 6 }, { wch: 28 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
     ...(showPrices ? [{ wch: 14 }, { wch: 16 }] : []),
     { wch: 24 }
   ];

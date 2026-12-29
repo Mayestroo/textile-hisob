@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   Boxes,
   Calendar,
@@ -18,8 +19,9 @@ import {
 import { SYSTEM_SHEETS } from '../../constants/sheetConstants';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
+import { CustomSelect } from '../../components/ui/CustomSelect';
+import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
 import {
-  ADJUSTMENT_KIND_LABELS,
   escapeHtml,
   formatDateUz,
   formatInt,
@@ -37,7 +39,41 @@ import { exportBalanceToExcel } from '../waybills/waybillExcel';
 import '../waybills/waybills.css';
 
 type BalanceTab = 'balance' | 'stats';
-type FilterMode = 'all' | 'in_stock' | 'zero' | 'adjusted';
+type FilterMode = 'in_stock' | 'all' | 'zero' | 'adjusted';
+type SortMode = 'remaining_desc' | 'produced_desc' | 'name_asc';
+
+const KIND_CARDS: Array<{ kind: AdjustmentKind; title: string; desc: string; signHint: string }> = [
+  {
+    kind: 'OPENING_BALANCE',
+    title: 'Boshlang‘ich qoldiq',
+    desc: 'Dasturdan oldin chiqqan yoki qolgan yuk',
+    signHint: 'Ayirish uchun minus (−) yozing, qo‘shish uchun musbat'
+  },
+  {
+    kind: 'RETURN',
+    title: 'Qaytgan yuk (+)',
+    desc: 'Mijozdan qaytib kelgan (qoldiqqa qo‘shiladi)',
+    signHint: 'Musbat son kiriting (avtomatik qo‘shiladi)'
+  },
+  {
+    kind: 'DEFECT_WRITEOFF',
+    title: 'Brak / yaroqsiz (−)',
+    desc: 'Yaroqsiz mahsulot (qoldiqdan ayriladi)',
+    signHint: 'Musbat son kiriting (avtomatik ayriladi)'
+  },
+  {
+    kind: 'ADJUST',
+    title: 'Qo‘lda tuzatish (±)',
+    desc: 'Inventarizatsiya / sanab chiqish tuzatmasi',
+    signHint: 'Ayirish uchun minus (−) yozing, qo‘shish uchun musbat'
+  }
+];
+
+const SORT_OPTIONS = [
+  { value: 'remaining_desc', label: 'Qoldiq: ko‘pdan kamga' },
+  { value: 'produced_desc', label: 'Tikilgan: ko‘pdan kamga' },
+  { value: 'name_asc', label: 'Nomi: A → Z' }
+];
 
 export const IshSonlariView: React.FC = () => {
   const companyId = useWorkbookStore((s) => s.licenseStatus?.companyId || '');
@@ -52,7 +88,10 @@ export const IshSonlariView: React.FC = () => {
   const [error, setError] = useState('');
 
   const [search, setSearch] = useState('');
-  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [filterMode, setFilterMode] = useState<FilterMode>('in_stock');
+  const [sortMode, setSortMode] = useState<SortMode>('remaining_desc');
+  const [showExtraCols, setShowExtraCols] = useState(false);
+
   const [selectedYear, setSelectedYear] = useState<string>('');
   const [periodFrom, setPeriodFrom] = useState(() => `${todayIso().slice(0, 7)}-01`);
   const [periodTo, setPeriodTo] = useState(() => todayIso());
@@ -130,6 +169,14 @@ export const IshSonlariView: React.FC = () => {
     pendingAdjustOpRef.current = null;
   };
 
+  const previewDelta = useMemo(() => {
+    const raw = Number(adjustQty.trim());
+    if (!adjustQty.trim() || !Number.isSafeInteger(raw) || raw === 0) return null;
+    if (adjustKind === 'RETURN') return raw > 0 ? raw : null;
+    if (adjustKind === 'DEFECT_WRITEOFF') return raw > 0 ? -raw : null;
+    return raw;
+  }, [adjustQty, adjustKind]);
+
   const submitAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustTarget || adjustBusy) return;
@@ -182,17 +229,31 @@ export const IshSonlariView: React.FC = () => {
     }
   };
 
+  const zeroCount = useMemo(
+    () => (data?.models || []).filter((m) => m.remainingQty === 0).length,
+    [data?.models]
+  );
+  const adjustedCount = useMemo(
+    () => (data?.models || []).filter((m) => m.adjustmentNetQty !== 0).length,
+    [data?.models]
+  );
+
   const filteredModels = useMemo(() => {
     const list = data?.models || [];
     const q = search.toLowerCase().trim();
-    return list.filter((m) => {
+    const filtered = list.filter((m) => {
       if (filterMode === 'in_stock' && m.remainingQty <= 0) return false;
       if (filterMode === 'zero' && m.remainingQty !== 0) return false;
       if (filterMode === 'adjusted' && m.adjustmentNetQty === 0) return false;
       if (q && !m.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [data?.models, search, filterMode]);
+    return [...filtered].sort((a, b) => {
+      if (sortMode === 'name_asc') return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      if (sortMode === 'produced_desc') return b.producedQty - a.producedQty || a.name.localeCompare(b.name);
+      return b.remainingQty - a.remainingQty || b.producedQty - a.producedQty || a.name.localeCompare(b.name);
+    });
+  }, [data?.models, search, filterMode, sortMode]);
 
   const maxMonthlyVal = useMemo(() => {
     const rows = data?.monthlyStats || [];
@@ -218,7 +279,7 @@ export const IshSonlariView: React.FC = () => {
       <div class="sub">Sana: ${escapeHtml(formatDateUz(data.today))} · Butun davr bo‘yicha</div>
       <table><thead><tr>
         <th>№</th><th>Model nomi</th><th>Bichilgan (info)</th><th>Jami tikilgan</th>
-        <th>Boshl./Tuzatish</th><th>Chiqib ketgan</th><th>Joriy qoldiq</th><th>Oxirgi yuk xati</th>
+        <th>Tuzatish</th><th>Chiqib ketgan</th><th>Joriy qoldiq</th><th>Oxirgi yuk xati</th>
       </tr></thead><tbody>
       ${filteredModels.map((m, i) => `<tr>
         <td class="ctr">${i + 1}</td>
@@ -242,7 +303,7 @@ export const IshSonlariView: React.FC = () => {
         <td class="num">${formatInt(filteredModels.reduce((s, r) => s + r.remainingQty, 0))}</td>
         <td></td>
       </tr></tfoot></table></body></html>`;
-    const eAPI = (window as any).electronAPI;
+    const eAPI = (window as { electronAPI?: { printHtml?: (args: { html: string; title: string }) => Promise<unknown> } }).electronAPI;
     if (eAPI?.printHtml) {
       await eAPI.printHtml({ html, title: `Jami ish sonlari - ${data.today}` });
     } else {
@@ -251,6 +312,7 @@ export const IshSonlariView: React.FC = () => {
   };
 
   const summary = data?.summary;
+  const activeKindMeta = KIND_CARDS.find((k) => k.kind === adjustKind) || KIND_CARDS[0];
 
   return (
     <div className="wb-page">
@@ -262,7 +324,7 @@ export const IshSonlariView: React.FC = () => {
           <div>
             <h1>Jami ish sonlari</h1>
             <div className="wb-subtitle">
-              Butun davr bo‘yicha tikilgan ish, chiqib ketgan yuklar va aniq qoldiq nazorati
+              Qancha tikildi, qancha chiqib ketdi va omborda qancha tayyor yuk qoldi
             </div>
           </div>
         </div>
@@ -300,7 +362,7 @@ export const IshSonlariView: React.FC = () => {
             onClick={() => setActiveSheet(SYSTEM_SHEETS.YUK_XATI)}
           >
             <Truck size={14} />
-            <span>Yuk xatiga o‘tish</span>
+            <span>Yuk xati yaratish</span>
           </button>
         </div>
       </header>
@@ -312,7 +374,7 @@ export const IshSonlariView: React.FC = () => {
           onClick={() => setTab('balance')}
         >
           <Layers size={15} />
-          <span>Butun davr balansi</span>
+          <span>Tayyor yuk qoldig‘i</span>
         </button>
         <button
           type="button"
@@ -336,50 +398,54 @@ export const IshSonlariView: React.FC = () => {
           <div className="wb-alert wb-alert-warn">
             <AlertTriangle size={16} />
             <span>
-              Diqqat: <strong>{summary.negativeModelCount} ta</strong> modelda qoldiq manfiy. Tuzatish/boshlang‘ich qoldiqni tekshiring.
+              Diqqat: <strong>{summary.negativeModelCount} ta</strong> modelda qoldiq manfiy. «Tuzatish» orqali boshlang‘ich qoldiqni to‘g‘rilang.
             </span>
           </div>
         )}
 
-        {/* KPI Cards */}
-        <div className="wb-kpi-grid">
+        {/* Crystal-clear Formula KPI Strip: Tikilgan − Chiqib ketgan ± Tuzatish = Qoldiq */}
+        <div className="wb-formula-grid">
           <div className="wb-kpi-card">
             <div className="wb-kpi-icon blue">
               <Layers size={22} />
             </div>
             <div>
-              <div className="wb-kpi-label">Jami tikilgan (butun davr)</div>
+              <div className="wb-kpi-label">Tikilgan (jami)</div>
               <div className="wb-kpi-value" style={{ color: '#2563eb' }}>
-                {formatInt(summary?.totalProducedQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
+                {formatInt(summary?.totalProducedQty)}
               </div>
               <div className="wb-kpi-sub">
-                Bichilgan (info): {formatInt(summary?.totalCutQty)} dona
+                Topshirilgan pattalar (bichilgan: {formatInt(summary?.totalCutQty)})
               </div>
             </div>
           </div>
+
+          <div className="wb-formula-op" title="Ayriladi">−</div>
 
           <div className="wb-kpi-card">
             <div className="wb-kpi-icon amber">
               <Truck size={22} />
             </div>
             <div>
-              <div className="wb-kpi-label">Chiqib ketgan yuklar</div>
+              <div className="wb-kpi-label">Chiqib ketgan</div>
               <div className="wb-kpi-value" style={{ color: 'var(--status-warning-text)' }}>
-                {formatInt(summary?.totalDispatchedQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
+                {formatInt(summary?.totalDispatchedQty)}
               </div>
               <div className="wb-kpi-sub">Faol yuk xatlari bo‘yicha</div>
             </div>
           </div>
+
+          <div className="wb-formula-op" title="Tuzatish qo‘shiladi yoki ayriladi">±</div>
 
           <div className="wb-kpi-card">
             <div className="wb-kpi-icon purple">
               <SlidersHorizontal size={22} />
             </div>
             <div>
-              <div className="wb-kpi-label">Boshlang‘ich / Tuzatish</div>
+              <div className="wb-kpi-label">Tuzatishlar</div>
               <div className="wb-kpi-value" style={{ color: 'var(--status-purple-text)' }}>
                 {(summary?.totalAdjustmentNetQty || 0) > 0 ? '+' : ''}
-                {formatInt(summary?.totalAdjustmentNetQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
+                {formatInt(summary?.totalAdjustmentNetQty)}
               </div>
               <div className="wb-kpi-sub">
                 Qaytgan: +{formatInt(summary?.totalReturnQty)} · Brak: −{formatInt(summary?.totalDefectQty)}
@@ -387,17 +453,19 @@ export const IshSonlariView: React.FC = () => {
             </div>
           </div>
 
-          <div className="wb-kpi-card">
+          <div className="wb-formula-op" title="Teng">=</div>
+
+          <div className="wb-kpi-card" style={{ borderColor: 'rgba(16, 185, 129, 0.35)' }}>
             <div className="wb-kpi-icon emerald">
               <Boxes size={22} />
             </div>
             <div>
-              <div className="wb-kpi-label">Joriy qoldiq (tayyor yuk)</div>
+              <div className="wb-kpi-label">Hozir qolgan</div>
               <div className="wb-kpi-value" style={{ color: (summary?.totalRemainingQty || 0) < 0 ? 'var(--status-error)' : 'var(--status-success-text)' }}>
-                {formatInt(summary?.totalRemainingQty)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}>dona</span>
+                {formatInt(summary?.totalRemainingQty)}
               </div>
               <div className="wb-kpi-sub">
-                {summary?.inStockModelCount || 0} / {summary?.modelCount || 0} ta modelda qoldiq bor
+                {summary?.inStockModelCount || 0} ta modelda yuk bor
               </div>
             </div>
           </div>
@@ -405,36 +473,6 @@ export const IshSonlariView: React.FC = () => {
 
         {tab === 'balance' ? (
           <div className="wb-card">
-            {/* Optional period metrics strip */}
-            <div className="wb-period-strip">
-              <div className="wb-toolbar-group">
-                <Calendar size={15} color="#047857" />
-                <strong>Oraliq statistikasi (ma’lumot uchun):</strong>
-                <input
-                  type="date"
-                  className="wb-input"
-                  style={{ width: 148, height: 30 }}
-                  value={periodFrom}
-                  onChange={(e) => setPeriodFrom(e.target.value)}
-                />
-                <span>—</span>
-                <input
-                  type="date"
-                  className="wb-input"
-                  style={{ width: 148, height: 30 }}
-                  value={periodTo}
-                  onChange={(e) => setPeriodTo(e.target.value)}
-                />
-              </div>
-              <div className="wb-toolbar-group">
-                <span>Tikildi: <strong style={{ color: '#2563eb' }}>+{formatInt(summary?.periodProducedQty)}</strong></span>
-                <span>·</span>
-                <span>Chiqdi: <strong style={{ color: '#b45309' }}>−{formatInt(summary?.periodDispatchedQty)}</strong></span>
-                <span>·</span>
-                <span>Tuzatish: <strong>{(summary?.periodAdjustQty || 0) > 0 ? '+' : ''}{formatInt(summary?.periodAdjustQty)}</strong></span>
-              </div>
-            </div>
-
             <div className="wb-toolbar">
               <div className="wb-toolbar-group">
                 <div className="wb-search">
@@ -455,13 +493,6 @@ export const IshSonlariView: React.FC = () => {
                 <div className="wb-pills">
                   <button
                     type="button"
-                    className={`wb-pill ${filterMode === 'all' ? 'active' : ''}`}
-                    onClick={() => setFilterMode('all')}
-                  >
-                    Hammasi ({data?.models.length || 0})
-                  </button>
-                  <button
-                    type="button"
                     className={`wb-pill ${filterMode === 'in_stock' ? 'active' : ''}`}
                     onClick={() => setFilterMode('in_stock')}
                   >
@@ -469,19 +500,47 @@ export const IshSonlariView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    className={`wb-pill ${filterMode === 'zero' ? 'active' : ''}`}
-                    onClick={() => setFilterMode('zero')}
+                    className={`wb-pill ${filterMode === 'all' ? 'active' : ''}`}
+                    onClick={() => setFilterMode('all')}
                   >
-                    Qoldiq 0
+                    Hammasi ({data?.models.length || 0})
                   </button>
                   <button
                     type="button"
-                    className={`wb-pill ${filterMode === 'adjusted' ? 'active' : ''}`}
-                    onClick={() => setFilterMode('adjusted')}
+                    className={`wb-pill ${filterMode === 'zero' ? 'active' : ''}`}
+                    onClick={() => setFilterMode('zero')}
                   >
-                    Tuzatish bor
+                    Qoldiq 0 ({zeroCount})
                   </button>
+                  {adjustedCount > 0 && (
+                    <button
+                      type="button"
+                      className={`wb-pill ${filterMode === 'adjusted' ? 'active' : ''}`}
+                      onClick={() => setFilterMode('adjusted')}
+                    >
+                      Tuzatish bor ({adjustedCount})
+                    </button>
+                  )}
                 </div>
+              </div>
+
+              <div className="wb-toolbar-group">
+                <CustomSelect
+                  value={sortMode}
+                  options={SORT_OPTIONS}
+                  onChange={(v) => setSortMode(v as SortMode)}
+                  size="sm"
+                  width="210px"
+                  ariaLabel="Saralash"
+                />
+                <button
+                  type="button"
+                  className={`wb-pill ${showExtraCols ? 'active' : ''}`}
+                  onClick={() => setShowExtraCols((prev) => !prev)}
+                  title="Bichilgan, tuzatish, oraliq va oxirgi yuk xati ustunlarini ko‘rsatish"
+                >
+                  {showExtraCols ? 'Ixcham jadval' : 'Batafsil ustunlar'}
+                </button>
               </div>
             </div>
 
@@ -491,92 +550,121 @@ export const IshSonlariView: React.FC = () => {
                   <tr>
                     <th className="wb-center" style={{ width: 44 }}>№</th>
                     <th>Model nomi</th>
-                    <th className="wb-num">Bichilgan (info)</th>
-                    <th className="wb-num">Jami tikilgan</th>
-                    <th className="wb-num">Boshl./Tuzatish</th>
+                    {showExtraCols && <th className="wb-num">Bichilgan</th>}
+                    <th className="wb-num">Tikilgan</th>
+                    {showExtraCols && <th className="wb-num">Tuzatish</th>}
                     <th className="wb-num">Chiqib ketgan</th>
-                    <th className="wb-num">Joriy qoldiq</th>
-                    <th className="wb-num">Oraliq (+/−)</th>
-                    <th className="wb-center">Oxirgi yuk xati</th>
-                    <th className="wb-center" style={{ width: 180 }}>Amallar</th>
+                    <th className="wb-num" style={{ width: 140 }}>Qoldiq</th>
+                    {showExtraCols && <th className="wb-num">Shu davrda (+/−)</th>}
+                    <th className="wb-center" style={{ width: 170 }}>Amallar</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading && !data ? (
                     <tr>
-                      <td colSpan={10} className="wb-empty">Yuklanmoqda...</td>
+                      <td colSpan={showExtraCols ? 9 : 6} className="wb-empty">Yuklanmoqda...</td>
                     </tr>
                   ) : filteredModels.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="wb-empty">Model topilmadi</td>
+                      <td colSpan={showExtraCols ? 9 : 6} className="wb-empty">Model topilmadi</td>
                     </tr>
                   ) : (
-                    filteredModels.map((m, idx) => (
-                      <tr key={m.modelId} className="clickable" onClick={() => void openLedger(m)}>
-                        <td className="wb-center wb-muted">{idx + 1}</td>
-                        <td>
-                          <strong>{m.name}</strong>
-                        </td>
-                        <td className="wb-num wb-muted">{m.cutQty > 0 ? formatInt(m.cutQty) : '—'}</td>
-                        <td className="wb-num" style={{ color: '#1d4ed8', fontWeight: 600 }}>
-                          {m.producedQty > 0 ? formatInt(m.producedQty) : '—'}
-                        </td>
-                        <td className="wb-num" style={{ color: m.adjustmentNetQty === 0 ? '#94a3b8' : '#7c3aed', fontWeight: 600 }}>
-                          {m.adjustmentNetQty !== 0
-                            ? `${m.adjustmentNetQty > 0 ? '+' : ''}${formatInt(m.adjustmentNetQty)}`
-                            : '—'}
-                        </td>
-                        <td className="wb-num" style={{ color: m.dispatchedQty > 0 ? '#b45309' : '#94a3b8', fontWeight: 600 }}>
-                          {m.dispatchedQty > 0 ? formatInt(m.dispatchedQty) : '—'}
-                        </td>
-                        <td
-                          className="wb-num"
-                          style={{
-                            fontWeight: 800,
-                            fontSize: 14.5,
-                            color: m.remainingQty < 0 ? '#dc2626' : m.remainingQty > 0 ? '#047857' : '#94a3b8'
-                          }}
-                        >
-                          {formatInt(m.remainingQty)}
-                        </td>
-                        <td className="wb-num wb-muted" style={{ fontSize: 12.5 }}>
-                          {m.periodProducedQty > 0 || m.periodDispatchedQty > 0 ? (
-                            <>
-                              <span style={{ color: '#2563eb' }}>+{formatInt(m.periodProducedQty)}</span>
-                              {' / '}
-                              <span style={{ color: '#b45309' }}>−{formatInt(m.periodDispatchedQty)}</span>
-                            </>
-                          ) : '—'}
-                        </td>
-                        <td className="wb-center wb-muted" style={{ fontSize: 12.5 }}>
-                          {m.lastDispatchDate ? formatDateUz(m.lastDispatchDate) : '—'}
-                        </td>
-                        <td className="wb-center" onClick={(e) => e.stopPropagation()}>
-                          <div className="wb-inline-actions">
-                            <button
-                              type="button"
-                              className="wb-btn wb-btn-sm"
-                              onClick={() => void openLedger(m)}
-                              title="Harakat daftarini ko‘rish"
-                            >
-                              <History size={13} />
-                              <span>Tarix</span>
-                            </button>
-                            {canAdjust && (
+                    filteredModels.map((m, idx) => {
+                      const baseQty = Math.max(1, m.producedQty + Math.max(0, m.adjustmentNetQty));
+                      const pctLeft = m.remainingQty > 0 ? Math.min(100, Math.round((m.remainingQty / baseQty) * 100)) : 0;
+                      return (
+                        <tr key={m.modelId} className="clickable" onClick={() => void openLedger(m)}>
+                          <td className="wb-center wb-muted">{idx + 1}</td>
+                          <td>
+                            <strong>{m.name}</strong>
+                            <div className="wb-model-sub">
+                              {!showExtraCols && m.cutQty > 0 && <span>Bichilgan: {formatInt(m.cutQty)}</span>}
+                              {!showExtraCols && m.adjustmentNetQty !== 0 && (
+                                <span style={{ color: '#7c3aed', fontWeight: 600 }}>
+                                  Tuzatish: {m.adjustmentNetQty > 0 ? '+' : ''}{formatInt(m.adjustmentNetQty)}
+                                </span>
+                              )}
+                              {m.lastDispatchDate && (
+                                <span>Oxirgi yuk xati: {formatDateUz(m.lastDispatchDate)}</span>
+                              )}
+                            </div>
+                          </td>
+                          {showExtraCols && (
+                            <td className="wb-num wb-muted">{formatInt(m.cutQty)}</td>
+                          )}
+                          <td className="wb-num" style={{ color: m.producedQty > 0 ? '#1d4ed8' : 'var(--text-muted)', fontWeight: 700 }}>
+                            {formatInt(m.producedQty)}
+                          </td>
+                          {showExtraCols && (
+                            <td className="wb-num" style={{ color: m.adjustmentNetQty === 0 ? 'var(--text-muted)' : '#7c3aed', fontWeight: 600 }}>
+                              {m.adjustmentNetQty > 0 ? '+' : ''}{formatInt(m.adjustmentNetQty)}
+                            </td>
+                          )}
+                          <td className="wb-num" style={{ color: m.dispatchedQty > 0 ? '#b45309' : 'var(--text-muted)', fontWeight: 600 }}>
+                            {formatInt(m.dispatchedQty)}
+                          </td>
+                          <td className="wb-num">
+                            <div className="wb-stock-cell">
+                              <span
+                                style={{
+                                  fontWeight: 800,
+                                  fontSize: 15,
+                                  color: m.remainingQty < 0 ? '#dc2626' : m.remainingQty > 0 ? '#047857' : 'var(--text-muted)'
+                                }}
+                              >
+                                {formatInt(m.remainingQty)}
+                              </span>
+                              {m.producedQty > 0 && (
+                                <div className="wb-stock-bar" title={`${pctLeft}% qolgan`}>
+                                  <div
+                                    className="wb-stock-bar-fill"
+                                    style={{
+                                      width: `${pctLeft}%`,
+                                      background: m.remainingQty < 0 ? '#dc2626' : undefined
+                                    }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          {showExtraCols && (
+                            <td className="wb-num wb-muted" style={{ fontSize: 12.5 }}>
+                              {m.periodProducedQty > 0 || m.periodDispatchedQty > 0 ? (
+                                <>
+                                  <span style={{ color: '#2563eb' }}>+{formatInt(m.periodProducedQty)}</span>
+                                  {' / '}
+                                  <span style={{ color: '#b45309' }}>−{formatInt(m.periodDispatchedQty)}</span>
+                                </>
+                              ) : '—'}
+                            </td>
+                          )}
+                          <td className="wb-center" onClick={(e) => e.stopPropagation()}>
+                            <div className="wb-inline-actions">
                               <button
                                 type="button"
                                 className="wb-btn wb-btn-sm"
-                                onClick={() => openAdjust(m, 'OPENING_BALANCE')}
-                                title="Boshlang‘ich qoldiq / tuzatish"
+                                onClick={() => void openLedger(m)}
+                                title="Qachon tikilgan va chiqib ketgan — to‘liq tarix"
                               >
-                                <Plus size={13} />
-                                <span>Tuzatish</span>
+                                <History size={13} />
+                                <span>Tarix</span>
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                              {canAdjust && (
+                                <button
+                                  type="button"
+                                  className="wb-btn wb-btn-sm"
+                                  onClick={() => openAdjust(m, 'OPENING_BALANCE')}
+                                  title="Qaytgan yuk, brak yoki boshlang‘ich qoldiq kiritish"
+                                >
+                                  <Plus size={13} />
+                                  <span>Tuzatish</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
                 {data && filteredModels.length > 0 && (
@@ -584,29 +672,91 @@ export const IshSonlariView: React.FC = () => {
                     <tr>
                       <td className="wb-center">—</td>
                       <td>Jami ({filteredModels.length} ta model)</td>
-                      <td className="wb-num">{formatInt(filteredModels.reduce((s, r) => s + r.cutQty, 0))}</td>
+                      {showExtraCols && (
+                        <td className="wb-num">{formatInt(filteredModels.reduce((s, r) => s + r.cutQty, 0))}</td>
+                      )}
                       <td className="wb-num">{formatInt(filteredModels.reduce((s, r) => s + r.producedQty, 0))}</td>
-                      <td className="wb-num">
-                        {(() => {
-                          const total = filteredModels.reduce((s, r) => s + r.adjustmentNetQty, 0);
-                          return `${total > 0 ? '+' : ''}${formatInt(total)}`;
-                        })()}
-                      </td>
+                      {showExtraCols && (
+                        <td className="wb-num">
+                          {(() => {
+                            const total = filteredModels.reduce((s, r) => s + r.adjustmentNetQty, 0);
+                            return `${total > 0 ? '+' : ''}${formatInt(total)}`;
+                          })()}
+                        </td>
+                      )}
                       <td className="wb-num">{formatInt(filteredModels.reduce((s, r) => s + r.dispatchedQty, 0))}</td>
                       <td className="wb-num">{formatInt(filteredModels.reduce((s, r) => s + r.remainingQty, 0))}</td>
-                      <td className="wb-num">
-                        +{formatInt(filteredModels.reduce((s, r) => s + r.periodProducedQty, 0))} / −{formatInt(filteredModels.reduce((s, r) => s + r.periodDispatchedQty, 0))}
-                      </td>
-                      <td colSpan={2} />
+                      {showExtraCols && (
+                        <td className="wb-num">
+                          +{formatInt(filteredModels.reduce((s, r) => s + r.periodProducedQty, 0))} / −{formatInt(filteredModels.reduce((s, r) => s + r.periodDispatchedQty, 0))}
+                        </td>
+                      )}
+                      <td />
                     </tr>
                   </tfoot>
                 )}
               </table>
             </div>
+
+            {/* Subtle period info link at bottom instead of confusing top filter bar */}
+            {summary && (
+              <div className="wb-period-strip" style={{ marginTop: 12, marginBottom: 0 }}>
+                <div className="wb-toolbar-group" style={{ fontSize: 13 }}>
+                  <Calendar size={14} color="var(--primary)" />
+                  <span>
+                    Tanlangan oraliq ({formatDateUz(periodFrom)} — {formatDateUz(periodTo)}):
+                    {' '}Tikildi <strong style={{ color: '#2563eb' }}>+{formatInt(summary.periodProducedQty)}</strong>
+                    {' · '}Chiqdi <strong style={{ color: '#b45309' }}>−{formatInt(summary.periodDispatchedQty)}</strong>
+                    {' · '}Tuzatish <strong>{summary.periodAdjustQty > 0 ? '+' : ''}{formatInt(summary.periodAdjustQty)}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  onClick={() => setTab('stats')}
+                >
+                  <span>Statistika</span>
+                  <ArrowRight size={13} />
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           /* Monthly & Yearly Statistics */
           <>
+            <div className="wb-card">
+              <div className="wb-period-strip" style={{ marginBottom: 0 }}>
+                <div className="wb-toolbar-group">
+                  <Calendar size={15} color="var(--primary)" />
+                  <strong>Oraliq tekshiruvi:</strong>
+                  <CustomDatePicker
+                    value={periodFrom}
+                    onChange={setPeriodFrom}
+                    size="sm"
+                    style={{ width: 152 }}
+                    ariaLabel="Boshlanish sanasi"
+                    required
+                  />
+                  <span>—</span>
+                  <CustomDatePicker
+                    value={periodTo}
+                    onChange={setPeriodTo}
+                    size="sm"
+                    style={{ width: 152 }}
+                    ariaLabel="Tugash sanasi"
+                    required
+                  />
+                </div>
+                <div className="wb-toolbar-group" style={{ fontSize: 13.5 }}>
+                  <span>Tikildi: <strong style={{ color: '#2563eb' }}>+{formatInt(summary?.periodProducedQty)}</strong></span>
+                  <span>·</span>
+                  <span>Chiqdi: <strong style={{ color: '#b45309' }}>−{formatInt(summary?.periodDispatchedQty)}</strong></span>
+                  <span>·</span>
+                  <span>Tuzatish: <strong>{(summary?.periodAdjustQty || 0) > 0 ? '+' : ''}{formatInt(summary?.periodAdjustQty)}</strong></span>
+                </div>
+              </div>
+            </div>
+
             <div className="wb-card">
               <div className="wb-card-header">
                 <h2>Yillik statistika</h2>
@@ -813,13 +963,16 @@ export const IshSonlariView: React.FC = () => {
         </div>
       )}
 
-      {/* Adjustment / Opening Balance Modal */}
+      {/* Visual Adjustment / Opening Balance Modal */}
       {adjustTarget && (
         <div className="wb-modal-backdrop" onClick={() => !adjustBusy && setAdjustTarget(null)}>
           <div className="wb-modal" onClick={(e) => e.stopPropagation()}>
             <form onSubmit={(e) => void submitAdjust(e)}>
               <div className="wb-modal-header">
-                <h3>Tuzatish — {adjustTarget.name}</h3>
+                <div>
+                  <h3>Qoldiqni tuzatish — {adjustTarget.name}</h3>
+                  <div className="wb-subtitle">Barcha tuzatishlar tarixda sababi bilan saqlanadi</div>
+                </div>
                 <button
                   type="button"
                   className="wb-btn wb-btn-sm"
@@ -829,88 +982,103 @@ export const IshSonlariView: React.FC = () => {
                   <X size={15} />
                 </button>
               </div>
-              <div className="wb-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="wb-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {adjustError && (
                   <div className="wb-alert wb-alert-error" style={{ marginBottom: 0 }}>
                     <AlertTriangle size={15} />
                     <span>{adjustError}</span>
                   </div>
                 )}
-                <div className="wb-period-strip" style={{ marginBottom: 0 }}>
-                  <span>Hozirgi qoldiq:</span>
-                  <strong style={{ color: '#047857', fontSize: 15 }}>
-                    {formatInt(adjustTarget.remainingQty)} dona
-                  </strong>
+
+                <div className="wb-field">
+                  <label>Nima qilmoqchisiz?</label>
+                  <div className="wb-kind-grid">
+                    {KIND_CARDS.map((card) => (
+                      <button
+                        key={card.kind}
+                        type="button"
+                        className={`wb-kind-card ${adjustKind === card.kind ? 'active' : ''}`}
+                        onClick={() => setAdjustKind(card.kind)}
+                      >
+                        <strong>{card.title}</strong>
+                        <span>{card.desc}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
                 <div className="wb-meta-grid-2">
                   <div className="wb-field">
-                    <label>Amal turi <span className="wb-req">*</span></label>
-                    <select
-                      className="wb-select"
-                      value={adjustKind}
-                      onChange={(e) => setAdjustKind(e.target.value as AdjustmentKind)}
-                    >
-                      {(Object.keys(ADJUSTMENT_KIND_LABELS) as AdjustmentKind[]).map((k) => (
-                        <option key={k} value={k}>{ADJUSTMENT_KIND_LABELS[k]}</option>
-                      ))}
-                    </select>
+                    <label>Sana <span className="wb-req">*</span></label>
+                    <CustomDatePicker
+                      value={adjustDate}
+                      onChange={setAdjustDate}
+                      required
+                      ariaLabel="Tuzatish sanasi"
+                    />
                   </div>
                   <div className="wb-field">
-                    <label>Sana <span className="wb-req">*</span></label>
+                    <label>Miqdor (dona) <span className="wb-req">*</span></label>
                     <input
-                      type="date"
+                      type="number"
+                      min={adjustKind === 'RETURN' || adjustKind === 'DEFECT_WRITEOFF' ? 1 : undefined}
+                      step="1"
                       className="wb-input"
-                      value={adjustDate}
-                      onChange={(e) => setAdjustDate(e.target.value)}
+                      value={adjustQty}
+                      onChange={(e) => setAdjustQty(e.target.value)}
+                      placeholder={adjustKind === 'OPENING_BALANCE' ? '-1500 yoki 500' : '100'}
                       required
                     />
                   </div>
                 </div>
-                <div className="wb-field">
-                  <label>
-                    Miqdor (dona) <span className="wb-req">*</span>
-                    {adjustKind === 'OPENING_BALANCE' || adjustKind === 'ADJUST' ? (
-                      <span className="wb-muted" style={{ fontWeight: 400 }}> — ayirish uchun minus (-) yozing</span>
-                    ) : adjustKind === 'DEFECT_WRITEOFF' ? (
-                      <span className="wb-muted" style={{ fontWeight: 400 }}> — musbat son kiriting (qoldiqdan ayriladi)</span>
-                    ) : (
-                      <span className="wb-muted" style={{ fontWeight: 400 }}> — musbat son kiriting (qoldiqqa qo‘shiladi)</span>
-                    )}
-                  </label>
-                  <input
-                    type="number"
-                    min={adjustKind === 'RETURN' || adjustKind === 'DEFECT_WRITEOFF' ? 1 : undefined}
-                    step="1"
-                    className="wb-input"
-                    value={adjustQty}
-                    onChange={(e) => setAdjustQty(e.target.value)}
-                    placeholder={adjustKind === 'OPENING_BALANCE' ? 'Masalan: -1500 yoki 500' : 'Masalan: 100'}
-                    required
-                  />
+                <div className="wb-muted" style={{ fontSize: 12, marginTop: -6 }}>
+                  {activeKindMeta.signHint}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-                  <div className="wb-field">
-                    <label>Partiya (ixtiyoriy)</label>
-                    <input className="wb-input" value={adjustParty} onChange={(e) => setAdjustParty(e.target.value)} />
-                  </div>
-                  <div className="wb-field">
-                    <label>Rang (ixtiyoriy)</label>
-                    <input className="wb-input" value={adjustColor} onChange={(e) => setAdjustColor(e.target.value)} />
-                  </div>
-                  <div className="wb-field">
-                    <label>Razmer (ixtiyoriy)</label>
-                    <input className="wb-input" value={adjustSize} onChange={(e) => setAdjustSize(e.target.value)} />
-                  </div>
+
+                <div className="wb-preview-equation">
+                  <span>
+                    Hozirgi qoldiq: <strong>{formatInt(adjustTarget.remainingQty)}</strong>
+                  </span>
+                  {previewDelta !== null && (
+                    <>
+                      <span style={{ color: previewDelta > 0 ? '#047857' : '#dc2626', fontWeight: 800 }}>
+                        {previewDelta > 0 ? '+' : ''}{formatInt(previewDelta)}
+                      </span>
+                      <span>
+                        → Yangi qoldiq:{' '}
+                        <strong style={{ color: adjustTarget.remainingQty + previewDelta < 0 ? '#dc2626' : '#047857', fontSize: 15 }}>
+                          {formatInt(adjustTarget.remainingQty + previewDelta)} dona
+                        </strong>
+                      </span>
+                    </>
+                  )}
                 </div>
+
                 <div className="wb-field">
                   <label>Sabab / Izoh <span className="wb-req">*</span></label>
                   <textarea
                     className="wb-textarea"
+                    style={{ minHeight: 58 }}
                     value={adjustReason}
                     onChange={(e) => setAdjustReason(e.target.value)}
-                    placeholder="Masalan: Tizim ishga tushguncha chiqib ketgan yuklar"
+                    placeholder="Masalan: Dastur ishga tushguncha chiqib ketgan yuklar"
                     required
                   />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)', gap: 8 }}>
+                  <div className="wb-field">
+                    <label>Partiya</label>
+                    <input className="wb-input" placeholder="ixtiyoriy" value={adjustParty} onChange={(e) => setAdjustParty(e.target.value)} />
+                  </div>
+                  <div className="wb-field">
+                    <label>Rang</label>
+                    <input className="wb-input" placeholder="ixtiyoriy" value={adjustColor} onChange={(e) => setAdjustColor(e.target.value)} />
+                  </div>
+                  <div className="wb-field">
+                    <label>Razmer</label>
+                    <input className="wb-input" placeholder="ixtiyoriy" value={adjustSize} onChange={(e) => setAdjustSize(e.target.value)} />
+                  </div>
                 </div>
               </div>
               <div className="wb-modal-footer">

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { CustomDatePicker } from '../../../components/ui/CustomDatePicker';
 import { Alerts, useAction, type WarehouseContext } from '../WarehouseView';
 import { formatKg, todayIso, warehouseCall } from '../warehouseApi';
 
@@ -30,8 +31,8 @@ export const ConsumptionTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => 
     <>
       <div className="wh-card">
         <div className="wh-row">
-          <label className="wh-field"><span>Dan</span><input className="wh-input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label className="wh-field"><span>Gacha</span><input className="wh-input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+          <div className="wh-field" style={{ minWidth: 155 }}><span>Dan</span><CustomDatePicker value={from} onChange={setFrom} required ariaLabel="Dan" /></div>
+          <div className="wh-field" style={{ minWidth: 155 }}><span>Gacha</span><CustomDatePicker value={to} onChange={setTo} required ariaLabel="Gacha" /></div>
           {data && <div className="wh-total" style={{ margin: 0 }}><div>Jami sarf<b>{formatKg(data.totalKg)}</b></div></div>}
         </div>
         <div className="wh-muted" style={{ fontSize: 12, marginTop: 6 }}>

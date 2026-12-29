@@ -6,6 +6,8 @@ import {
   formatDateUz,
   formatInt,
   formatMoney,
+  formatPackLabelDisplay,
+  groupItemsByPack,
   newOpId,
   splitUzPlate,
   waybillCall,
@@ -36,7 +38,11 @@ function buildCopyHtml(waybill: WaybillRecord, copyLabel: string, reprintBadge: 
       <td class="ctr">${escapeHtml(it.partyNumber || '—')}</td>
       <td class="ctr">${escapeHtml(it.color || '—')}</td>
       <td class="ctr">${escapeHtml(it.size || '—')}</td>
-      <td class="num">${it.packCount !== null && it.packCount !== undefined ? escapeHtml(it.packCount) : '—'}</td>
+      <td class="${it.packLabel ? 'ctr' : 'num'}">${
+        it.packLabel
+          ? `<span class="pack-chip">${escapeHtml(formatPackLabelDisplay(it.packLabel))}</span>`
+          : (it.packCount !== null && it.packCount !== undefined ? escapeHtml(it.packCount) : '—')
+      }</td>
       <td class="num bold">${formatInt(it.qty)}</td>
       ${showPrices ? `
         <td class="num">${it.unitPrice !== null && it.unitPrice !== undefined ? formatMoney(it.unitPrice, waybill.currency) : '—'}</td>
@@ -45,6 +51,24 @@ function buildCopyHtml(waybill: WaybillRecord, copyLabel: string, reprintBadge: 
       <td>${escapeHtml(it.note || '')}</td>
     </tr>
   `).join('');
+
+  const packGroups = groupItemsByPack(items);
+  const packGroupsHtml = packGroups.length > 0
+    ? `
+      <div class="pack-groups-box">
+        <div class="pack-groups-title">Qoplar tarkibi (${packGroups.length} ta umumiy qop)</div>
+        ${packGroups.map((g) => `
+          <div class="pack-group-line">
+            <span class="pack-chip">${escapeHtml(g.displayLabel)}</span>
+            <span>${g.items.map((it) => {
+              const meta = [it.color, it.size].filter(Boolean).join(', ');
+              return `${escapeHtml(it.modelName)}${meta ? ` (${escapeHtml(meta)})` : ''} — ${formatInt(it.qty)}`;
+            }).join(' · ')} <strong>(jami ${formatInt(g.totalQty)} dona)</strong></span>
+          </div>
+        `).join('')}
+      </div>
+    `
+    : '';
 
   const plate = splitUzPlate(waybill.vehicleNumber);
   const plateHtml = plate.isUz
@@ -97,7 +121,7 @@ function buildCopyHtml(waybill: WaybillRecord, copyLabel: string, reprintBadge: 
             <th style="width:56px">Partiya</th>
             <th style="width:68px">Rang</th>
             <th style="width:52px">Razmer</th>
-            <th style="width:62px">Qop/Pach.</th>
+            <th style="width:74px">Qop №/Soni</th>
             <th style="width:62px">Dona</th>
             ${showPrices ? `<th style="width:88px">Narx</th><th style="width:98px">Summa</th>` : ''}
             <th style="width:110px">Izoh</th>
@@ -110,13 +134,15 @@ function buildCopyHtml(waybill: WaybillRecord, copyLabel: string, reprintBadge: 
           <tr>
             <td></td>
             <td colspan="4">Jami (${waybill.itemCount} qator)</td>
-            <td class="num">${waybill.totalPacks !== null && waybill.totalPacks !== undefined ? escapeHtml(waybill.totalPacks) : '—'}</td>
+            <td class="num">${waybill.totalPacks !== null && waybill.totalPacks !== undefined ? `${escapeHtml(waybill.totalPacks)} ta` : '—'}</td>
             <td class="num">${formatInt(waybill.totalQty)}</td>
             ${showPrices ? `<td></td><td class="num">${waybill.totalAmount !== null ? formatMoney(waybill.totalAmount, waybill.currency) : '—'}</td>` : ''}
             <td></td>
           </tr>
         </tfoot>
       </table>
+
+      ${packGroupsHtml}
 
       <div class="signs-row">
         <div class="sign-box">
@@ -300,6 +326,34 @@ function buildFullHtmlDoc(waybill: WaybillRecord, reprintBadge: string, isDraft:
       .items-table tfoot td {
         background: #f1f5f9;
         font-weight: bold;
+      }
+      .pack-chip {
+        display: inline-block;
+        border: 1px solid #334155;
+        background: #f1f5f9;
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-size: 8.5pt;
+        font-weight: bold;
+        white-space: nowrap;
+      }
+      .pack-groups-box {
+        margin-top: 8px;
+        border: 1px solid #000;
+        padding: 6px 8px;
+        font-size: 9pt;
+        background: #f8fafc;
+      }
+      .pack-groups-title {
+        font-weight: bold;
+        margin-bottom: 4px;
+      }
+      .pack-group-line {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin-top: 3px;
+        line-height: 1.35;
       }
       .ctr { text-align: center; }
       .num { text-align: right; white-space: nowrap; }

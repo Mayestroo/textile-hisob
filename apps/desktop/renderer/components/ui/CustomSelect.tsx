@@ -1,9 +1,13 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Check } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronDown, Search } from 'lucide-react';
+import './controls.css';
 
 export interface CustomSelectOption {
   value: string;
   label: string;
+  sublabel?: string;
+  disabled?: boolean;
 }
 
 export interface CustomSelectProps {
@@ -25,6 +29,7 @@ export interface CustomSelectProps {
   align?: 'left' | 'right';
   maxMenuWidth?: string;
   optionStyle?: React.CSSProperties;
+  searchable?: boolean;
 }
 
 export const CustomSelect: React.FC<CustomSelectProps> = ({
@@ -35,7 +40,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   style,
   buttonStyle,
   menuStyle,
-  minWidth = '130px',
+  minWidth = '0px',
   width,
   className,
   title,
@@ -44,49 +49,132 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   size = 'md',
   variant = 'default',
   align = 'left',
-  maxMenuWidth,
-  optionStyle
+  maxMenuWidth = '420px',
+  optionStyle,
+  searchable
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlightIdx, setHighlightIdx] = useState(-1);
+  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left: number; minWidth: number; maxWidth: number }>({
+    top: 0,
+    left: 0,
+    minWidth: 160,
+    maxWidth: 420
+  });
+
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const selectedOption = options.find((o) => o.value === value);
   const displayLabel = selectedOption ? selectedOption.label : placeholder;
+  const showSearch = searchable ?? options.length > 10;
+
+  const filteredOptions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) =>
+      o.label.toLowerCase().includes(q)
+      || (o.sublabel ? o.sublabel.toLowerCase().includes(q) : false)
+    );
+  }, [options, query]);
+
+  const updatePosition = () => {
+    const el = buttonRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const maxW = Math.min(window.innerWidth - 20, Number.parseInt(maxMenuWidth, 10) || 420);
+    let left = align === 'right' ? Math.max(10, rect.right - Math.max(rect.width, 180)) : rect.left;
+    if (left + Math.min(maxW, Math.max(rect.width, 180)) > window.innerWidth - 10) {
+      left = Math.max(10, window.innerWidth - 10 - Math.max(rect.width, 180));
+    }
+
+    setCoords({
+      top: openUp ? undefined : rect.bottom + 5,
+      bottom: openUp ? window.innerHeight - rect.top + 5 : undefined,
+      left,
+      minWidth: Math.max(rect.width, 130),
+      maxWidth: maxW
+    });
+  };
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+    if (showSearch) {
+      setTimeout(() => searchInputRef.current?.focus(), 10);
+    }
+    const idx = options.findIndex((o) => o.value === value);
+    setHighlightIdx(idx >= 0 ? idx : 0);
+  }, [isOpen, value, options.length, showSearch]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setIsOpen(false);
+      setQuery('');
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+        setQuery('');
+        buttonRef.current?.focus();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightIdx((prev) => Math.min(filteredOptions.length - 1, prev + 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightIdx((prev) => Math.max(0, prev - 1));
+      } else if (e.key === 'Enter' && document.activeElement !== buttonRef.current) {
+        const picked = filteredOptions[highlightIdx];
+        if (picked && !picked.disabled) {
+          e.preventDefault();
+          onChange(picked.value);
+          setIsOpen(false);
+          setQuery('');
+        }
+      }
     };
+    const handleScrollOrResize = () => updatePosition();
+
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
     };
-  }, [isOpen]);
+  }, [isOpen, filteredOptions, highlightIdx, onChange]);
 
-  const height = size === 'sm' ? '32px' : '35px';
-  const borderRadius = variant === 'pill' ? '9999px' : '8px';
+  const btnClasses = [
+    'ui-select-btn',
+    size === 'sm' ? 'sm' : '',
+    variant === 'pill' ? 'pill' : '',
+    isOpen ? 'open' : ''
+  ].filter(Boolean).join(' ');
 
   return (
     <div
       ref={containerRef}
-      className={`custom-select-container ${className || ''}`}
+      className={`ui-select-wrap custom-select-container ${className || ''}`}
       style={{
-        position: 'relative',
-        display: 'inline-block',
         minWidth: width ? undefined : minWidth,
-        width: width || undefined,
-        userSelect: 'none',
+        width: width || '100%',
         ...style
       }}
     >
+      {/* Hidden native select preserves label association & test compatibility */}
       <select
         aria-label={ariaLabel || title}
         value={value}
@@ -108,113 +196,100 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         }}
       >
         {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
+          <option key={opt.value} value={opt.value} disabled={opt.disabled}>
             {opt.label}
           </option>
         ))}
       </select>
+
       <button
+        ref={buttonRef}
         type="button"
         title={title}
         disabled={disabled}
-        onClick={() => !disabled && setIsOpen(!isOpen)}
-        style={{
-          width: '100%',
-          height,
-          padding: '0 10px 0 12px',
-          backgroundColor: 'var(--bg-surface, #ffffff)',
-          border: isOpen ? '1px solid var(--primary, #059669)' : '1px solid var(--border-subtle, #e2e8f0)',
-          borderRadius,
-          fontSize: '15px',
-          fontWeight: 600,
-          color: 'var(--text-primary, #0f172a)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '6px',
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.6 : 1,
-          boxShadow: isOpen ? '0 0 0 3px rgba(16, 185, 129, 0.15)' : 'none',
-          transition: 'all 0.15s ease',
-          outline: 'none',
-          ...buttonStyle
+        className={btnClasses}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => {
+          if (disabled) return;
+          setIsOpen((prev) => {
+            if (prev) setQuery('');
+            return !prev;
+          });
         }}
+        style={buttonStyle}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span className={`ui-select-label ${!selectedOption ? 'placeholder' : ''}`}>
           {displayLabel}
         </span>
-        <ChevronDown
-          size={14}
-          style={{
-            color: 'var(--text-muted, #64748b)',
-            flexShrink: 0,
-            transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-            transition: 'transform 0.15s ease'
-          }}
-        />
+        <ChevronDown size={15} className={`ui-select-chevron ${isOpen ? 'open' : ''}`} />
       </button>
 
-      {isOpen && (
+      {isOpen && createPortal(
         <div
+          ref={menuRef}
+          className="ui-popover-portal"
+          role="listbox"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: align === 'right' ? 'auto' : 0,
-            right: align === 'right' ? 0 : 'auto',
-            minWidth: '100%',
-            width: 'max-content',
-            maxWidth: maxMenuWidth || '420px',
-            zIndex: 1300,
-            backgroundColor: 'var(--bg-surface, #ffffff)',
-            border: '1px solid var(--border-subtle, #e2e8f0)',
-            borderRadius: '10px',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.08)',
-            maxHeight: '260px',
-            overflowY: 'auto',
-            padding: '4px',
+            top: coords.top,
+            bottom: coords.bottom,
+            left: coords.left,
+            minWidth: coords.minWidth,
+            maxWidth: coords.maxWidth,
             ...menuStyle
           }}
         >
-          {options.map((opt) => {
-            const isSelected = opt.value === value;
-            return (
-              <div
-                key={opt.value}
-                onClick={() => {
-                  onChange(opt.value);
-                  setIsOpen(false);
+          {showSearch && (
+            <div className="ui-select-search">
+              <Search size={14} style={{ color: 'var(--text-muted, #94a3b8)', flexShrink: 0 }} />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlightIdx(0);
                 }}
-                style={{
-                  padding: size === 'sm' ? '7px 12px' : '8px 14px',
-                  borderRadius: '6px',
-                  fontSize: buttonStyle?.fontSize || (size === 'sm' ? '15px' : '17px'),
-                  fontWeight: isSelected ? 700 : 500,
-                  color: isSelected ? 'var(--primary, #059669)' : 'var(--text-primary, #0f172a)',
-                  backgroundColor: isSelected ? 'var(--primary-light, #ecfdf5)' : 'transparent',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.1s ease',
-                  marginBottom: '2px',
-                  ...optionStyle
-                }}
-                onMouseEnter={(e) => {
-                  if (!isSelected) e.currentTarget.style.backgroundColor = 'var(--bg-surface-subtle, #f8fafc)';
-                }}
-                onMouseLeave={(e) => {
-                  if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent';
-                }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {opt.label}
-                </span>
-                {isSelected && <Check size={14} style={{ color: 'var(--primary, #059669)', flexShrink: 0 }} />}
-              </div>
-            );
-          })}
-        </div>
+                placeholder="Qidirish..."
+              />
+            </div>
+          )}
+          <div className="ui-select-list">
+            {filteredOptions.length === 0 ? (
+              <div className="ui-select-empty">Topilmadi</div>
+            ) : (
+              filteredOptions.map((opt, idx) => {
+                const isSelected = opt.value === value;
+                const isHighlighted = idx === highlightIdx;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={opt.disabled}
+                    className={`ui-select-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
+                    style={optionStyle}
+                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onClick={() => {
+                      if (opt.disabled) return;
+                      onChange(opt.value);
+                      setIsOpen(false);
+                      setQuery('');
+                    }}
+                  >
+                    <span className="ui-select-option-text">
+                      <span className="ui-select-option-main">{opt.label}</span>
+                      {opt.sublabel && <span className="ui-select-option-sub">{opt.sublabel}</span>}
+                    </span>
+                    {isSelected && <Check size={14} style={{ color: 'var(--primary, #047857)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

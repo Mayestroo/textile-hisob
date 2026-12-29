@@ -1,8 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   Download, Database, Users, ShieldAlert,
-  Clock, Code2, Sun, Moon, RefreshCw, ChevronLeft, ChevronRight,
-  Wallet
+  Clock, Code2, Sun, Moon, RefreshCw, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
@@ -45,8 +44,6 @@ export const TitleBar: React.FC = () => {
   const selectedArchiveData = useWorkbookStore((s) => s.selectedArchiveData);
   const loadArchivedPeriod = useWorkbookStore((s) => s.loadArchivedPeriod);
   const exportExcel = useWorkbookStore((s) => s.exportExcel);
-  const addNotification = useWorkbookStore((s) => s.addNotification);
-  const saveToDisk = useWorkbookStore((s) => s.saveToDisk);
   const isServerConnected = useWorkbookStore((s) => s.isServerConnected);
   const isSaving = useWorkbookStore((s) => s.isSaving);
   const pendingSyncChanges = useSyncStore((s) => s.pendingChanges);
@@ -83,13 +80,6 @@ export const TitleBar: React.FC = () => {
   });
   const isSyncHealthy = isServerConnected && pendingSyncChanges === 0 && failedSyncChanges === 0;
   const syncHasFailures = failedSyncChanges > 0;
-
-  const handleSave = async () => {
-    const saved = await saveToDisk(undefined, { forceBackup: true });
-    if (saved) {
-      addNotification('success', 'Diskka Saqlandi', 'Barcha ma\'lumotlar diskdagi bazaga saqlandi.');
-    }
-  };
 
   const isLicActive = licenseStatus?.isActivated;
   const orderedPeriods = useMemo(() => {
@@ -155,24 +145,20 @@ export const TitleBar: React.FC = () => {
       <div className="excel-title-left">
         {/* Brand Logo & Name */}
         <div className="titlebar-brand">
-          <div className="titlebar-brand-icon">
-            <Wallet size={18} strokeWidth={2.4} />
-          </div>
-          <div className="titlebar-brand-text">
-            <span className="titlebar-brand-title">Oylik</span>
-            <span className="titlebar-brand-subtitle">hisobot</span>
-          </div>
+          <img
+            src="./android-chrome-192x192.png"
+            alt="Novda"
+            className="titlebar-brand-logo"
+            draggable={false}
+          />
+          <span className="titlebar-brand-title">Novda Hisob</span>
         </div>
         {isLicActive && licenseStatus?.companyName && (
           <span
             data-testid="active-company-name"
             title={`Faol korxona: ${licenseStatus.companyName}`}
             aria-label={`Faol korxona: ${licenseStatus.companyName}`}
-            style={{
-              maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              color: 'var(--text-muted)', fontSize: '12px', fontWeight: 650,
-              padding: '4px 9px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-full)'
-            }}
+            className="titlebar-company-chip"
           >
             {licenseStatus.companyName}
           </span>
@@ -212,83 +198,64 @@ export const TitleBar: React.FC = () => {
         </div>
       </div>
 
-      <div className="excel-title-right" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        {/* Subtle Utility Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <div className="excel-title-right">
+        {/* Subtle Utility Icon Group */}
+        <div className="titlebar-utility-group">
           <button
+            type="button"
             onClick={toggleTheme}
             className="titlebar-utility-btn"
             title={theme === 'dark' ? "Yorug' (Light) rejimga o'tish" : "Tungi (Dark) rejimga o'tish"}
           >
-            {theme === 'dark' ? <Sun size={14} color="#fde047" /> : <Moon size={14} />}
+            {theme === 'dark' ? <Sun size={15} color="#fde047" /> : <Moon size={15} />}
           </button>
 
           {canViewWorkers && (
             <button
+              type="button"
               onClick={() => openModal({ type: 'worker_manager' })}
               className="titlebar-utility-btn"
               title={`Ishchilar ro'yxati (${workersCount})`}
             >
-              <Users size={14} />
+              <Users size={15} />
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => openModal({ type: 'backup_manager' })}
             className="titlebar-utility-btn"
             title="Zaxiralar va Baza tarixi"
           >
-            <Database size={14} />
+            <Database size={15} />
           </button>
 
           <button
+            type="button"
             onClick={() => openModal({ type: 'developer_info' })}
             className="titlebar-utility-btn"
             title="Dasturchi bilan bog'lanish"
           >
-            <Code2 size={14} />
+            <Code2 size={15} />
           </button>
-
-          {/* License badge if trial or blocked */}
-          {(!isLicActive || licenseStatus?.isTrial || licenseStatus?.isBlocked) && (
-            <div
-              onClick={() => openModal({ type: 'license_activation' })}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '14px',
-                padding: '4px 8px',
-                borderRadius: 'var(--radius-full)',
-                cursor: 'pointer',
-                fontWeight: 600,
-                background: licenseStatus?.isBlocked ? 'rgba(239, 68, 68, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                color: licenseStatus?.isBlocked ? '#fca5a5' : '#7dd3fc',
-                border: `1px solid ${licenseStatus?.isBlocked ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.35)'}`
-              }}
-              title="Litsenziya holati"
-            >
-              {licenseStatus?.isBlocked ? <ShieldAlert size={12} /> : <Clock size={12} />}
-              <span>{licenseStatus?.isBlocked ? 'BLOKLANGAN' : countdown ? countdown.formattedClock : 'Sinov'}</span>
-            </div>
-          )}
 
           {/* Update dot if available */}
           {availableUpdate && (
             <button
+              type="button"
               onClick={() => openModal({ type: 'app_update' })}
               className="titlebar-utility-btn"
               style={{ position: 'relative', color: '#10b981' }}
               title={`Yangi versiya: v${availableUpdate.version}`}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={15} />
               <span
                 style={{
                   position: 'absolute',
-                  top: '2px',
-                  right: '2px',
-                  width: '6px',
-                  height: '6px',
+                  top: '5px',
+                  right: '5px',
+                  width: '7px',
+                  height: '7px',
                   backgroundColor: '#10b981',
                   borderRadius: '50%'
                 }}
@@ -297,12 +264,26 @@ export const TitleBar: React.FC = () => {
           )}
         </div>
 
+        {/* License badge if trial or blocked */}
+        {(!isLicActive || licenseStatus?.isTrial || licenseStatus?.isBlocked) && (
+          <div
+            onClick={() => openModal({ type: 'license_activation' })}
+            className={`titlebar-license-pill ${licenseStatus?.isBlocked ? 'blocked' : ''}`}
+            title="Litsenziya holati"
+          >
+            {licenseStatus?.isBlocked ? <ShieldAlert size={13} /> : <Clock size={13} />}
+            <span>{licenseStatus?.isBlocked ? 'BLOKLANGAN' : countdown ? countdown.formattedClock : 'Sinov'}</span>
+          </div>
+        )}
+
+        <span className="titlebar-divider" aria-hidden="true" />
+
         {/* Real-time Connection Status & Offline Queue */}
         <ConnectionStatus />
 
-        {/* Status Pill: ● Sinxronlangan */}
+        {/* Neutral compact status chip (avoids duplicate loud green pill) */}
         <div
-          className="titlebar-status-pill"
+          className={`titlebar-status-pill ${syncHasFailures ? 'error' : isSyncHealthy ? 'healthy' : 'warn'}`}
           title={databaseRuntimeMode === 'sync'
             ? `Lokal SQLite · ${databaseStatusLabel}`
             : isServerConnected
@@ -314,34 +295,24 @@ export const TitleBar: React.FC = () => {
           <span
             className="titlebar-status-dot"
             style={{
-              backgroundColor: syncHasFailures ? '#ef4444' : isSyncHealthy ? '#22c55e' : '#f59e0b'
+              backgroundColor: syncHasFailures ? '#ef4444' : isSyncHealthy ? '#16a34a' : '#f59e0b'
             }}
           />
           <span>{databaseStatusLabel || 'Sinxronlangan'}</span>
         </div>
 
-        {/* Excel Button: ⤓ Excel */}
+        {/* Excel Button */}
         <button
           type="button"
           className="titlebar-excel-btn"
           title="Excel (.xlsx) yuklab olish"
           onClick={exportExcel}
         >
-          <Download size={13} strokeWidth={2.4} />
+          <Download size={14} strokeWidth={2.2} />
           <span>Excel</span>
         </button>
 
-        {/* Saqlash Button: solid dark green */}
-        <button
-          type="button"
-          className="titlebar-save-btn"
-          title="Diskdagi bazaga saqlash (Ctrl+S)"
-          onClick={handleSave}
-        >
-          <span>Saqlash</span>
-        </button>
-
-        {/* User Profile Avatar: (A) */}
+        {/* User Profile Avatar */}
         <div
           className="titlebar-avatar"
           title={`Foydalanuvchi: ${authRole === 'admin' ? 'Admin' : authRole === 'print' ? 'Chop etuvchi' : authRole === 'type' ? 'Kirituvchi' : 'Foydalanuvchi'}`}

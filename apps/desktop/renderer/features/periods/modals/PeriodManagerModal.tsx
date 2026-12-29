@@ -11,6 +11,7 @@ import {
 import { formatMoney } from '../../../engine/formulaEngine';
 import { displayedMoney, payrollDisplay } from '../../../engine/payrollDisplay';
 import { formatDateIso, formatUzbekDate, getUzbekMonthName } from '../../../utils/formatters';
+import { CustomDatePicker } from '../../../components/ui/CustomDatePicker';
 import { exportWorkbookToExcel } from '../../../engine/excelSync';
 import { SYSTEM_SHEETS } from '../../../constants/sheetConstants';
 import { getElectronApi, resolveElectronRuntimeMode } from '../../../store/runtimeMode';
@@ -524,13 +525,13 @@ export const PeriodManagerModal: React.FC = () => {
                         style={{ flex: 2, height: '38px', minWidth: '180px' }}
                         required
                       />
-                      <input
-                        type="date"
+                      <CustomDatePicker
                         value={currentEditStartDate}
-                        onChange={(e) => setCurrentEditStartDate(e.target.value)}
-                        className="period-modal-input"
-                        style={{ flex: 1, height: '38px', minWidth: '140px' }}
+                        onChange={setCurrentEditStartDate}
+                        style={{ flex: 1, minWidth: '150px' }}
+                        buttonStyle={{ height: '38px' }}
                         required
+                        ariaLabel="Joriy oy boshlanish sanasi"
                       />
                       <button
                         type="button"
@@ -629,13 +630,12 @@ export const PeriodManagerModal: React.FC = () => {
                       Yopish sanasi
                     </label>
                   </div>
-                  <input
-                    id="period-close-date"
-                    type="date"
+                  <CustomDatePicker
                     value={closeDate}
-                    onChange={(e) => handleCloseDateChange(e.target.value)}
+                    onChange={handleCloseDateChange}
                     required
-                    className="period-modal-input"
+                    ariaLabel="Yopish sanasi"
+                    buttonStyle={{ height: '42px' }}
                   />
                   <span className="period-field-hint">
                     Yangi oy yopish sanasidan keyingi kuni boshlanadi

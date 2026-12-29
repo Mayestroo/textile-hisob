@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CustomSelect } from '../../../components/ui/CustomSelect';
 import { BAUD_RATES, type useScale } from './useScale';
 
 type Scale = ReturnType<typeof useScale>;
@@ -57,21 +58,27 @@ export const ScalePanel: React.FC<{ scale: Scale }> = ({ scale }) => {
 
       {showSettings && (
         <div className="wh-row" style={{ marginTop: 10 }}>
-          <label className="wh-field" style={{ minWidth: 110 }}><span>Tezlik (baud)</span>
-            <select className="wh-select" value={settings.baudRate} onChange={(e) => scale.updateSettings({ baudRate: Number(e.target.value) })}>
-              {BAUD_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}
-            </select></label>
-          <label className="wh-field" style={{ minWidth: 110 }}><span>Format</span>
-            <select className="wh-select" value={`${settings.dataBits}${settings.parity[0].toUpperCase()}1`}
-              onChange={(e) => {
-                const value = e.target.value;
+          <div className="wh-field" style={{ minWidth: 118 }}><span>Tezlik (baud)</span>
+            <CustomSelect
+              value={String(settings.baudRate)}
+              onChange={(v) => scale.updateSettings({ baudRate: Number(v) })}
+              options={BAUD_RATES.map((rate) => ({ value: String(rate), label: String(rate) }))}
+              ariaLabel="Tezlik (baud)"
+            /></div>
+          <div className="wh-field" style={{ minWidth: 110 }}><span>Format</span>
+            <CustomSelect
+              value={`${settings.dataBits}${settings.parity[0].toUpperCase()}1`}
+              onChange={(value) => {
                 scale.updateSettings({ dataBits: value.startsWith('7') ? 7 : 8, parity: value[1] === 'E' ? 'even' : value[1] === 'O' ? 'odd' : 'none' });
-              }}>
-              <option value="8N1">8N1</option>
-              <option value="7E1">7E1</option>
-              <option value="7O1">7O1</option>
-              <option value="8E1">8E1</option>
-            </select></label>
+              }}
+              options={[
+                { value: '8N1', label: '8N1' },
+                { value: '7E1', label: '7E1' },
+                { value: '7O1', label: '7O1' },
+                { value: '8E1', label: '8E1' }
+              ]}
+              ariaLabel="Format"
+            /></div>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
             <input type="checkbox" checked={settings.reversedEquals} onChange={(e) => scale.updateSettings({ reversedEquals: e.target.checked })} />
             Teskari «=» format (XK3190 kabi indikatorlar)

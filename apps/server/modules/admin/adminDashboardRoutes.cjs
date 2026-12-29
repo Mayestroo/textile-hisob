@@ -235,7 +235,11 @@ function registerAdminDashboardRoutes(app, options = {}) {
       'admin.js': { type: 'application/javascript; charset=utf-8', file: 'scripts/admin.js' },
       'financial-intent.js': { type: 'application/javascript; charset=utf-8', file: 'scripts/financial-intent.js' },
       'IBMPlexSans[wdth,wght].ttf': { type: 'font/ttf', file: 'IBMPlexSans[wdth,wght].ttf', binary: true },
-      'Onest[wght].ttf': { type: 'font/ttf', file: 'Onest[wght].ttf', binary: true }
+      'Onest[wght].ttf': { type: 'font/ttf', file: 'Onest[wght].ttf', binary: true },
+      'inter-cyrillic-ext-wght.woff2': { type: 'font/woff2', file: 'inter-cyrillic-ext-wght.woff2', binary: true },
+      'inter-cyrillic-wght.woff2': { type: 'font/woff2', file: 'inter-cyrillic-wght.woff2', binary: true },
+      'inter-latin-ext-wght.woff2': { type: 'font/woff2', file: 'inter-latin-ext-wght.woff2', binary: true },
+      'inter-latin-wght.woff2': { type: 'font/woff2', file: 'inter-latin-wght.woff2', binary: true }
     };
     const asset = assets[request.params.asset];
     if (!asset) return reply.code(404).header('Cache-Control', 'no-store').send({ success: false, error: { code: 'ADMIN_WEBAPP_ASSET_NOT_FOUND' } });

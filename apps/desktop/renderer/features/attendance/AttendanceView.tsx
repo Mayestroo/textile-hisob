@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
 import {
   AlertTriangle,
   CalendarCheck,
@@ -2196,13 +2197,15 @@ export const AttendanceView: React.FC = () => {
                   >
                     <ChevronLeft size={16} />
                   </button>
-                  <input
-                    type="date"
-                    className="att-stepper-input"
-                    aria-label="Davomat sanasi"
+                  <CustomDatePicker
+                    ariaLabel="Davomat sanasi"
                     value={selectedDate}
-                    onChange={(e) => {
-                      if (e.target.value) setSelectedDate(e.target.value);
+                    size="sm"
+                    style={{ width: 146 }}
+                    buttonStyle={{ border: 'none', background: 'transparent', fontWeight: 700, justifyContent: 'center' }}
+                    required
+                    onChange={(val) => {
+                      if (val) setSelectedDate(val);
                     }}
                   />
                   <button

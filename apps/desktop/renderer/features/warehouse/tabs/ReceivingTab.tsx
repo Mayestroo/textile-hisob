@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Printer, Plus } from 'lucide-react';
+import { CustomSelect } from '../../../components/ui/CustomSelect';
+import { CustomDatePicker } from '../../../components/ui/CustomDatePicker';
 import { Alerts, useAction, type WarehouseContext } from '../WarehouseView';
 import {
   formatKg, newOpId, parseKgInput, STATUS_LABELS, todayIso, warehouseCall, WarehouseError, warehouseMessage,
@@ -138,8 +140,8 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
           </div>
           {showNewReceipt && (
             <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
-              <label className="wh-field"><span>Sana</span>
-                <input className="wh-input" type="date" value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} /></label>
+              <div className="wh-field"><span>Sana</span>
+                <CustomDatePicker value={receiptDate} onChange={setReceiptDate} required ariaLabel="Kirim sanasi" /></div>
               <label className="wh-field"><span>Kimdan (ta’minotchi)</span>
                 <input className="wh-input" value={supplier} maxLength={200} onChange={(e) => setSupplier(e.target.value)} /></label>
               <label className="wh-field"><span>Izoh</span>
@@ -167,11 +169,16 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
           </div>
           {showPrinter && (
             <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-              <label className="wh-field"><span>Printer</span>
-                <select className="wh-select" value={label.deviceName} onChange={(e) => updateLabel({ deviceName: e.target.value })}>
-                  <option value="">— chop etish oynasi orqali —</option>
-                  {printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}{p.isDefault ? ' (asosiy)' : ''}</option>)}
-                </select></label>
+              <div className="wh-field"><span>Printer</span>
+                <CustomSelect
+                  value={label.deviceName}
+                  onChange={(v) => updateLabel({ deviceName: v })}
+                  options={[
+                    { value: '', label: '— chop etish oynasi orqali —' },
+                    ...printers.map((p) => ({ value: p.name, label: `${p.displayName}${p.isDefault ? ' (asosiy)' : ''}` }))
+                  ]}
+                  ariaLabel="Stiker printeri"
+                /></div>
               <div className="wh-row">
                 <label className="wh-field" style={{ minWidth: 90 }}><span>Eni, mm</span>
                   <input className="wh-input" type="number" min={20} max={150} value={label.widthMm}
@@ -195,19 +202,29 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
           <h2>{receipt ? `Rulon tortish — kirim ${receipt.receiptDate}${receipt.supplier ? ` · ${receipt.supplier}` : ''}` : 'Rulon tortish'}</h2>
           <Alerts error={action.error} notice={action.notice} />
           <div className="wh-row">
-            <label className="wh-field" style={{ minWidth: 200 }}><span>Model</span>
-              <select className="wh-select" value={modelId} onChange={(e) => setModelId(e.target.value)}>
-                <option value="">— tanlang —</option>
-                {catalog.models.map((m) => <option key={m.modelId} value={m.modelId}>{m.name}</option>)}
-              </select></label>
+            <div className="wh-field" style={{ minWidth: 210 }}><span>Model</span>
+              <CustomSelect
+                value={modelId}
+                onChange={setModelId}
+                options={[
+                  { value: '', label: '— tanlang —' },
+                  ...catalog.models.map((m) => ({ value: m.modelId, label: m.name }))
+                ]}
+                ariaLabel="Model"
+              /></div>
             <label className="wh-field"><span>Rang</span>
               <input className="wh-input" list="wh-colors" value={color} maxLength={64} onChange={(e) => setColor(e.target.value)} />
               <datalist id="wh-colors">{colors.map((c) => <option key={c} value={c} />)}</datalist></label>
-            <label className="wh-field" style={{ minWidth: 180 }}><span>Mato turi</span>
-              <select className="wh-select" value={fabricTypeId} onChange={(e) => setFabricTypeId(e.target.value)}>
-                <option value="">— tanlang —</option>
-                {catalog.fabricTypes.map((t) => <option key={t.fabricTypeId} value={t.fabricTypeId}>{t.name}</option>)}
-              </select></label>
+            <div className="wh-field" style={{ minWidth: 190 }}><span>Mato turi</span>
+              <CustomSelect
+                value={fabricTypeId}
+                onChange={setFabricTypeId}
+                options={[
+                  { value: '', label: '— tanlang —' },
+                  ...catalog.fabricTypes.map((t) => ({ value: t.fabricTypeId, label: t.name }))
+                ]}
+                ariaLabel="Mato turi"
+              /></div>
             <div className="wh-row" style={{ gap: 6 }}>
               <label className="wh-field" style={{ minWidth: 150 }}><span>Yangi mato turi</span>
                 <input className="wh-input" value={newFabricType} maxLength={120} placeholder="masalan Kulirka"

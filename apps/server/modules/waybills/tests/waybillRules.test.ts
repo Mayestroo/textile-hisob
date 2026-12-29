@@ -7,6 +7,7 @@ const {
   computeWaybillTotals,
   formatWaybillNo,
   normalizeAdjustmentDelta,
+  normalizePackLabel,
   parseIsoDate,
   parseOptionalNonNegativeDecimal,
   parsePositiveInt
@@ -56,6 +57,36 @@ describe('waybillRules', () => {
     expect(withPrices.totalAmount).toBe(5000000);
     expect(withPrices.items[0].lineTotal).toBe(5000000);
     expect(withPrices.items[1].lineTotal).toBeNull();
+  });
+
+  it('counts shared bags (packLabel) once and combines cleanly with unlabeled packCount', () => {
+    expect(normalizePackLabel('  Qop   1 ')).toBe('Qop 1');
+    expect(normalizePackLabel('   ')).toBeNull();
+    expect(() => normalizePackLabel('a'.repeat(41))).toThrow();
+
+    const mixed = computeWaybillTotals([
+      { modelId: 'm1', qty: 30, packLabel: '1', packCount: 1, unitPrice: null },
+      { modelId: 'm1', qty: 40, packLabel: '1', packCount: 1, unitPrice: null },
+      { modelId: 'm2', qty: 21, packLabel: ' 1 ', packCount: null, unitPrice: null },
+      { modelId: 'm3', qty: 50, packLabel: 'Qop 2', packCount: null, unitPrice: null },
+      { modelId: 'm4', qty: 10, packLabel: null, packCount: 3, unitPrice: null }
+    ], false);
+
+    // Distinct labeled bags: "1" and "Qop 2" (2 bags) + 3 unlabeled dedicated bags = 5
+    expect(mixed.totalQty).toBe(151);
+    expect(mixed.totalPacks).toBe(5);
+    expect(mixed.items[0].packLabel).toBe('1');
+    expect(mixed.items[0].packCount).toBeNull();
+    expect(mixed.items[2].packLabel).toBe('1');
+    expect(mixed.items[4].packLabel).toBeNull();
+    expect(mixed.items[4].packCount).toBe(3);
+
+    // Case-insensitive uniqueness: "qop 1" and "QOP  1" are the same physical bag
+    const ci = computeWaybillTotals([
+      { modelId: 'm1', qty: 10, packLabel: 'qop 1', packCount: null, unitPrice: null },
+      { modelId: 'm2', qty: 15, packLabel: 'QOP  1', packCount: null, unitPrice: null }
+    ], false);
+    expect(ci.totalPacks).toBe(1);
   });
 
   it('produces deterministic SHA-256 snapshot hashes independent of key order', () => {

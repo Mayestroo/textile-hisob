@@ -13,6 +13,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney, WorkerPayrollSummary } from '../../engine/formulaEngine';
 import { displayedMoney, payrollDisplay } from '../../engine/payrollDisplay';
+import { CustomSelect } from '../../components/ui/CustomSelect';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { useAuthStore } from '../../store/authStore';
 import { formatUzbekDate } from '../../utils/formatters';
@@ -1026,21 +1027,23 @@ export const UmumiyView: React.FC = () => {
             })()}
           </p>
         </div>
-        <label className="umumiy-period-picker">
+        <div className="umumiy-period-picker">
           <span>Oy:</span>
-          <select
-            aria-label="Hisobot oyi"
+          <CustomSelect
+            ariaLabel="Hisobot oyi"
             value={viewingClosed ? viewPeriodId : currentPeriod.id}
-            onChange={(event) => { setViewPeriodId(event.target.value); setSelectedWorkerId(null); }}
-          >
-            <option value={currentPeriod.id}>{currentPeriod.name || 'Joriy oy'} (joriy)</option>
-            {closedPeriods.map((period) => (
-              <option key={period.id} value={period.id}>
-                {period.name || formatUzbekDate(period.startDate)} — yopilgan
-              </option>
-            ))}
-          </select>
-        </label>
+            size="sm"
+            width="230px"
+            options={[
+              { value: currentPeriod.id, label: `${currentPeriod.name || 'Joriy oy'} (joriy)` },
+              ...closedPeriods.map((period) => ({
+                value: period.id,
+                label: `${period.name || formatUzbekDate(period.startDate)} — yopilgan`
+              }))
+            ]}
+            onChange={(val) => { setViewPeriodId(val); setSelectedWorkerId(null); }}
+          />
+        </div>
       </div>
 
       {viewingClosed && (

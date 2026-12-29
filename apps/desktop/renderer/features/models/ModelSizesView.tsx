@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Search, ChevronDown, Plus, Copy, X, Check } from 'lucide-react';
 import { useWorkbookStore } from '../../store/workbookStore';
+import { CustomSelect } from '../../components/ui/CustomSelect';
 import { DEFAULT_BATCH_SIZES } from '../../constants/batchConstants';
 import { DEFAULT_NUMERIC_BATCH_SIZES, sortPattaSizes, isNumericPattaSize } from '../../domain/pattaSizeSystem';
 
@@ -634,23 +635,19 @@ export const ModelSizesView: React.FC<ModelSizesViewProps> = (props) => {
                 <label className="model-sizes-form-label">
                   Qaysi modeldan nusxalanadi?
                 </label>
-                <select
+                <CustomSelect
                   value={sourceModelId}
-                  onChange={(e) => setSourceModelId(e.target.value)}
-                  className="model-sizes-form-input"
-                  style={{ cursor: 'pointer' }}
-                >
-                  {models
+                  onChange={setSourceModelId}
+                  options={models
                     .filter((m) => m.id !== selectedModelId)
-                    .map((m) => {
-                      const count = getModelActiveSizes(m.id).length;
-                      return (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({count} razmer)
-                        </option>
-                      );
-                    })}
-                </select>
+                    .map((m) => ({
+                      value: m.id,
+                      label: m.name,
+                      sublabel: `${getModelActiveSizes(m.id).length} ta razmer`
+                    }))}
+                  placeholder="Modelni tanlang..."
+                  ariaLabel="Qaysi modeldan nusxalanadi"
+                />
               </div>
 
               {sourceModelId && (

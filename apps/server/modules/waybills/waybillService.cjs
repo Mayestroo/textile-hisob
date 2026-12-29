@@ -10,6 +10,7 @@ const {
   requireEntityId,
   requireText,
   optionalText,
+  normalizePackLabel,
   parsePositiveInt,
   parseOptionalNonNegativeDecimal,
   parseIsoDate,
@@ -200,6 +201,7 @@ function mapWaybillItem(row) {
     size: row.size_snapshot || null,
     qty: Number(row.qty),
     packCount: row.pack_count === null || row.pack_count === undefined ? null : Number(row.pack_count),
+    packLabel: row.pack_label || null,
     unitPrice: row.unit_price === null || row.unit_price === undefined ? null : round2(row.unit_price),
     lineTotal: row.line_total === null || row.line_total === undefined ? null : round2(row.line_total),
     note: row.note || null,
@@ -577,7 +579,14 @@ function createWaybillService(pool) {
     try {
       const resolvedMap = await resolveCanonicalModelsMap(client, companyId, [modelIdInput]);
       const model = resolvedMap.get(modelIdInput);
-      const [stock, partiesRes, sizesRes] = await Promise.all([
+      const [
+        stock,
+        partiesRes,
+        partySizesRes,
+        partyDispatchedSizesRes,
+        sizesRes,
+        modelDispatchedSizesRes
+      ] = await Promise.all([
         computeModelStockTx(client, companyId, model.modelId),
         client.query(`
           WITH ticket_by_party AS (
@@ -605,6 +614,8 @@ function createWaybillService(pool) {
           SELECT p.id AS party_record_id,
                  COALESCE(NULLIF(p.physical_party_number, ''), p.party_number) AS party_number,
                  p.color,
+                 p.sizes_json,
+                 p.size_order_json,
                  COALESCE(p.total_ish_soni, p.ish_soni, 0)::bigint AS cut_qty,
                  COALESCE(tp.produced_qty, 0)::bigint AS produced_qty,
                  COALESCE(dp.dispatched_qty, 0)::bigint AS dispatched_qty,
@@ -620,6 +631,30 @@ function createWaybillService(pool) {
           LIMIT 100
         `, [companyId, model.modelId]),
         client.query(`
+          SELECT t.party_record_id,
+                 COALESCE(NULLIF(btrim(t.size), ''), '—') AS size,
+                 SUM(t.qty)::bigint AS produced_qty
+          FROM tickets t
+          LEFT JOIN model_id_aliases a ON a.company_id = t.company_id AND a.legacy_model_id = t.model_id
+          WHERE t.company_id = $1
+            AND t.status = 'CONFIRMED'
+            AND t.party_record_id IS NOT NULL
+            AND COALESCE(a.canonical_model_id, t.model_id) = $2
+          GROUP BY t.party_record_id, COALESCE(NULLIF(btrim(t.size), ''), '—')
+        `, [companyId, model.modelId]),
+        client.query(`
+          SELECT wi.party_record_id,
+                 COALESCE(NULLIF(btrim(wi.size_snapshot), ''), '—') AS size,
+                 SUM(wi.qty)::bigint AS dispatched_qty
+          FROM waybill_items wi
+          JOIN waybills w ON w.company_id = wi.company_id AND w.waybill_id = wi.waybill_id
+          WHERE wi.company_id = $1
+            AND wi.model_id = $2
+            AND wi.party_record_id IS NOT NULL
+            AND w.status = 'ISSUED'
+          GROUP BY wi.party_record_id, COALESCE(NULLIF(btrim(wi.size_snapshot), ''), '—')
+        `, [companyId, model.modelId]),
+        client.query(`
           SELECT COALESCE(NULLIF(btrim(t.size), ''), '—') AS size,
                  SUM(t.qty)::bigint AS qty
           FROM tickets t
@@ -629,8 +664,119 @@ function createWaybillService(pool) {
             AND COALESCE(a.canonical_model_id, t.model_id) = $2
           GROUP BY COALESCE(NULLIF(btrim(t.size), ''), '—')
           ORDER BY size ASC
+        `, [companyId, model.modelId]),
+        client.query(`
+          SELECT COALESCE(NULLIF(btrim(wi.size_snapshot), ''), '—') AS size,
+                 SUM(wi.qty)::bigint AS dispatched_qty
+          FROM waybill_items wi
+          JOIN waybills w ON w.company_id = wi.company_id AND w.waybill_id = wi.waybill_id
+          WHERE wi.company_id = $1
+            AND wi.model_id = $2
+            AND w.status = 'ISSUED'
+          GROUP BY COALESCE(NULLIF(btrim(wi.size_snapshot), ''), '—')
         `, [companyId, model.modelId])
       ]);
+
+      // Group per-party ticket and dispatched quantities by size
+      const partyProducedBySize = new Map();
+      for (const row of partySizesRes.rows || []) {
+        const pid = row.party_record_id;
+        if (!pid) continue;
+        const map = partyProducedBySize.get(pid) || new Map();
+        map.set(row.size, Number(row.produced_qty || 0));
+        partyProducedBySize.set(pid, map);
+      }
+      const partyDispatchedBySize = new Map();
+      for (const row of partyDispatchedSizesRes.rows || []) {
+        const pid = row.party_record_id;
+        if (!pid) continue;
+        const map = partyDispatchedBySize.get(pid) || new Map();
+        map.set(row.size, Number(row.dispatched_qty || 0));
+        partyDispatchedBySize.set(pid, map);
+      }
+
+      const modelDispatchedBySize = new Map();
+      for (const row of modelDispatchedSizesRes.rows || []) {
+        modelDispatchedBySize.set(row.size, Number(row.dispatched_qty || 0));
+      }
+
+      const sortSizes = (names, orderArr) => {
+        const rank = new Map();
+        if (Array.isArray(orderArr)) {
+          orderArr.forEach((s, idx) => {
+            const key = String(s || '').trim();
+            if (key && !rank.has(key)) rank.set(key, idx);
+          });
+        }
+        return [...names].sort((a, b) => {
+          if (a === '—' && b !== '—') return 1;
+          if (b === '—' && a !== '—') return -1;
+          const ra = rank.has(a) ? rank.get(a) : Number.MAX_SAFE_INTEGER;
+          const rb = rank.has(b) ? rank.get(b) : Number.MAX_SAFE_INTEGER;
+          if (ra !== rb) return ra - rb;
+          return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+        });
+      };
+
+      const parties = partiesRes.rows.map((r) => {
+        const producedQty = Number(r.produced_qty || 0);
+        const dispatchedQty = Number(r.dispatched_qty || 0);
+        const prodMap = partyProducedBySize.get(r.party_record_id) || new Map();
+        const dispMap = partyDispatchedBySize.get(r.party_record_id) || new Map();
+        const cutSizesObj = (r.sizes_json && typeof r.sizes_json === 'object' && !Array.isArray(r.sizes_json))
+          ? r.sizes_json
+          : {};
+        const sizeNames = new Set([
+          ...prodMap.keys(),
+          ...dispMap.keys(),
+          ...Object.keys(cutSizesObj).map((k) => String(k || '').trim()).filter((k) => {
+            const rawCount = Number.parseInt(String(cutSizesObj[k] || 0), 10);
+            return Boolean(k) && Number.isFinite(rawCount) && rawCount > 0;
+          })
+        ]);
+        const sizes = sortSizes(sizeNames, r.size_order_json).map((sizeName) => {
+          const pQty = prodMap.get(sizeName) || 0;
+          const dQty = dispMap.get(sizeName) || 0;
+          const rawCut = Object.prototype.hasOwnProperty.call(cutSizesObj, sizeName)
+            ? Number.parseInt(String(cutSizesObj[sizeName] || 0), 10)
+            : null;
+          return {
+            size: sizeName,
+            producedQty: pQty,
+            dispatchedQty: dQty,
+            remainingQty: Math.max(0, pQty - dQty),
+            cutPattaCount: rawCut !== null && Number.isFinite(rawCut) && rawCut > 0 ? rawCut : null
+          };
+        });
+
+        return {
+          partyRecordId: r.party_record_id,
+          partyNumber: r.party_number || null,
+          color: r.color || null,
+          cutQty: Number(r.cut_qty || 0),
+          producedQty,
+          dispatchedQty,
+          remainingQty: Math.max(0, producedQty - dispatchedQty),
+          printedAt: r.printed_at || null,
+          sizes
+        };
+      });
+
+      const modelSizeNames = new Set([
+        ...(sizesRes.rows || []).map((r) => r.size),
+        ...modelDispatchedBySize.keys()
+      ]);
+      const modelProdBySize = new Map((sizesRes.rows || []).map((r) => [r.size, Number(r.qty || 0)]));
+      const sizes = sortSizes(modelSizeNames, null).map((sizeName) => {
+        const producedQty = modelProdBySize.get(sizeName) || 0;
+        const dispatchedQty = modelDispatchedBySize.get(sizeName) || 0;
+        return {
+          size: sizeName,
+          producedQty,
+          dispatchedQty,
+          remainingQty: Math.max(0, producedQty - dispatchedQty)
+        };
+      });
 
       return {
         model: {
@@ -638,19 +784,8 @@ function createWaybillService(pool) {
           name: model.name,
           ...stock
         },
-        parties: partiesRes.rows.map((r) => ({
-          partyRecordId: r.party_record_id,
-          partyNumber: r.party_number || null,
-          color: r.color || null,
-          cutQty: Number(r.cut_qty || 0),
-          producedQty: Number(r.produced_qty || 0),
-          dispatchedQty: Number(r.dispatched_qty || 0),
-          printedAt: r.printed_at || null
-        })),
-        sizes: sizesRes.rows.map((r) => ({
-          size: r.size,
-          producedQty: Number(r.qty || 0)
-        }))
+        parties,
+        sizes
       };
     } finally {
       client.release();
@@ -884,17 +1019,21 @@ function createWaybillService(pool) {
       throw waybillError('TOO_MANY_ITEMS', 400);
     }
 
-    const parsedItems = body.items.map((raw) => ({
-      rawModelId: requireEntityId(raw?.modelId, 'INVALID_MODEL_ID'),
-      partyRecordId: optionalText(raw?.partyRecordId, 'INVALID_PARTY_ID', 128),
-      partyNumber: optionalText(raw?.partyNumber, 'INVALID_PARTY_NUMBER', 64),
-      color: optionalText(raw?.color, 'INVALID_COLOR', 64),
-      size: optionalText(raw?.size, 'INVALID_SIZE', 64),
-      qty: parsePositiveInt(raw?.qty, 'INVALID_QTY'),
-      packCount: parseOptionalNonNegativeDecimal(raw?.packCount, 'INVALID_PACK_COUNT', 1_000_000),
-      unitPrice: parseOptionalNonNegativeDecimal(raw?.unitPrice, 'INVALID_PRICE', 1e12),
-      note: optionalText(raw?.note, 'INVALID_ITEM_NOTE', 300)
-    }));
+    const parsedItems = body.items.map((raw) => {
+      const packLabel = normalizePackLabel(raw?.packLabel);
+      return {
+        rawModelId: requireEntityId(raw?.modelId, 'INVALID_MODEL_ID'),
+        partyRecordId: optionalText(raw?.partyRecordId, 'INVALID_PARTY_ID', 128),
+        partyNumber: optionalText(raw?.partyNumber, 'INVALID_PARTY_NUMBER', 64),
+        color: optionalText(raw?.color, 'INVALID_COLOR', 64),
+        size: optionalText(raw?.size, 'INVALID_SIZE', 64),
+        qty: parsePositiveInt(raw?.qty, 'INVALID_QTY'),
+        packLabel,
+        packCount: packLabel ? null : parseOptionalNonNegativeDecimal(raw?.packCount, 'INVALID_PACK_COUNT', 1_000_000),
+        unitPrice: parseOptionalNonNegativeDecimal(raw?.unitPrice, 'INVALID_PRICE', 1e12),
+        note: optionalText(raw?.note, 'INVALID_ITEM_NOTE', 300)
+      };
+    });
 
     return inTransaction(pool, async (client) => {
       // 1. Idempotency replay check
@@ -986,6 +1125,7 @@ function createWaybillService(pool) {
           size: it.size,
           qty: it.qty,
           packCount: it.packCount,
+          packLabel: it.packLabel,
           unitPrice: it.unitPrice,
           lineTotal: it.lineTotal,
           note: it.note
@@ -1022,12 +1162,12 @@ function createWaybillService(pool) {
           INSERT INTO waybill_items (
             company_id, item_id, waybill_id, line_no,
             model_id, model_name_snapshot, party_record_id, party_number_snapshot,
-            color_snapshot, size_snapshot, qty, pack_count, unit_price, line_total, note
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            color_snapshot, size_snapshot, qty, pack_count, pack_label, unit_price, line_total, note
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         `, [
           companyId, crypto.randomUUID(), waybillId, it.lineNo,
           it.modelId, it.modelName, it.partyRecordId, it.partyNumber,
-          it.color, it.size, it.qty, it.packCount, it.unitPrice, it.lineTotal, it.note
+          it.color, it.size, it.qty, it.packCount, it.packLabel, it.unitPrice, it.lineTotal, it.note
         ]);
       }
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, X } from 'lucide-react';
 import { displayedMoney, payrollDisplay } from '../../../engine/payrollDisplay';
 import { formatMoney, formatUzbekDate } from '../../../utils/formatters';
+import { CustomSelect } from '../../../components/ui/CustomSelect';
 import type { ArchivedPeriodData } from '../../../store/types';
 import type { PayrollValuation, Worker } from '../../../types/workbook';
 import { ArchiveOverview } from './ArchiveOverview';
@@ -381,18 +382,28 @@ export const ArchiveViewerModal: React.FC<ArchiveViewerProps> = ({
             {tab === 'pattalar' && (
               <>
                 <div className="archive-filters">
-                  <select className="period-modal-input archive-select" value={modelFilter} aria-label="Model bo‘yicha"
-                    onChange={(event) => { setModelFilter(event.target.value); setLimit(PAGE); }}>
-                    <option value="">Barcha modellar</option>
-                    {ticketModels.map((id) => <option key={id} value={id}>{modelName.get(id) || id}</option>)}
-                  </select>
-                  <select className="period-modal-input archive-select" value={statusFilter} aria-label="Holati bo‘yicha"
-                    onChange={(event) => { setStatusFilter(event.target.value as StatusFilter); setLimit(PAGE); }}>
-                    <option value="ALL">Barcha holatlar</option>
-                    <option value="COUNTED">Hisobga olingan</option>
-                    <option value="VOIDED">Bekor qilingan</option>
-                    <option value="PENDING">Sinxronlanmagan</option>
-                  </select>
+                  <CustomSelect
+                    value={modelFilter}
+                    ariaLabel="Model bo‘yicha"
+                    width="210px"
+                    options={[
+                      { value: '', label: 'Barcha modellar' },
+                      ...ticketModels.map((id) => ({ value: id, label: modelName.get(id) || id }))
+                    ]}
+                    onChange={(val) => { setModelFilter(val); setLimit(PAGE); }}
+                  />
+                  <CustomSelect
+                    value={statusFilter}
+                    ariaLabel="Holati bo‘yicha"
+                    width="190px"
+                    options={[
+                      { value: 'ALL', label: 'Barcha holatlar' },
+                      { value: 'COUNTED', label: 'Hisobga olingan' },
+                      { value: 'VOIDED', label: 'Bekor qilingan' },
+                      { value: 'PENDING', label: 'Sinxronlanmagan' }
+                    ]}
+                    onChange={(val) => { setStatusFilter(val as StatusFilter); setLimit(PAGE); }}
+                  />
                   {dayFilter && (
                     <button type="button" className="archive-chip" onClick={() => setDayFilter('')} title="Sana filtrini olib tashlash">
                       Sana: {formatDay(dayFilter)} <X size={13} />

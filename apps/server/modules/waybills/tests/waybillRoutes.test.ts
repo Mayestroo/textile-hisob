@@ -26,6 +26,53 @@ function createMockPool() {
       if (s.includes('FROM models WHERE company_id = $1 AND id = ANY')) {
         return { rows: [{ id: 'm1', name: 'Model-1' }] };
       }
+      if (s.includes('FROM parties p') && s.includes('ticket_by_party')) {
+        return {
+          rows: [{
+            party_record_id: 'p_melanj_11',
+            party_number: '11',
+            color: 'Меланж',
+            sizes_json: { M: 1, L: 1, XL: 1 },
+            size_order_json: ['XL', 'L', 'M'],
+            cut_qty: '100',
+            produced_qty: '91',
+            dispatched_qty: '10',
+            printed_at: '2026-12-20T10:00:00Z'
+          }]
+        };
+      }
+      if (s.includes('GROUP BY t.party_record_id, COALESCE')) {
+        return {
+          rows: [
+            { party_record_id: 'p_melanj_11', size: 'M', produced_qty: '30' },
+            { party_record_id: 'p_melanj_11', size: 'L', produced_qty: '40' },
+            { party_record_id: 'p_melanj_11', size: 'XL', produced_qty: '21' }
+          ]
+        };
+      }
+      if (s.includes('GROUP BY wi.party_record_id, COALESCE')) {
+        return {
+          rows: [
+            { party_record_id: 'p_melanj_11', size: 'M', dispatched_qty: '10' }
+          ]
+        };
+      }
+      if (s.includes('GROUP BY COALESCE(NULLIF(btrim(t.size)')) {
+        return {
+          rows: [
+            { size: 'L', qty: '40' },
+            { size: 'M', qty: '30' },
+            { size: 'XL', qty: '21' }
+          ]
+        };
+      }
+      if (s.includes('GROUP BY COALESCE(NULLIF(btrim(wi.size_snapshot)')) {
+        return {
+          rows: [
+            { size: 'M', dispatched_qty: '10' }
+          ]
+        };
+      }
       if (s.includes('FROM tickets t') && s.includes('SUM(t.qty)')) {
         return { rows: [{ qty: '100' }] };
       }
@@ -94,9 +141,10 @@ function createMockPool() {
           size_snapshot: params[9],
           qty: params[10],
           pack_count: params[11],
-          unit_price: params[12],
-          line_total: params[13],
-          note: params[14],
+          pack_label: params[12],
+          unit_price: params[13],
+          line_total: params[14],
+          note: params[15],
           created_at: new Date().toISOString()
         };
         state.items.push(it);
@@ -340,6 +388,46 @@ describe('waybill HTTP routes lifecycle', () => {
       expect(r.statusCode).toBe(201);
       expect(r.json().adjustment.qtyDelta).toBe(-10);
       expect(r.json().stock.remainingQty).toBe(49);
+
+      // 11. Mixed-bag waybill (2 lines in same Qop №1 + 1 line in Qop №2 -> totalPacks = 2, NOT 3)
+      r = await app.inject({
+        method: 'POST',
+        url: '/api/waybills/create',
+        payload: {
+          ...baseBody,
+          opId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          items: [
+            { modelId: 'm1', partyRecordId: 'p_melanj_11', partyNumber: '11', color: 'Меланж', size: 'M', qty: 10, packLabel: '1', packCount: 1 },
+            { modelId: 'm1', partyRecordId: 'p_melanj_11', partyNumber: '11', color: 'Меланж', size: 'L', qty: 15, packLabel: '1', packCount: 1 },
+            { modelId: 'm1', partyRecordId: 'p_melanj_11', partyNumber: '11', color: 'Меланж', size: 'XL', qty: 5, packLabel: '2' }
+          ]
+        }
+      });
+      expect(r.statusCode).toBe(201);
+      const mixedWb = r.json().waybill;
+      expect(mixedWb.totalQty).toBe(30);
+      expect(mixedWb.totalPacks).toBe(2);
+      expect(mixedWb.items[0].packLabel).toBe('1');
+      expect(mixedWb.items[0].packCount).toBeNull();
+      expect(mixedWb.items[2].packLabel).toBe('2');
+
+      // 12. Model details returns per-party ordered sizes with remaining quantities
+      r = await app.inject({
+        method: 'GET',
+        url: '/api/waybills/models/m1/details'
+      });
+      expect(r.statusCode).toBe(200);
+      const party11 = r.json().parties[0];
+      expect(party11.partyNumber).toBe('11');
+      expect(party11.color).toBe('Меланж');
+      expect(party11.producedQty).toBe(91);
+      expect(party11.remainingQty).toBe(81);
+      expect(party11.sizes.map((s: { size: string }) => s.size)).toEqual(['XL', 'L', 'M']);
+      expect(party11.sizes.find((s: { size: string }) => s.size === 'M')).toMatchObject({
+        producedQty: 30,
+        dispatchedQty: 10,
+        remainingQty: 20
+      });
     } finally {
       await app.close();
     }

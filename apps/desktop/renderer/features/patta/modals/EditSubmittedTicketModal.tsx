@@ -5,6 +5,7 @@ import { formatMoney } from '../../../engine/formulaEngine';
 import { payrollDisplay } from '../../../engine/payrollDisplay';
 import { SubmittedTicketRecord } from '../../../types/workbook';
 import { useAuthStore } from '../../../store/authStore';
+import { CustomSelect } from '../../../components/ui/CustomSelect';
 import './EditSubmittedTicketModal.css';
 
 export const EditSubmittedTicketModal: React.FC = () => {
@@ -432,9 +433,13 @@ export const EditSubmittedTicketModal: React.FC = () => {
                       {isReadOnly ? (
                         <span>{row.opName}</span>
                       ) : (
-                        <select className="soft-input" aria-label={`${idx + 1}-taqsimot operatsiyasi`} value={row.opName} onChange={(e) => updateAllocation(row.key, 'opName', e.target.value)}>
-                          {model.operations.map((operation) => <option key={operation.id} value={operation.name}>{operation.name}</option>)}
-                        </select>
+                        <CustomSelect
+                          ariaLabel={`${idx + 1}-taqsimot operatsiyasi`}
+                          value={row.opName}
+                          size="sm"
+                          options={model.operations.map((operation) => ({ value: operation.name, label: operation.name }))}
+                          onChange={(val) => updateAllocation(row.key, 'opName', val)}
+                        />
                       )}
                     </td>
 

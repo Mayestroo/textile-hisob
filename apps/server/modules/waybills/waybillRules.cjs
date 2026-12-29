@@ -55,6 +55,16 @@ function optionalText(value, code, maxLen = 200) {
   return text;
 }
 
+function normalizePackLabel(value, code = 'INVALID_PACK_LABEL') {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim().replace(/\s+/g, ' ');
+  if (!text) return null;
+  if (text.length > 40 || /[\u0000-\u001f\u007f]/.test(text)) {
+    throw waybillError(code, 400);
+  }
+  return text;
+}
+
 function parsePositiveInt(value, code = 'INVALID_QTY', max = MAX_QTY) {
   const num = typeof value === 'number' ? value : Number(String(value ?? '').trim());
   if (!Number.isSafeInteger(num) || num <= 0 || num > max) {
@@ -117,17 +127,25 @@ function computeWaybillHash(snapshot) {
 
 function computeWaybillTotals(items, showPrices) {
   let totalQty = 0;
-  let totalPacks = 0;
-  let hasAnyPacks = false;
+  let unlabeledPackSum = 0;
+  let hasUnlabeledPacks = false;
+  const labeledBags = new Set();
   let totalAmount = 0;
   let hasAnyAmount = false;
 
   const normalized = items.map((item, idx) => {
     const qty = item.qty;
     totalQty += qty;
-    if (item.packCount !== null && item.packCount !== undefined) {
-      hasAnyPacks = true;
-      totalPacks = round2(totalPacks + item.packCount);
+    const packLabel = item.packLabel ? String(item.packLabel).trim().replace(/\s+/g, ' ') : null;
+    let packCount = null;
+    if (packLabel) {
+      // Multiple items sharing the same bag/sack label count as 1 physical bag.
+      labeledBags.add(packLabel.toLowerCase());
+      packCount = null;
+    } else if (item.packCount !== null && item.packCount !== undefined) {
+      hasUnlabeledPacks = true;
+      packCount = item.packCount;
+      unlabeledPackSum = round2(unlabeledPackSum + item.packCount);
     }
     let lineTotal = null;
     if (showPrices && item.unitPrice !== null && item.unitPrice !== undefined) {
@@ -138,16 +156,21 @@ function computeWaybillTotals(items, showPrices) {
     return {
       ...item,
       lineNo: idx + 1,
+      packLabel,
+      packCount,
       unitPrice: showPrices ? item.unitPrice : null,
       lineTotal
     };
   });
 
+  const hasAnyPacks = labeledBags.size > 0 || hasUnlabeledPacks;
+  const totalPacks = hasAnyPacks ? round2(labeledBags.size + unlabeledPackSum) : null;
+
   return {
     items: normalized,
     itemCount: normalized.length,
     totalQty,
-    totalPacks: hasAnyPacks ? totalPacks : null,
+    totalPacks,
     totalAmount: showPrices && hasAnyAmount ? totalAmount : null
   };
 }
@@ -179,6 +202,7 @@ module.exports = {
   requireEntityId,
   requireText,
   optionalText,
+  normalizePackLabel,
   parsePositiveInt,
   parseSignedNonZeroInt,
   parseOptionalNonNegativeDecimal,

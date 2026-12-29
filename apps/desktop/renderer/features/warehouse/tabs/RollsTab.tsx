@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { CustomSelect } from '../../../components/ui/CustomSelect';
 import { Alerts, useAction, type WarehouseContext } from '../WarehouseView';
 import {
   formatKg, MOVEMENT_LABELS, newOpId, parseKgInput, rollPath, STATUS_LABELS, warehouseCall, warehouseMessage,
@@ -42,16 +43,26 @@ export const RollsTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
       <div className="wh-card">
         <Alerts error={listAction.error} />
         <div className="wh-row" style={{ marginBottom: 10 }}>
-          <label className="wh-field"><span>Holat</span>
-            <select className="wh-select" value={status} onChange={(e) => setStatus(e.target.value as RollStatus | '')}>
-              <option value="">Hammasi</option>
-              {(Object.keys(STATUS_LABELS) as RollStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
-            </select></label>
-          <label className="wh-field" style={{ minWidth: 200 }}><span>Model</span>
-            <select className="wh-select" value={modelId} onChange={(e) => setModelId(e.target.value)}>
-              <option value="">Hammasi</option>
-              {catalog.models.map((m) => <option key={m.modelId} value={m.modelId}>{m.name}</option>)}
-            </select></label>
+          <div className="wh-field" style={{ minWidth: 165 }}><span>Holat</span>
+            <CustomSelect
+              value={status}
+              onChange={(v) => setStatus(v as RollStatus | '')}
+              options={[
+                { value: '', label: 'Hammasi' },
+                ...(Object.keys(STATUS_LABELS) as RollStatus[]).map((key) => ({ value: key, label: STATUS_LABELS[key] }))
+              ]}
+              ariaLabel="Rulon holati"
+            /></div>
+          <div className="wh-field" style={{ minWidth: 205 }}><span>Model</span>
+            <CustomSelect
+              value={modelId}
+              onChange={setModelId}
+              options={[
+                { value: '', label: 'Hammasi' },
+                ...catalog.models.map((m) => ({ value: m.modelId, label: m.name }))
+              ]}
+              ariaLabel="Model filtri"
+            /></div>
           <label className="wh-field"><span>Kod bo‘yicha topish</span>
             <input className="wh-input" placeholder="R-000123" value={search} onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); findByCode(); } }} /></label>
@@ -150,11 +161,16 @@ const RollDetails: React.FC<{
           )}
           {mode === 'model' && (
             <>
-              <label className="wh-field"><span>Yangi model</span>
-                <select className="wh-select" value={newModelId} onChange={(e) => setNewModelId(e.target.value)}>
-                  <option value="">— tanlang —</option>
-                  {ctx.catalog.models.map((m) => <option key={m.modelId} value={m.modelId}>{m.name}</option>)}
-                </select></label>
+              <div className="wh-field"><span>Yangi model</span>
+                <CustomSelect
+                  value={newModelId}
+                  onChange={setNewModelId}
+                  options={[
+                    { value: '', label: '— tanlang —' },
+                    ...ctx.catalog.models.map((m) => ({ value: m.modelId, label: m.name }))
+                  ]}
+                  ariaLabel="Yangi model"
+                /></div>
               <label className="wh-field"><span>Rang (bo‘sh qoldirsangiz o‘zgarmaydi)</span>
                 <input className="wh-input" value={newColor} maxLength={64} placeholder={roll.color} onChange={(e) => setNewColor(e.target.value)} /></label>
             </>

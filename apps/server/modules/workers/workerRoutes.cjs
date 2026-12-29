@@ -123,10 +123,19 @@ function registerWorkerRoutes(app, options = {}) {
 
   app.get('/worker-app-font/:asset', async (request, reply) => {
     const asset = request.params.asset;
-    if (asset !== 'IBMPlexSans[wdth,wght].ttf' && asset !== 'Onest[wght].ttf')
+    const allowed = {
+      'IBMPlexSans[wdth,wght].ttf': 'font/ttf',
+      'Onest[wght].ttf': 'font/ttf',
+      'inter-cyrillic-ext-wght.woff2': 'font/woff2',
+      'inter-cyrillic-wght.woff2': 'font/woff2',
+      'inter-latin-ext-wght.woff2': 'font/woff2',
+      'inter-latin-wght.woff2': 'font/woff2'
+    };
+    const contentType = allowed[asset];
+    if (!contentType)
       return reply.code(404).send({ success: false, error: { code: 'WORKER_FONT_NOT_FOUND' } });
     try {
-      return reply.type('font/ttf').header('Cache-Control', 'public, max-age=86400')
+      return reply.type(contentType).header('Cache-Control', 'public, max-age=86400')
         .header('X-Content-Type-Options', 'nosniff')
         .send(fs.readFileSync(path.join(fontPath, asset)));
     } catch {
