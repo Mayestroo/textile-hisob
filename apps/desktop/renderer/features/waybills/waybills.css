@@ -19,6 +19,212 @@
   font-family: var(--font-main);
 }
 
+/* Viewport-locked non-scrolling layout for Yuk xati composer */
+.wb-page.wb-page-locked {
+  overflow: hidden;
+  gap: 10px;
+  padding: 14px 28px 14px;
+}
+
+.wb-page.wb-page-locked .wb-header-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+
+.wb-page.wb-page-locked .wb-header h1 {
+  font-size: 23px;
+}
+
+.wb-page.wb-page-locked .wb-subtitle {
+  font-size: 13px;
+  margin-top: 1px;
+}
+
+.wb-page.wb-page-locked .wb-tabs {
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.wb-page.wb-page-locked .wb-tab {
+  padding: 6px 14px;
+  font-size: 13.5px;
+  border-radius: 9px;
+}
+
+.wb-page.wb-page-locked .wb-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-page.wb-page-locked .wb-composer-layout {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.wb-page.wb-page-locked .wb-catalog-card {
+  position: static;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  padding: 12px;
+  gap: 8px;
+}
+
+.wb-page.wb-page-locked .wb-workspace-col {
+  height: 100%;
+  min-height: 0;
+  gap: 10px;
+}
+
+.wb-basket-card {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  overflow: hidden;
+}
+
+.wb-basket-card .wb-basket-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wb-basket-card .wb-basket-empty {
+  flex: 1 1 0%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+/* Ultra-compact pinned Step 2 Rekvizitlar card */
+.wb-meta-panel.compact {
+  flex-shrink: 0;
+  padding: 12px 14px;
+  gap: 8px;
+  border-radius: 14px;
+}
+
+.wb-meta-panel.compact .wb-field {
+  gap: 3px;
+}
+
+.wb-meta-panel.compact .wb-field label {
+  font-size: 11.5px;
+}
+
+.wb-meta-panel.compact .wb-input,
+.wb-meta-panel.compact .ui-date-btn,
+.wb-meta-panel.compact .ui-select-btn {
+  height: 33px;
+  font-size: 13px;
+  border-radius: 8px;
+  padding: 0 9px;
+}
+
+.wb-meta-panel.compact .wb-plate-input {
+  height: 33px;
+  border-radius: 8px;
+}
+
+.wb-meta-panel.compact .wb-plate-input input {
+  font-size: 13px;
+  padding: 0 8px;
+  letter-spacing: 0.06em;
+}
+
+.wb-meta-panel.compact .wb-plate-input-flag {
+  width: 24px;
+  font-size: 8px;
+}
+
+.wb-meta-row-3 {
+  display: grid;
+  grid-template-columns: 142px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.wb-meta-row-4 {
+  display: grid;
+  grid-template-columns: 142px minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.wb-meta-row-people {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 186px 148px;
+  gap: 8px;
+  align-items: end;
+}
+
+.wb-meta-row-note {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.wb-meta-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+  border: 1px solid #a7f3d0;
+  flex-wrap: wrap;
+}
+
+[data-theme="dark"] .wb-meta-foot {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.wb-meta-foot-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-meta-foot-stats strong {
+  color: var(--status-success-text);
+  font-weight: 800;
+}
+
+.wb-meta-foot-sep {
+  color: var(--border-strong);
+}
+
+@media (max-width: 1120px) {
+  .wb-meta-row-4 {
+    grid-template-columns: 136px minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .wb-meta-row-people {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .wb-meta-row-note {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
+
 /* Open airy header matching .modellar-jami-header */
 .wb-header {
   display: flex;
@@ -857,18 +1063,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 26px;
-  padding: 0 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: 9999px;
   font-size: 12px;
   font-weight: 700;
   background: var(--bg-surface-subtle);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: all 0.14s ease;
 }
 
 .wb-catalog-item.selected .wb-catalog-add-pill {
+  width: auto;
+  min-width: 28px;
+  padding: 0 9px;
   background: var(--primary);
   border-color: var(--primary);
   color: #ffffff;
@@ -1001,13 +1212,13 @@
 /* Compact single-row grid inside each model card */
 .wb-compact-grid {
   display: grid;
-  grid-template-columns: minmax(126px, 1.55fr) minmax(88px, 0.95fr) minmax(76px, 0.72fr) 70px 58px 52px 28px 28px;
+  grid-template-columns: minmax(126px, 1.55fr) minmax(88px, 0.95fr) minmax(76px, 0.72fr) 70px 58px 52px 32px 32px;
   gap: 5px;
   align-items: center;
 }
 
 .wb-compact-grid.with-price {
-  grid-template-columns: minmax(118px, 1.35fr) minmax(82px, 0.88fr) minmax(70px, 0.68fr) 66px 54px 48px 80px 28px 28px;
+  grid-template-columns: minmax(118px, 1.35fr) minmax(82px, 0.88fr) minmax(70px, 0.68fr) 66px 54px 48px 80px 32px 32px;
 }
 
 .wb-compact-head {
@@ -1043,9 +1254,9 @@
 }
 
 .wb-icon-btn {
-  width: 28px;
+  width: 32px;
   height: 32px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-muted);
@@ -1054,6 +1265,7 @@
   justify-content: center;
   padding: 0;
   cursor: pointer;
+  flex-shrink: 0;
   transition: all 0.12s ease;
 }
 

@@ -722,7 +722,7 @@ export const YukXatiView: React.FC = () => {
   const pendingPrintCount = historyData?.summary.pendingPrintCount || 0;
 
   return (
-    <div className="wb-page">
+    <div className={`wb-page ${tab === 'create' ? 'wb-page-locked' : ''}`}>
       <header className="wb-header">
         <div className="wb-header-left">
           <div className="wb-header-icon">
@@ -914,8 +914,8 @@ export const YukXatiView: React.FC = () => {
 
               {/* Right: Clean Waybill Basket + Rekvizitlar */}
               <div className="wb-workspace-col">
-                {/* Step 1: Selected Items Basket (clean cards, NO horizontal scrolling) */}
-                <div className="wb-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* Step 1: Selected Items Basket (internal scroll only) */}
+                <div className="wb-card wb-basket-card">
                   <div className="wb-section-head">
                     <h2>
                       <span className="wb-step-num">1</span>
@@ -1291,31 +1291,33 @@ export const YukXatiView: React.FC = () => {
                   )}
                 </div>
 
-                {/* Step 2: Document Metadata & Preview Action */}
-                <div className="wb-meta-panel">
+                {/* Step 2: Ultra-compact Document Metadata & Preview Action (always visible) */}
+                <div className="wb-meta-panel compact">
                   <div className="wb-section-head">
-                    <h2>
-                      <span className="wb-step-num">2</span>
+                    <h2 style={{ fontSize: 14.5 }}>
+                      <span className="wb-step-num" style={{ width: 21, height: 21, fontSize: 11.5 }}>2</span>
                       <span>Yuk xati rekvizitlari</span>
                     </h2>
-                    <span className="wb-badge wb-badge-INFO wb-mono">
+                    <span className="wb-badge wb-badge-INFO wb-mono" style={{ padding: '2px 9px', fontSize: 11.5 }}>
                       {balance?.nextWaybillNo || 'Avtomatik'}
                     </span>
                   </div>
 
                   {submitError && (
-                    <div className="wb-alert wb-alert-error" style={{ marginBottom: 0, fontSize: 13 }}>
-                      <AlertTriangle size={15} />
+                    <div className="wb-alert wb-alert-error" style={{ marginBottom: 0, padding: '6px 10px', fontSize: 12.5 }}>
+                      <AlertTriangle size={14} />
                       <span>{submitError}</span>
                     </div>
                   )}
 
-                  <div className="wb-meta-grid-2">
+                  {/* Row 1: Sana | Kimdan | (optional saved recipient) | Kimga */}
+                  <div className={recipients.length > 0 ? 'wb-meta-row-4' : 'wb-meta-row-3'}>
                     <div className="wb-field">
                       <label>Sana <span className="wb-req">*</span></label>
                       <CustomDatePicker
                         value={dispatchDate}
                         onChange={setDispatchDate}
+                        size="sm"
                         required
                         ariaLabel="Yuk xati sanasi"
                       />
@@ -1326,20 +1328,18 @@ export const YukXatiView: React.FC = () => {
                         className="wb-input"
                         value={senderCompany}
                         onChange={(e) => setSenderCompany(e.target.value)}
-                        placeholder="Masalan: Novda Textile MCHJ"
+                        placeholder="Tashkilot / sex"
                         required
                       />
                     </div>
-                  </div>
-
-                  {recipients.length > 0 ? (
-                    <div className="wb-meta-grid-2">
+                    {recipients.length > 0 && (
                       <div className="wb-field">
                         <label>Saqlangan mijoz</label>
                         <CustomSelect
                           value={recipientId}
+                          size="sm"
                           options={[
-                            { value: '', label: '— Qo‘lda kiritish —' },
+                            { value: '', label: '— Qo‘lda —' },
                             ...recipients.map((r) => ({
                               value: r.recipientId,
                               label: r.name,
@@ -1347,27 +1347,13 @@ export const YukXatiView: React.FC = () => {
                             }))
                           ]}
                           onChange={handleSelectRecipient}
-                          placeholder="— Qo‘lda kiritish —"
+                          placeholder="— Qo‘lda —"
                           ariaLabel="Saqlangan mijoz"
                         />
                       </div>
-                      <div className="wb-field">
-                        <label>Kimga <span className="wb-req">*</span></label>
-                        <input
-                          className="wb-input"
-                          value={recipientName}
-                          onChange={(e) => {
-                            setRecipientName(e.target.value);
-                            if (recipientId) setRecipientId('');
-                          }}
-                          placeholder="Mijoz yoki ombor nomi"
-                          required
-                        />
-                      </div>
-                    </div>
-                  ) : (
+                    )}
                     <div className="wb-field">
-                      <label>Kimga (mijoz / ombor) <span className="wb-req">*</span></label>
+                      <label>Kimga <span className="wb-req">*</span></label>
                       <input
                         className="wb-input"
                         value={recipientName}
@@ -1375,13 +1361,14 @@ export const YukXatiView: React.FC = () => {
                           setRecipientName(e.target.value);
                           if (recipientId) setRecipientId('');
                         }}
-                        placeholder="Masalan: Toshkent asosiy ombor"
+                        placeholder="Mijoz / ombor"
                         required
                       />
                     </div>
-                  )}
+                  </div>
 
-                  <div className="wb-meta-grid-2">
+                  {/* Row 2: Yuboruvchi | Qabul qiluvchi | Mashina nomeri | Telefon */}
+                  <div className="wb-meta-row-people">
                     <div className="wb-field">
                       <label>Yuboruvchi <span className="wb-req">*</span></label>
                       <input
@@ -1402,95 +1389,88 @@ export const YukXatiView: React.FC = () => {
                         required
                       />
                     </div>
-                  </div>
-
-                  <div className="wb-field">
-                    <label>Mashina nomeri <span className="wb-req">*</span></label>
-                    <div className="wb-plate-input">
-                      <span className="wb-plate-input-flag">UZ</span>
-                      <input
-                        value={vehicleNumber}
-                        onChange={(e) => setVehicleNumber(formatUzPlate(e.target.value))}
-                        placeholder="80 A 123 BB"
-                        maxLength={16}
-                        required
-                      />
+                    <div className="wb-field">
+                      <label>Mashina nomeri <span className="wb-req">*</span></label>
+                      <div className="wb-plate-input">
+                        <span className="wb-plate-input-flag">UZ</span>
+                        <input
+                          value={vehicleNumber}
+                          onChange={(e) => setVehicleNumber(formatUzPlate(e.target.value))}
+                          placeholder="80 A 123 BB"
+                          maxLength={16}
+                          required
+                        />
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="wb-meta-grid-2">
                     <div className="wb-field">
                       <label>Telefon</label>
                       <input
                         className="wb-input"
                         value={recipientPhone}
                         onChange={(e) => setRecipientPhone(e.target.value)}
-                        placeholder="+998 90 123 45 67"
+                        placeholder="+998 90 ..."
                       />
                     </div>
+                  </div>
+
+                  {/* Row 3: Haydovchi | Umumiy izoh */}
+                  <div className="wb-meta-row-note">
                     <div className="wb-field">
                       <label>Haydovchi</label>
                       <input
                         className="wb-input"
                         value={driverName}
                         onChange={(e) => setDriverName(e.target.value)}
-                        placeholder="F.I.Sh."
+                        placeholder="F.I.Sh. (ixtiyoriy)"
+                      />
+                    </div>
+                    <div className="wb-field">
+                      <label>Umumiy izoh</label>
+                      <input
+                        className="wb-input"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Qo‘shimcha eslatma (ixtiyoriy)..."
                       />
                     </div>
                   </div>
 
-                  <div className="wb-field">
-                    <label>Umumiy izoh</label>
-                    <input
-                      className="wb-input"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Qo‘shimcha eslatma (ixtiyoriy)..."
-                    />
-                  </div>
-
-                  <div className="wb-meta-summary">
-                    <div className="wb-meta-summary-row">
-                      <span>Belgilangan modellar:</span>
-                      <strong>{selectionSummary.modelCount} ta ({selectionSummary.lineCount} qator)</strong>
+                  {/* Single-row summary & action bar */}
+                  <div className="wb-meta-foot">
+                    <div className="wb-meta-foot-stats">
+                      <span>{selectionSummary.modelCount} model ({selectionSummary.lineCount} qat.)</span>
+                      <span className="wb-meta-foot-sep">·</span>
+                      <span>Jami: <strong>{formatInt(selectionSummary.totalQty)} dona</strong></span>
+                      {selectionSummary.totalPacks !== null && (
+                        <>
+                          <span className="wb-meta-foot-sep">·</span>
+                          <span
+                            title={
+                              selectionSummary.draftPackGroups.length > 0
+                                ? selectionSummary.draftPackGroups.map((g) => `${g.displayLabel} (${g.lineCount} qat., ${formatInt(g.totalQty)} dona)`).join(' · ')
+                                : undefined
+                            }
+                          >
+                            Qop: <strong>{selectionSummary.totalPacks} ta</strong>
+                          </span>
+                        </>
+                      )}
+                      {showPrices && selectionSummary.totalAmount !== null && (
+                        <>
+                          <span className="wb-meta-foot-sep">·</span>
+                          <span><strong>{formatMoney(selectionSummary.totalAmount)}</strong></span>
+                        </>
+                      )}
                     </div>
-                    <div className="wb-meta-summary-row">
-                      <span>Jami chiqadigan:</span>
-                      <strong style={{ fontSize: 15 }}>{formatInt(selectionSummary.totalQty)} dona</strong>
-                    </div>
-                    {selectionSummary.totalPacks !== null && (
-                      <>
-                        <div className="wb-meta-summary-row">
-                          <span>Jami qop/pachka:</span>
-                          <strong>{selectionSummary.totalPacks} ta</strong>
-                        </div>
-                        {selectionSummary.draftPackGroups.length > 0 && (
-                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                            {selectionSummary.draftPackGroups.map((g) => `${g.displayLabel} (${g.lineCount} qat., ${formatInt(g.totalQty)} dona)`).join(' · ')}
-                            {selectionSummary.unlabeledPackSum > 0 ? ` · Alohida: ${selectionSummary.unlabeledPackSum} ta` : ''}
-                          </div>
-                        )}
-                      </>
-                    )}
-                    {showPrices && selectionSummary.totalAmount !== null && (
-                      <div className="wb-meta-summary-row">
-                        <span>Jami summa:</span>
-                        <strong>{formatMoney(selectionSummary.totalAmount)}</strong>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="wb-btn wb-btn-primary"
-                    style={{ height: 44, justifyContent: 'center', fontSize: 15 }}
-                    disabled={submitBusy || selectionSummary.modelCount === 0 || selectionSummary.overStockModels.length > 0}
-                  >
-                    <Eye size={17} />
-                    <span>Oldindan ko‘rish (2 nusxa)</span>
-                  </button>
-                  <div className="wb-muted" style={{ fontSize: 12, textAlign: 'center' }}>
-                    Avval 2 nusxa A4 ko‘rinishi ochiladi — faqat «Saqlash va pechat» bosilganda saqlanadi.
+                    <button
+                      type="submit"
+                      className="wb-btn wb-btn-primary"
+                      style={{ height: 36, padding: '0 16px', fontSize: 13.5 }}
+                      disabled={submitBusy || selectionSummary.modelCount === 0 || selectionSummary.overStockModels.length > 0}
+                    >
+                      <Eye size={15} />
+                      <span>Oldindan ko‘rish (2 nusxa)</span>
+                    </button>
                   </div>
                 </div>
               </div>
