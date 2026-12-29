@@ -428,7 +428,7 @@ export const SheetTabs: React.FC = () => {
           </button>
         )}
 
-        {/* Header: Brand title + "+ Model" button + Close button */}
+        {/* Header: Brand title + Close button */}
         <div className="excel-sidebar-header">
           <div className="excel-sidebar-brand">
             <LayoutGrid size={18} strokeWidth={2.2} className="excel-sidebar-brand-icon" />
@@ -436,19 +436,6 @@ export const SheetTabs: React.FC = () => {
           </div>
 
           <div className="excel-sidebar-header-actions">
-            <button
-              type="button"
-              onClick={() => {
-                openModal({ type: 'new_model' });
-                setIsOpen(false);
-              }}
-              className="excel-sidebar-add-btn"
-              title="Yangi model qo'shish (+)"
-            >
-              <Plus size={14} strokeWidth={2.5} />
-              <span>Model</span>
-            </button>
-
             <button
               type="button"
               onClick={() => setIsOpen(false)}
@@ -662,9 +649,38 @@ export const SheetTabs: React.FC = () => {
             </button>
           </div>
 
-          {/* Section: MODELLAR */}
-          <div className="excel-sidebar-section-heading" style={{ marginTop: '14px' }}>
-            MODELLAR · {models.length}
+          {/* Section: MODELLAR + Add Model button */}
+          <div
+            className="excel-sidebar-section-heading"
+            style={{
+              marginTop: '14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px'
+            }}
+          >
+            <span>MODELLAR · {models.length}</span>
+            <button
+              type="button"
+              onClick={() => {
+                openModal({ type: 'new_model' });
+                setIsOpen(false);
+              }}
+              className="excel-sidebar-add-btn"
+              style={{
+                height: '24px',
+                padding: '0 8px',
+                fontSize: '11.5px',
+                borderRadius: '6px',
+                textTransform: 'none',
+                letterSpacing: 0
+              }}
+              title="Yangi model qo'shish (+)"
+            >
+              <Plus size={12} strokeWidth={2.6} />
+              <span>Model</span>
+            </button>
           </div>
 
           {/* Search Input */}

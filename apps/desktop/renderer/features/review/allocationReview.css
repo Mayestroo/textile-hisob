@@ -299,11 +299,13 @@
 
 .ar-item-table th {
   text-align: left;
-  padding: 8px 12px;
+  padding: 10px 12px;
   background: var(--bg-surface-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   text-transform: uppercase;
+  line-height: 1.25;
+  white-space: nowrap;
   border-bottom: 1px solid var(--border-subtle);
 }
 

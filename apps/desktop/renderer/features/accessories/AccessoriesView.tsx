@@ -3,6 +3,7 @@ import { Package } from 'lucide-react';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { CustomSelect } from '../../components/ui/CustomSelect';
 import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
+import { CustomCombobox } from '../../components/ui/CustomCombobox';
 import {
   accessoriesCall,
   AccessoriesError,
@@ -333,13 +334,18 @@ const StockCatalogTab: React.FC<{
                 <span>Nomi *</span>
                 <input className="wh-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Masalan: Tugma 18mm" maxLength={120} />
               </label>
-              <label className="wh-field">
+              <div className="wh-field" style={{ minWidth: 180 }}>
                 <span>Kategoriya (turi)</span>
-                <input className="wh-input" list="acc-categories" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Tugma, Ip, Etiketka..." maxLength={64} />
-                <datalist id="acc-categories">
-                  {catalog.categories.map((c) => <option key={c} value={c} />)}
-                </datalist>
-              </label>
+                <CustomCombobox
+                  value={category}
+                  options={catalog.categories.map((c) => ({ value: c, label: c }))}
+                  onChange={setCategory}
+                  placeholder="Tugma, Ip, Etiketka..."
+                  maxLength={64}
+                  inputStyle={{ height: 40, fontSize: 14, borderRadius: 10 }}
+                  ariaLabel="Kategoriya (turi)"
+                />
+              </div>
               <label className="wh-field" style={{ minWidth: 120 }}>
                 <span>Birlik</span>
                 <CustomSelect

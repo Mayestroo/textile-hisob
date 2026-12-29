@@ -284,13 +284,13 @@ export const ModellarJamiView: React.FC = () => {
           <table className="modellar-table">
             <thead>
               <tr>
-                <th style={{ width: '48px', textAlign: 'center' }}>№</th>
+                <th style={{ width: '52px', textAlign: 'center' }}>№</th>
                 <th style={{ textAlign: 'left', paddingLeft: '16px' }}>MODEL NOMI</th>
-                <th style={{ width: '150px', textAlign: 'right', paddingRight: '14px' }}>MODEL NARXI</th>
-                <th style={{ width: '150px', textAlign: 'right', paddingRight: '14px' }}>TIKILGAN, DONA</th>
-                <th style={{ width: '170px', textAlign: 'right', paddingRight: '16px' }}>JAMI SUMMA ↓</th>
+                <th style={{ width: '160px', textAlign: 'right', paddingRight: '14px' }}>MODEL NARXI</th>
+                <th style={{ width: '176px', textAlign: 'right', paddingRight: '14px' }}>TIKILGAN, DONA</th>
+                <th style={{ width: '180px', textAlign: 'right', paddingRight: '16px' }}>JAMI SUMMA ↓</th>
                 <th style={{ width: '150px', textAlign: 'right', paddingRight: '14px' }}>TAFOVUT</th>
-                <th style={{ width: '120px', textAlign: 'right', paddingRight: '16px' }}>TAFOVUT, %</th>
+                <th style={{ width: '142px', textAlign: 'right', paddingRight: '16px' }}>TAFOVUT, %</th>
               </tr>
             </thead>
             <tbody>

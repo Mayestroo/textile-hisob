@@ -3,8 +3,11 @@ import {
   AlertTriangle,
   Boxes,
   Check,
+  ChevronDown,
+  ChevronRight,
   Eye,
   FileText,
+  MessageSquare,
   Plus,
   Printer,
   RefreshCw,
@@ -18,6 +21,7 @@ import { SYSTEM_SHEETS } from '../../constants/sheetConstants';
 import { useWorkbookStore } from '../../store/workbookStore';
 import { CustomSelect } from '../../components/ui/CustomSelect';
 import { CustomDatePicker } from '../../components/ui/CustomDatePicker';
+import { CustomCombobox } from '../../components/ui/CustomCombobox';
 import {
   computePackStats,
   formatDateTimeUz,
@@ -115,6 +119,8 @@ export const YukXatiView: React.FC = () => {
   const [modelFilter, setModelFilter] = useState<'all' | 'in_stock' | 'selected'>('in_stock');
   const [selectedLines, setSelectedLines] = useState<Record<string, DraftLine[]>>({});
   const [modelDetailsCache, setModelDetailsCache] = useState<Record<string, ModelDetailsResponse>>({});
+  const [collapsedModelIds, setCollapsedModelIds] = useState<Set<string>>(() => new Set());
+  const [openNoteLineIds, setOpenNoteLineIds] = useState<Set<string>>(() => new Set());
 
   // Document header fields (Kimdan, Kimga, Sana, Yuboruvchi, Qabul qiluvchi, Mashina nomeri)
   const [dispatchDate, setDispatchDate] = useState(() => todayIso());
@@ -248,6 +254,30 @@ export const YukXatiView: React.FC = () => {
     setSelectedLines((prev) => {
       const next = { ...prev };
       delete next[modelId];
+      return next;
+    });
+    setCollapsedModelIds((prev) => {
+      if (!prev.has(modelId)) return prev;
+      const next = new Set(prev);
+      next.delete(modelId);
+      return next;
+    });
+  };
+
+  const toggleCollapseModel = (modelId: string) => {
+    setCollapsedModelIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(modelId)) next.delete(modelId);
+      else next.add(modelId);
+      return next;
+    });
+  };
+
+  const toggleLineNote = (lineId: string) => {
+    setOpenNoteLineIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(lineId)) next.delete(lineId);
+      else next.add(lineId);
       return next;
     });
   };
@@ -634,6 +664,8 @@ export const YukXatiView: React.FC = () => {
 
       // Clear composer so the user can't accidentally double-submit
       setSelectedLines({});
+      setCollapsedModelIds(new Set());
+      setOpenNoteLineIds(new Set());
       setModelDetailsCache({});
       setNote('');
       await Promise.all([loadBalance(), loadHistory()]);
@@ -894,15 +926,32 @@ export const YukXatiView: React.FC = () => {
                         </span>
                       )}
                     </h2>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        className="wb-checkbox"
-                        checked={showPrices}
-                        onChange={(e) => setShowPrices(e.target.checked)}
-                      />
-                      <span>Narx va summa</span>
-                    </label>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      {selectionSummary.modelCount >= 2 && (
+                        <button
+                          type="button"
+                          className="wb-btn wb-btn-sm"
+                          onClick={() => {
+                            const ids = Object.keys(selectedLines);
+                            const allCollapsed = ids.every((id) => collapsedModelIds.has(id));
+                            setCollapsedModelIds(allCollapsed ? new Set() : new Set(ids));
+                          }}
+                        >
+                          {Object.keys(selectedLines).every((id) => collapsedModelIds.has(id))
+                            ? 'Hammasini ochish'
+                            : 'Hammasini yig‘ish'}
+                        </button>
+                      )}
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          className="wb-checkbox"
+                          checked={showPrices}
+                          onChange={(e) => setShowPrices(e.target.checked)}
+                        />
+                        <span>Narx va summa</span>
+                      </label>
+                    </div>
                   </div>
 
                   {Object.keys(selectedLines).length === 0 ? (
@@ -916,292 +965,325 @@ export const YukXatiView: React.FC = () => {
                         if (!m) return null;
                         const totalForModel = selectionSummary.modelTotals[modelId] || 0;
                         const isOver = totalForModel > m.remainingQty;
+                        const isCollapsed = collapsedModelIds.has(modelId);
                         const details = modelDetailsCache[modelId];
                         const selectedPartyIds = [...new Set(lines.map((l) => l.partyRecordId).filter(Boolean))];
                         const activeParties = selectedPartyIds
                           .map((pid) => details?.parties.find((p) => p.partyRecordId === pid))
                           .filter((p): p is ModelPartyOption => Boolean(p && p.sizes && p.sizes.length > 0));
+                        const collapsedPreview = lines
+                          .map((l) => {
+                            const parts = [
+                              l.partyNumber ? `№${l.partyNumber}` : '',
+                              l.color || '',
+                              l.size || '',
+                              l.qty ? `(${formatInt(Number(l.qty))})` : '',
+                              l.packLabel ? formatPackLabelDisplay(l.packLabel) : ''
+                            ].filter(Boolean);
+                            return parts.join(' ');
+                          })
+                          .filter(Boolean)
+                          .slice(0, 3)
+                          .join(' · ');
 
                         return (
-                          <div key={modelId} id={`wb-card-${modelId}`} className={`wb-item-card ${isOver ? 'over' : ''}`}>
+                          <div key={modelId} id={`wb-card-${modelId}`} className={`wb-item-card ${isOver ? 'over' : ''} ${isCollapsed ? 'collapsed' : ''}`}>
                             <div className="wb-item-card-head">
-                              <div className="wb-item-card-title">
-                                <strong>{m.name}</strong>
-                                <span className="wb-badge wb-badge-INFO">
-                                  Qoldiq: {formatInt(m.remainingQty)} ta
-                                </span>
-                                {totalForModel > 0 && (
-                                  <span className={`wb-badge ${isOver ? 'wb-badge-VOIDED' : 'wb-badge-ISSUED'}`}>
-                                    {isOver
-                                      ? `Qoldiqdan ko‘p: ${formatInt(totalForModel)}`
-                                      : `Tanlandi: ${formatInt(totalForModel)} ta`}
+                              <button
+                                type="button"
+                                className="wb-item-card-toggle"
+                                onClick={() => toggleCollapseModel(modelId)}
+                                title={isCollapsed ? 'Ochish' : 'Yig‘ish'}
+                              >
+                                {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                                <div className="wb-item-card-title">
+                                  <strong>{m.name}</strong>
+                                  <span className="wb-badge wb-badge-INFO" style={{ padding: '2px 8px', fontSize: 11.5 }}>
+                                    Qoldiq: {formatInt(m.remainingQty)}
                                   </span>
-                                )}
-                              </div>
+                                  {totalForModel > 0 && (
+                                    <span className={`wb-badge ${isOver ? 'wb-badge-VOIDED' : 'wb-badge-ISSUED'}`} style={{ padding: '2px 8px', fontSize: 11.5 }}>
+                                      {isOver ? `Oshiq: ${formatInt(totalForModel)}` : `${formatInt(totalForModel)} ta`}
+                                    </span>
+                                  )}
+                                  {isCollapsed && collapsedPreview && (
+                                    <span className="wb-item-collapsed-summary">{collapsedPreview}</span>
+                                  )}
+                                </div>
+                              </button>
                               <div className="wb-inline-actions">
+                                {!isCollapsed && (
+                                  <button
+                                    type="button"
+                                    className="wb-btn wb-btn-sm"
+                                    style={{ height: 28, padding: '0 9px', fontSize: 12 }}
+                                    onClick={() => addSubLine(m)}
+                                  >
+                                    <Plus size={12} />
+                                    <span>Qator</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="wb-btn wb-btn-sm"
-                                  onClick={() => addSubLine(m)}
-                                >
-                                  <Plus size={13} />
-                                  <span>Qator</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="wb-btn wb-btn-sm wb-btn-danger"
-                                  style={{ width: 32, padding: 0, justifyContent: 'center' }}
+                                  className="wb-icon-btn danger"
+                                  style={{ height: 28, width: 28 }}
                                   onClick={() => removeModelCard(modelId)}
                                   title="Modelni olib tashlash"
                                 >
-                                  <X size={14} />
+                                  <X size={13} />
                                 </button>
                               </div>
                             </div>
 
-                            {/* One-click per-party size chips */}
-                            {activeParties.map((party) => {
-                              const hasFillable = party.sizes.some((s) => s.remainingQty > 0);
-                              return (
-                                <div key={party.partyRecordId} className="wb-party-sizes-strip" style={{ marginBottom: 0 }}>
-                                  <div className="wb-party-sizes-chips">
-                                    <span className="wb-party-sizes-title">
-                                      №{party.partyNumber || '—'}{party.color ? ` (${party.color})` : ''} razmerlari:
-                                    </span>
-                                    {party.sizes.map((s) => {
-                                      const sizeLabel = s.size === '—' ? 'Razmersiz' : s.size;
-                                      const isPicked = lines.some(
-                                        (l) => l.partyRecordId === party.partyRecordId && l.size.trim() === (s.size === '—' ? '' : s.size)
-                                      );
-                                      const isCutOnly = s.producedQty === 0 && s.cutPattaCount !== null;
-                                      return (
+                            {!isCollapsed && (
+                              <>
+                                {/* Compact one-click per-party size chips */}
+                                {activeParties.map((party) => {
+                                  const hasFillable = party.sizes.some((s) => s.remainingQty > 0);
+                                  return (
+                                    <div key={party.partyRecordId} className="wb-party-sizes-strip" style={{ padding: '5px 9px', marginBottom: 0 }}>
+                                      <div className="wb-party-sizes-chips">
+                                        <span className="wb-party-sizes-title" style={{ fontSize: 11.5 }}>
+                                          №{party.partyNumber || '—'}{party.color ? ` (${party.color})` : ''}:
+                                        </span>
+                                        {party.sizes.map((s) => {
+                                          const sizeLabel = s.size === '—' ? 'Razmersiz' : s.size;
+                                          const isPicked = lines.some(
+                                            (l) => l.partyRecordId === party.partyRecordId && l.size.trim() === (s.size === '—' ? '' : s.size)
+                                          );
+                                          const isCutOnly = s.producedQty === 0 && s.cutPattaCount !== null;
+                                          return (
+                                            <button
+                                              key={s.size}
+                                              type="button"
+                                              className={`wb-size-chip ${isPicked ? 'active' : ''} ${isCutOnly ? 'cut-only' : ''}`}
+                                              style={{ padding: '2px 7px', fontSize: 11.5 }}
+                                              disabled={s.remainingQty <= 0 && !isCutOnly}
+                                              title={
+                                                isCutOnly
+                                                  ? `Bichilgan: ${s.cutPattaCount} patta (hali topshirilgan patta yo‘q)`
+                                                  : `Tikilgan: ${formatInt(s.producedQty)}, chiqgan: ${formatInt(s.dispatchedQty)}, qoldiq: ${formatInt(s.remainingQty)}`
+                                              }
+                                              onClick={() => applyPartySizeChip(m, party, s)}
+                                            >
+                                              <span>{sizeLabel}</span>
+                                              <span className="wb-size-chip-qty">
+                                                {isCutOnly
+                                                  ? `(${s.cutPattaCount}p)`
+                                                  : s.dispatchedQty > 0
+                                                    ? `${formatInt(s.remainingQty)}/${formatInt(s.producedQty)}`
+                                                    : `${formatInt(s.producedQty)}`}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                      {hasFillable && (
                                         <button
-                                          key={s.size}
                                           type="button"
-                                          className={`wb-size-chip ${isPicked ? 'active' : ''} ${isCutOnly ? 'cut-only' : ''}`}
-                                          disabled={s.remainingQty <= 0 && !isCutOnly}
-                                          title={
-                                            isCutOnly
-                                              ? `Bichilgan: ${s.cutPattaCount} patta (hali topshirilgan patta yo‘q)`
-                                              : `Tikilgan: ${formatInt(s.producedQty)}, chiqgan: ${formatInt(s.dispatchedQty)}, qoldiq: ${formatInt(s.remainingQty)}`
-                                          }
-                                          onClick={() => applyPartySizeChip(m, party, s)}
+                                          className="wb-btn wb-btn-sm"
+                                          style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
+                                          onClick={() => fillAllPartySizes(m, party)}
                                         >
-                                          <span>{sizeLabel}</span>
-                                          <span className="wb-size-chip-qty">
-                                            {isCutOnly
-                                              ? `(${s.cutPattaCount} pat.)`
-                                              : s.dispatchedQty > 0
-                                                ? `${formatInt(s.remainingQty)}/${formatInt(s.producedQty)}`
-                                                : `${formatInt(s.producedQty)} ta`}
-                                          </span>
+                                          Hammasi
                                         </button>
-                                      );
-                                    })}
-                                  </div>
-                                  {hasFillable && (
-                                    <button
-                                      type="button"
-                                      className="wb-btn wb-btn-sm"
-                                      onClick={() => fillAllPartySizes(m, party)}
-                                    >
-                                      Barchasini to‘ldirish
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-
-                            {/* Clean 2-row line cards */}
-                            {lines.map((line) => {
-                              const selectedParty = line.partyRecordId
-                                ? details?.parties.find((p) => p.partyRecordId === line.partyRecordId)
-                                : undefined;
-                              const partySizes = (selectedParty?.sizes || []).filter((s) => s.size !== '—');
-                              const useSizeSelect = partySizes.length > 0 && !line.customSize;
-                              const hasPackLabel = Boolean(line.packLabel.trim());
-
-                              return (
-                                <div key={line.lineId} className="wb-line-card">
-                                  <div className="wb-line-row-top">
-                                    <div className="wb-mini-field">
-                                      <span>Partiya</span>
-                                      <CustomSelect
-                                        value={line.partyRecordId}
-                                        size="sm"
-                                        options={[
-                                          { value: '', label: 'Umumiy (barchasi)' },
-                                          ...(details?.parties || []).map((p) => ({
-                                            value: p.partyRecordId,
-                                            label: `№${p.partyNumber || '—'}${p.color ? ` (${p.color})` : ''} — ${p.dispatchedQty > 0 ? `qoldi ${formatInt(p.remainingQty)}/${formatInt(p.producedQty)}` : `${formatInt(p.producedQty)} ta`}`,
-                                            sublabel: (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).length > 0
-                                              ? (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).map((s) => `${s.size}: ${formatInt(p.dispatchedQty > 0 ? s.remainingQty : s.producedQty)}`).join(', ')
-                                              : undefined
-                                          }))
-                                        ]}
-                                        onChange={(pid) => {
-                                          const found = details?.parties.find((p) => p.partyRecordId === pid);
-                                          const nonBlankSizes = (found?.sizes || []).filter((s) => s.size !== '—' && s.remainingQty > 0);
-                                          const autoSize = nonBlankSizes.length === 1 ? nonBlankSizes[0] : null;
-                                          updateLine(m.modelId, line.lineId, {
-                                            partyRecordId: pid,
-                                            partyNumber: found?.partyNumber || '',
-                                            customSize: false,
-                                            ...(found?.color ? { color: found.color } : {}),
-                                            ...(autoSize
-                                              ? { size: autoSize.size, qty: (!line.qty.trim() || Number(line.qty) <= 0) ? String(autoSize.remainingQty) : line.qty }
-                                              : {})
-                                          });
-                                        }}
-                                        placeholder="Umumiy"
-                                        maxMenuWidth="440px"
-                                        buttonStyle={{ height: 34, fontSize: 13 }}
-                                        ariaLabel="Partiya"
-                                      />
+                                      )}
                                     </div>
+                                  );
+                                })}
 
-                                    <div className="wb-mini-field">
-                                      <span>Razmer</span>
-                                      {useSizeSelect ? (
+                                {/* Single shared header row per card */}
+                                <div className={`wb-compact-grid wb-compact-head ${showPrices ? 'with-price' : ''}`}>
+                                  <span>Partiya</span>
+                                  <span>Razmer</span>
+                                  <span>Rang</span>
+                                  <span style={{ textAlign: 'right' }}>Dona *</span>
+                                  <span style={{ textAlign: 'center' }} title="Bir xil raqam yozilsa, bitta umumiy qop sifatida sanaladi">Qop №</span>
+                                  <span style={{ textAlign: 'right' }} title="Alohida qop soni (Qop № bo‘sh bo‘lsa)">Soni</span>
+                                  {showPrices && <span style={{ textAlign: 'right' }}>Narx</span>}
+                                  <span />
+                                  <span />
+                                </div>
+
+                                {/* Ultra-compact 1-row line items */}
+                                {lines.map((line) => {
+                                  const selectedParty = line.partyRecordId
+                                    ? details?.parties.find((p) => p.partyRecordId === line.partyRecordId)
+                                    : undefined;
+                                  const partySizes = (selectedParty?.sizes || []).filter((s) => s.size !== '—');
+                                  const useSizeSelect = partySizes.length > 0 && !line.customSize;
+                                  const hasPackLabel = Boolean(line.packLabel.trim());
+                                  const hasNote = Boolean(line.note.trim());
+                                  const showNote = openNoteLineIds.has(line.lineId) || hasNote;
+
+                                  return (
+                                    <div key={line.lineId} className="wb-compact-row-wrap">
+                                      <div className={`wb-compact-grid ${showPrices ? 'with-price' : ''}`}>
                                         <CustomSelect
-                                          value={line.size}
+                                          value={line.partyRecordId}
                                           size="sm"
                                           options={[
-                                            { value: '', label: 'Tanlang' },
-                                            ...partySizes.map((s) => ({
-                                              value: s.size,
-                                              label: s.producedQty > 0
-                                                ? `${s.size} — ${formatInt(s.dispatchedQty > 0 ? s.remainingQty : s.producedQty)} ta`
-                                                : `${s.size} (${s.cutPattaCount ?? 0} pat.)`
-                                            })),
-                                            { value: '__custom__', label: '+ Boshqa razmer...' }
+                                            { value: '', label: 'Umumiy' },
+                                            ...(details?.parties || []).map((p) => ({
+                                              value: p.partyRecordId,
+                                              label: `№${p.partyNumber || '—'}${p.color ? ` (${p.color})` : ''} — ${p.dispatchedQty > 0 ? `${formatInt(p.remainingQty)}/${formatInt(p.producedQty)}` : `${formatInt(p.producedQty)} ta`}`,
+                                              sublabel: (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).length > 0
+                                                ? (p.sizes || []).filter((s) => s.size !== '—' && s.producedQty > 0).map((s) => `${s.size}: ${formatInt(p.dispatchedQty > 0 ? s.remainingQty : s.producedQty)}`).join(', ')
+                                                : undefined
+                                            }))
                                           ]}
-                                          onChange={(val) => {
-                                            if (val === '__custom__') {
-                                              updateLine(m.modelId, line.lineId, { customSize: true, size: '' });
-                                              return;
-                                            }
-                                            const matched = partySizes.find((s) => s.size === val);
+                                          onChange={(pid) => {
+                                            const found = details?.parties.find((p) => p.partyRecordId === pid);
+                                            const nonBlankSizes = (found?.sizes || []).filter((s) => s.size !== '—' && s.remainingQty > 0);
+                                            const autoSize = nonBlankSizes.length === 1 ? nonBlankSizes[0] : null;
                                             updateLine(m.modelId, line.lineId, {
-                                              size: val,
-                                              ...(matched && matched.remainingQty > 0 && (!line.qty.trim() || Number(line.qty) <= 0)
-                                                ? { qty: String(matched.remainingQty) }
+                                              partyRecordId: pid,
+                                              partyNumber: found?.partyNumber || '',
+                                              customSize: false,
+                                              ...(found?.color ? { color: found.color } : {}),
+                                              ...(autoSize
+                                                ? { size: autoSize.size, qty: (!line.qty.trim() || Number(line.qty) <= 0) ? String(autoSize.remainingQty) : line.qty }
                                                 : {})
                                             });
                                           }}
-                                          placeholder="Tanlang"
-                                          buttonStyle={{ height: 34, fontSize: 13 }}
-                                          ariaLabel="Razmer"
+                                          placeholder="Umumiy"
+                                          maxMenuWidth="440px"
+                                          buttonStyle={{ height: 32, fontSize: 12.5, padding: '0 6px 0 8px' }}
+                                          ariaLabel="Partiya"
                                         />
-                                      ) : (
+
+                                        {useSizeSelect ? (
+                                          <CustomSelect
+                                            value={line.size}
+                                            size="sm"
+                                            options={[
+                                              { value: '', label: 'Razmer' },
+                                              ...partySizes.map((s) => ({
+                                                value: s.size,
+                                                label: s.producedQty > 0
+                                                  ? `${s.size} — ${formatInt(s.dispatchedQty > 0 ? s.remainingQty : s.producedQty)}`
+                                                  : `${s.size} (${s.cutPattaCount ?? 0}p)`
+                                              })),
+                                              { value: '__custom__', label: '+ Boshqa...' }
+                                            ]}
+                                            onChange={(val) => {
+                                              if (val === '__custom__') {
+                                                updateLine(m.modelId, line.lineId, { customSize: true, size: '' });
+                                                return;
+                                              }
+                                              const matched = partySizes.find((s) => s.size === val);
+                                              updateLine(m.modelId, line.lineId, {
+                                                size: val,
+                                                ...(matched && matched.remainingQty > 0 && (!line.qty.trim() || Number(line.qty) <= 0)
+                                                  ? { qty: String(matched.remainingQty) }
+                                                  : {})
+                                              });
+                                            }}
+                                            placeholder="Razmer"
+                                            buttonStyle={{ height: 32, fontSize: 12.5, padding: '0 6px 0 8px' }}
+                                            ariaLabel="Razmer"
+                                          />
+                                        ) : (
+                                          <CustomCombobox
+                                            value={line.size}
+                                            placeholder="Razmer"
+                                            options={(details?.sizes || [])
+                                              .filter((s) => s.size !== '—')
+                                              .map((s) => ({
+                                                value: s.size,
+                                                label: s.size,
+                                                meta: `${formatInt(s.remainingQty)} ta`
+                                              }))}
+                                            onChange={(val) => updateLine(m.modelId, line.lineId, { size: val })}
+                                            ariaLabel="Razmer"
+                                          />
+                                        )}
+
                                         <input
                                           className="wb-input"
-                                          list={`sizes-${m.modelId}`}
-                                          placeholder="Razmer"
-                                          value={line.size}
-                                          onChange={(e) => updateLine(m.modelId, line.lineId, { size: e.target.value })}
+                                          placeholder="Rang"
+                                          value={line.color}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { color: e.target.value })}
                                         />
-                                      )}
-                                    </div>
 
-                                    <div className="wb-mini-field">
-                                      <span>Dona *</span>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        step={1}
-                                        className={`wb-input ${isOver ? 'invalid' : ''}`}
-                                        style={{ textAlign: 'right', fontWeight: 800 }}
-                                        placeholder="0"
-                                        value={line.qty}
-                                        onChange={(e) => updateLine(m.modelId, line.lineId, { qty: e.target.value })}
-                                      />
-                                    </div>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          step={1}
+                                          className={`wb-input ${isOver ? 'invalid' : ''}`}
+                                          style={{ textAlign: 'right', fontWeight: 800 }}
+                                          placeholder="0"
+                                          value={line.qty}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { qty: e.target.value })}
+                                        />
 
-                                    <button
-                                      type="button"
-                                      className="wb-btn wb-btn-sm wb-btn-danger"
-                                      style={{ height: 34, width: 32, padding: 0, justifyContent: 'center' }}
-                                      onClick={() => removeSubLine(m.modelId, line.lineId)}
-                                      title="Qatorni o‘chirish"
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  </div>
+                                        <CustomCombobox
+                                          value={line.packLabel}
+                                          placeholder="№"
+                                          align="center"
+                                          options={selectionSummary.distinctPackLabels.map((lbl) => ({
+                                            value: lbl,
+                                            label: formatPackLabelDisplay(lbl)
+                                          }))}
+                                          onChange={(val) => updateLine(m.modelId, line.lineId, {
+                                            packLabel: val,
+                                            ...(val.trim() ? { packCount: '' } : {})
+                                          })}
+                                          ariaLabel="Qop raqami"
+                                        />
 
-                                  <div className={`wb-line-row-bot ${showPrices ? 'with-price' : ''}`}>
-                                    <div className="wb-mini-field">
-                                      <span>Rang</span>
-                                      <input
-                                        className="wb-input"
-                                        placeholder="Rang"
-                                        value={line.color}
-                                        onChange={(e) => updateLine(m.modelId, line.lineId, { color: e.target.value })}
-                                      />
-                                    </div>
-
-                                    <div className="wb-mini-field">
-                                      <span title="Bir xil raqam yozilsa, bitta umumiy qop sifatida sanaladi">Qop №</span>
-                                      <input
-                                        type="text"
-                                        list="wb-pack-labels"
-                                        className="wb-input"
-                                        style={{ textAlign: 'center' }}
-                                        placeholder="1, 2..."
-                                        value={line.packLabel}
-                                        onChange={(e) => updateLine(m.modelId, line.lineId, {
-                                          packLabel: e.target.value,
-                                          ...(e.target.value.trim() ? { packCount: '' } : {})
-                                        })}
-                                      />
-                                    </div>
-
-                                    <div className="wb-mini-field">
-                                      <span title="Alohida qop soni (Qop № bo‘sh bo‘lsa)">Qop soni</span>
-                                      <input
-                                        className="wb-input"
-                                        style={{ textAlign: 'right' }}
-                                        placeholder={hasPackLabel ? 'umumiy' : '—'}
-                                        disabled={hasPackLabel}
-                                        value={hasPackLabel ? '' : line.packCount}
-                                        onChange={(e) => updateLine(m.modelId, line.lineId, { packCount: e.target.value })}
-                                      />
-                                    </div>
-
-                                    {showPrices && (
-                                      <div className="wb-mini-field">
-                                        <span>Narx (so‘m)</span>
                                         <input
                                           className="wb-input"
                                           style={{ textAlign: 'right' }}
-                                          placeholder="0"
-                                          value={line.unitPrice}
-                                          onChange={(e) => updateLine(m.modelId, line.lineId, { unitPrice: e.target.value })}
+                                          placeholder={hasPackLabel ? 'um.' : '—'}
+                                          title={hasPackLabel ? 'Umumiy qopga biriktirilgan' : 'Alohida qop soni'}
+                                          disabled={hasPackLabel}
+                                          value={hasPackLabel ? '' : line.packCount}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { packCount: e.target.value })}
                                         />
+
+                                        {showPrices && (
+                                          <input
+                                            className="wb-input"
+                                            style={{ textAlign: 'right' }}
+                                            placeholder="Narx"
+                                            value={line.unitPrice}
+                                            onChange={(e) => updateLine(m.modelId, line.lineId, { unitPrice: e.target.value })}
+                                          />
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          className={`wb-icon-btn ${hasNote || openNoteLineIds.has(line.lineId) ? 'has-note' : ''}`}
+                                          onClick={() => toggleLineNote(line.lineId)}
+                                          title={hasNote ? `Izoh: ${line.note}` : 'Izoh qo‘shish'}
+                                        >
+                                          <MessageSquare size={13} />
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          className="wb-icon-btn danger"
+                                          onClick={() => removeSubLine(m.modelId, line.lineId)}
+                                          title="Qatorni o‘chirish"
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
                                       </div>
-                                    )}
 
-                                    <div className="wb-mini-field">
-                                      <span>Izoh</span>
-                                      <input
-                                        className="wb-input"
-                                        placeholder="Qo‘shimcha izoh..."
-                                        value={line.note}
-                                        onChange={(e) => updateLine(m.modelId, line.lineId, { note: e.target.value })}
-                                      />
+                                      {showNote && (
+                                        <input
+                                          className="wb-input wb-inline-note-input"
+                                          placeholder="Qator izohi (ixtiyoriy)..."
+                                          value={line.note}
+                                          onChange={(e) => updateLine(m.modelId, line.lineId, { note: e.target.value })}
+                                        />
+                                      )}
                                     </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                            <datalist id={`sizes-${m.modelId}`}>
-                              {(details?.sizes || []).map((s) => (
-                                <option key={s.size} value={s.size}>
-                                  {`${formatInt(s.remainingQty)} ta`}
-                                </option>
-                              ))}
-                            </datalist>
+                                  );
+                                })}
+                              </>
+                            )}
                           </div>
                         );
                       })}
@@ -1390,11 +1472,6 @@ export const YukXatiView: React.FC = () => {
                         )}
                       </>
                     )}
-                    <datalist id="wb-pack-labels">
-                      {selectionSummary.distinctPackLabels.map((lbl) => (
-                        <option key={lbl} value={lbl}>{formatPackLabelDisplay(lbl)}</option>
-                      ))}
-                    </datalist>
                     {showPrices && selectionSummary.totalAmount !== null && (
                       <div className="wb-meta-summary-row">
                         <span>Jami summa:</span>

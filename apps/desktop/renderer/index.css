@@ -3161,11 +3161,13 @@ html, body, #root {
 }
 
 .konveyer-matrix-table th {
-  padding: 8px 12px;
-  font-size: 14.5px;
+  padding: 10px 12px;
+  font-size: 13px;
   font-weight: 700;
   color: #64748b;
   letter-spacing: 0.04em;
+  line-height: 1.25;
+  white-space: nowrap;
   border-bottom: 1px solid #e2e8f0;
   vertical-align: middle;
 }
@@ -3526,14 +3528,16 @@ html, body, #root {
 }
 
 .konveyer-tickets-table th {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #64748b;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  line-height: 1.25;
+  white-space: nowrap;
   border-top: 1px solid #e2e8f0;
   border-bottom: 1px solid #e2e8f0;
-  padding: 8px 12px;
+  padding: 10px 12px;
   vertical-align: middle;
 }
 
@@ -3742,13 +3746,15 @@ html, body, #root {
 }
 
 .konveyer-details-table th {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #64748b;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  line-height: 1.25;
+  white-space: nowrap;
   border-bottom: 1px solid #e2e8f0;
-  padding: 8px 14px;
+  padding: 10px 14px;
   vertical-align: middle;
 }
 
@@ -6719,15 +6725,17 @@ html, body, #root {
 }
 
 .patta-hisob-tickets-table th {
-  height: 36px;
-  font-size: 14px;
+  height: 40px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #64748b;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   background: #f8fafc;
   border-bottom: 1px solid #f1f5f9;
-  padding: 0 8px;
+  padding: 8px 10px;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .patta-hisob-tickets-table td {
@@ -7685,15 +7693,17 @@ html, body, #root {
 }
 
 .modellar-table thead th {
-  height: 44px;
+  height: 46px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #64748b;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.45px;
   text-transform: uppercase;
-  padding: 0 14px;
+  padding: 10px 14px;
+  line-height: 1.25;
+  white-space: nowrap;
   position: sticky;
   top: 0;
   z-index: 10;

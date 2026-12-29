@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Printer, Plus } from 'lucide-react';
 import { CustomSelect } from '../../../components/ui/CustomSelect';
 import { CustomDatePicker } from '../../../components/ui/CustomDatePicker';
+import { CustomCombobox } from '../../../components/ui/CustomCombobox';
 import { Alerts, useAction, type WarehouseContext } from '../WarehouseView';
 import {
   formatKg, newOpId, parseKgInput, STATUS_LABELS, todayIso, warehouseCall, WarehouseError, warehouseMessage,
@@ -212,9 +213,15 @@ export const ReceivingTab: React.FC<{ ctx: WarehouseContext }> = ({ ctx }) => {
                 ]}
                 ariaLabel="Model"
               /></div>
-            <label className="wh-field"><span>Rang</span>
-              <input className="wh-input" list="wh-colors" value={color} maxLength={64} onChange={(e) => setColor(e.target.value)} />
-              <datalist id="wh-colors">{colors.map((c) => <option key={c} value={c} />)}</datalist></label>
+            <div className="wh-field" style={{ minWidth: 170 }}><span>Rang</span>
+              <CustomCombobox
+                value={color}
+                options={colors.map((c) => ({ value: c, label: c }))}
+                onChange={setColor}
+                maxLength={64}
+                inputStyle={{ height: 40, fontSize: 14, borderRadius: 10 }}
+                ariaLabel="Rang"
+              /></div>
             <div className="wh-field" style={{ minWidth: 190 }}><span>Mato turi</span>
               <CustomSelect
                 value={fabricTypeId}

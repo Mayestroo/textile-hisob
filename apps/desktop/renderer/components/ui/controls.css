@@ -359,3 +359,81 @@
   from { opacity: 0; transform: translateY(-4px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* Custom Combobox (replaces native <datalist> popups) */
+.ui-combo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ui-combo-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 28px 0 9px;
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: 8px;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  font-family: var(--font-main);
+  font-size: 13px;
+  font-weight: 500;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ui-combo-input:hover:not(:disabled) {
+  border-color: var(--border-strong, #94a3b8);
+}
+
+.ui-combo-input:focus,
+.ui-combo-input.open {
+  border-color: var(--primary, #047857);
+  box-shadow: 0 0 0 3px var(--primary-glow, rgba(4, 120, 87, 0.14));
+}
+
+.ui-combo-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: var(--bg-surface-subtle, #f8fafc);
+}
+
+.ui-combo-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.ui-combo-toggle:hover:not(:disabled) {
+  background: var(--bg-surface-subtle, #f1f5f9);
+}
+
+.ui-combo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.ui-select-option.selected .ui-combo-meta {
+  color: var(--primary, #047857);
+}
