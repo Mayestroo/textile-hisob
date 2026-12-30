@@ -893,7 +893,7 @@ export const YukXatiView: React.FC = () => {
                             <span className={`wb-catalog-qty ${m.remainingQty <= 0 ? 'zero' : ''}`}>
                               {formatInt(m.remainingQty)}
                             </span>
-                            <span className="wb-catalog-add-pill">
+                            <span className={`wb-catalog-add-pill${isSelected && totalForModel > 0 ? ' has-qty' : ''}`}>
                               {isSelected ? (
                                 totalForModel > 0 ? (
                                   <><Check size={12} style={{ marginRight: 3 }} />{formatInt(totalForModel)}</>

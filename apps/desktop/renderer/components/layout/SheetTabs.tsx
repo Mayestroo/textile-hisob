@@ -428,26 +428,6 @@ export const SheetTabs: React.FC = () => {
           </button>
         )}
 
-        {/* Header: Brand title + Close button */}
-        <div className="excel-sidebar-header">
-          <div className="excel-sidebar-brand">
-            <LayoutGrid size={18} strokeWidth={2.2} className="excel-sidebar-brand-icon" />
-            <span className="excel-sidebar-brand-title">Varaqlar</span>
-          </div>
-
-          <div className="excel-sidebar-header-actions">
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="excel-sidebar-close-btn"
-              title="Yopish (Esc)"
-              aria-label="Yopish"
-            >
-              <X size={15} strokeWidth={2} />
-            </button>
-          </div>
-        </div>
-
         {/* Scrollable Main Area */}
         <div className="excel-sidebar-body">
           {/* Section: ASOSIY */}
